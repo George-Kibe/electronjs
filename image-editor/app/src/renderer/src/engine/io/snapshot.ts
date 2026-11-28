@@ -9,11 +9,14 @@ import {
   Document,
   type BlendMode,
   type Layer,
+  hasStyles,
   type LayerLocks,
+  type LayerStyles,
   type ShapeModel,
   type TextModel,
 } from '../doc/document';
 import { createTile, TILE_BYTES, TileGrid, type TileKey } from '../tiles/tile';
+import { computeEffects, effectPasses } from '../ops/effects';
 
 /**
  * Plain, structured-cloneable copy of a document: what crosses to the file worker (save, export flatten)
@@ -39,26 +42,32 @@ export type MaskSnapshot = {
   tiles: Array<[TileKey, Uint8Array]>;
 };
 
+/** Layer styles (FR-LAY-07) of layers with pixels. */
+type Styled = { styles?: LayerStyles | null };
+
 export type LayerSnapshot =
-  | (SnapshotBase & { type: 'raster'; tiles: Array<[TileKey, Uint8Array]>; mask?: MaskSnapshot | null })
+  | (SnapshotBase &
+      Styled & { type: 'raster'; tiles: Array<[TileKey, Uint8Array]>; mask?: MaskSnapshot | null })
   | (SnapshotBase & { type: 'group'; passThrough: boolean; collapsed: boolean; children: LayerSnapshot[] })
   | (SnapshotBase & { type: 'adjustment'; adjustment: Adjustment; mask?: MaskSnapshot | null })
   /** Text (FR-TXT-01): the model and transform, and `tiles` its rendering (docs/05's cache). */
-  | (SnapshotBase & {
-      type: 'text';
-      text: TextModel;
-      transform: number[];
-      tiles: Array<[TileKey, Uint8Array]>;
-      mask?: MaskSnapshot | null;
-    })
+  | (SnapshotBase &
+      Styled & {
+        type: 'text';
+        text: TextModel;
+        transform: number[];
+        tiles: Array<[TileKey, Uint8Array]>;
+        mask?: MaskSnapshot | null;
+      })
   /** A shape (FR-PNT-08): the model and transform, and `tiles` its rendering. */
-  | (SnapshotBase & {
-      type: 'shape';
-      shape: ShapeModel;
-      transform: number[];
-      tiles: Array<[TileKey, Uint8Array]>;
-      mask?: MaskSnapshot | null;
-    });
+  | (SnapshotBase &
+      Styled & {
+        type: 'shape';
+        shape: ShapeModel;
+        transform: number[];
+        tiles: Array<[TileKey, Uint8Array]>;
+        mask?: MaskSnapshot | null;
+      });
 
 export type DocSnapshot = {
   width: number;
@@ -109,6 +118,7 @@ export function layerToSnapshot(l: Layer): LayerSnapshot {
       }
     : {};
   if (l.type === 'adjustment') return { ...base, type: 'adjustment', adjustment: l.adjustment, ...mask };
+  if (l.styles) Object.assign(base, { styles: l.styles });
   if (l.type === 'text')
     return {
       ...base,
@@ -258,6 +268,20 @@ export function snapshotLayers(layers: readonly LayerSnapshot[]): import('../doc
       return { ...l, kind: 'adjustment', prepared: preparedFor(l.adjustment), mask, clipped: l.clipped };
     // A text layer composites as its rendering.
     const tiles = new Map(l.tiles);
-    return { ...l, kind: 'raster', tile: (key: TileKey) => tiles.get(key), mask, clipped: l.clipped };
+    // Layer styles (FR-LAY-07), computed here in the worker as on the page.
+    const fx = hasStyles(l.styles) ? effectPasses(computeEffects(tiles, mask, l.styles), l.styles) : null;
+    const flat = (p: { tiles: Map<TileKey, Uint8Array>; opacity: number; blendMode: BlendMode }) => ({
+      tile: (key: TileKey) => p.tiles.get(key),
+      opacity: p.opacity,
+      blendMode: p.blendMode,
+    });
+    return {
+      ...l,
+      kind: 'raster',
+      tile: (key: TileKey) => tiles.get(key),
+      mask,
+      clipped: l.clipped,
+      effects: fx ? { below: fx.below.map(flat), above: fx.above.map(flat) } : null,
+    };
   });
 }

@@ -4,12 +4,20 @@ import { blendInto, blendModeIndex, blendRGB, DISSOLVE, dissolveNoise } from './
 
 const blended = new Float64Array(3);
 import type { BlendMode, Layer } from './document';
+import { layerEffects, type EffectPass, type EffectPasses, type StyledLayer } from './effects-cache';
 
 type NodeProps = { visible: boolean; opacity: number; fillOpacity: number; blendMode: BlendMode };
 
 /** What the CPU compositor needs from the layer tree; satisfied by live layers and by worker snapshots. */
 /** An enabled layer mask: RGBA tiles with coverage in alpha, `background` where there is no tile. */
 export type FlatMask = { tile(key: TileKey): Uint8Array | Uint8ClampedArray | undefined; background: number };
+
+/** One layer-style pass: straight RGBA tiles already shaped by the layer's mask. */
+export type FlatEffect = {
+  tile(key: TileKey): Uint8Array | Uint8ClampedArray | undefined;
+  opacity: number;
+  blendMode: BlendMode;
+};
 
 export type FlatLayer =
   | (NodeProps & {
@@ -18,6 +26,8 @@ export type FlatLayer =
       mask?: FlatMask | null;
       /** Clipped to the nearest unclipped layer below it in the same container (FR-LAY-05). */
       clipped?: boolean;
+      /** Layer styles (FR-LAY-07): drawn beneath and above the pixels, with the layer's opacity (not fill). */
+      effects?: { below: FlatEffect[]; above: FlatEffect[] } | null;
     })
   | (NodeProps & {
       kind: 'adjustment';
@@ -65,45 +75,26 @@ function compositeSpan(
     // A clipped layer shows only where its base does; a hidden base hides it.
     if (clipped && !base!.visible) continue;
     if (node.kind === 'raster') {
-      const t = node.tile(key);
-      const k = node.opacity * node.fillOpacity;
-      if (!t || k === 0) continue;
       // Clipping to a raster base: multiply by the base's alpha × its mask × its opacity and fill (an
       // approximation of Photoshop's isolated clipping group that matches it wherever the base is opaque).
       const clip = clipped && base!.kind === 'raster' ? base : null;
       const clipTile = clip?.tile(key);
       if (clip && !clipTile) continue;
-      const clipMask = clip?.mask;
-      const clipMaskTile = clipMask?.tile(key);
-      const clipK = clip ? clip.opacity * clip.fillOpacity : 1;
-      // The layer mask scales each pixel's alpha (FR-LAY-04), before opacity and blending.
-      const mask = node.mask;
-      const mt = mask?.tile(key);
-      if (mask && !mt && mask.background === 0) continue;
-      const mode = blendModeIndex(node.blendMode);
-      for (let p = 0; p < count; p++) {
-        const s = (first + p) * 4;
-        const a = t[s + 3]!;
-        if (a === 0) continue;
-        let m = mask ? (mt ? mt[s + 3]! : mask.background) / 255 : 1;
-        if (clipTile) {
-          const cm = clipMask ? (clipMaskTile ? clipMaskTile[s + 3]! : clipMask.background) / 255 : 1;
-          m *= (clipTile[s + 3]! / 255) * cm * clipK;
-        }
-        if (m === 0) continue;
-        const q = first + p;
-        blendInto(
-          acc,
-          p * 4,
-          mode,
-          t[s]! / 255,
-          t[s + 1]! / 255,
-          t[s + 2]! / 255,
-          (a / 255) * k * m,
-          ox + (q % TILE_SIZE),
-          oy + Math.floor(q / TILE_SIZE),
-        );
-      }
+      for (const e of node.effects?.below ?? [])
+        rasterSpan(e.tile(key), node.opacity * e.opacity, null, e.blendMode, clip, key, acc, first, count);
+      rasterSpan(
+        node.tile(key),
+        node.opacity * node.fillOpacity,
+        node.mask,
+        node.blendMode,
+        clip,
+        key,
+        acc,
+        first,
+        count,
+      );
+      for (const e of node.effects?.above ?? [])
+        rasterSpan(e.tile(key), node.opacity * e.opacity, null, e.blendMode, clip, key, acc, first, count);
     } else if (node.kind === 'adjustment') {
       adjustSpan(node, clipped && base!.kind === 'raster' ? base : null, key, acc, first, count);
     } else if (node.passThrough && node.opacity === 1) {
@@ -132,6 +123,58 @@ function compositeSpan(
         );
       }
     }
+  }
+}
+
+/**
+ * Pixels of one raster tile `t` blended into `acc` with alpha × `k`, through `mask` (FR-LAY-04, before
+ * opacity and blending) and the clipping base `clip` (FR-LAY-05).
+ */
+function rasterSpan(
+  t: Uint8Array | Uint8ClampedArray | undefined,
+  k: number,
+  mask: FlatMask | null | undefined,
+  blendMode: BlendMode,
+  clip: Extract<FlatLayer, { kind: 'raster' }> | null,
+  key: TileKey,
+  acc: Float32Array,
+  first: number,
+  count: number,
+): void {
+  if (!t || k === 0) return;
+  const clipTile = clip?.tile(key);
+  if (clip && !clipTile) return;
+  const clipMask = clip?.mask;
+  const clipMaskTile = clipMask?.tile(key);
+  const clipK = clip ? clip.opacity * clip.fillOpacity : 1;
+  const mt = mask?.tile(key);
+  if (mask && !mt && mask.background === 0) return;
+  const mode = blendModeIndex(blendMode);
+  const [tx, ty] = parseTileKey(key);
+  const ox = tx * TILE_SIZE;
+  const oy = ty * TILE_SIZE;
+  for (let p = 0; p < count; p++) {
+    const s = (first + p) * 4;
+    const a = t[s + 3]!;
+    if (a === 0) continue;
+    let m = mask ? (mt ? mt[s + 3]! : mask.background) / 255 : 1;
+    if (clipTile) {
+      const cm = clipMask ? (clipMaskTile ? clipMaskTile[s + 3]! : clipMask.background) / 255 : 1;
+      m *= (clipTile[s + 3]! / 255) * cm * clipK;
+    }
+    if (m === 0) continue;
+    const q = first + p;
+    blendInto(
+      acc,
+      p * 4,
+      mode,
+      t[s]! / 255,
+      t[s + 1]! / 255,
+      t[s + 2]! / 255,
+      (a / 255) * k * m,
+      ox + (q % TILE_SIZE),
+      oy + Math.floor(q / TILE_SIZE),
+    );
   }
 }
 
@@ -298,8 +341,20 @@ export function flattenPreview(
   return { width: w, height: h, rgba };
 }
 
-/** Adapts the live layer tree (engine/doc) to the compositor. */
-export function liveLayers(layers: readonly Layer[]): FlatLayer[] {
+/**
+ * Adapts the live layer tree (engine/doc) to the compositor. `effects` gives each styled layer's effect
+ * passes (FR-LAY-07): computed when stale by default (merges, export), or only what is cached (hover
+ * readouts and thumbnails, which must not stall the page).
+ */
+export function liveLayers(
+  layers: readonly Layer[],
+  effects: (l: StyledLayer) => EffectPasses | null = layerEffects,
+): FlatLayer[] {
+  const flat = (p: EffectPass): FlatEffect => ({
+    tile: (key) => p.tiles.get(key)?.data,
+    opacity: p.opacity,
+    blendMode: p.blendMode,
+  });
   return layers.map((l): FlatLayer => {
     const props = {
       visible: l.visible,
@@ -308,7 +363,12 @@ export function liveLayers(layers: readonly Layer[]): FlatLayer[] {
       blendMode: l.blendMode,
     };
     if (l.type === 'group')
-      return { ...props, kind: 'group', passThrough: l.passThrough, children: liveLayers(l.children) };
+      return {
+        ...props,
+        kind: 'group',
+        passThrough: l.passThrough,
+        children: liveLayers(l.children, effects),
+      };
     const m = l.mask?.enabled ? l.mask : null;
     const flatMask = m ? { tile: (key: TileKey) => m.grid.get(key)?.data, background: m.background } : null;
     if (l.type === 'adjustment')
@@ -319,12 +379,14 @@ export function liveLayers(layers: readonly Layer[]): FlatLayer[] {
         mask: flatMask,
         clipped: l.clipped,
       };
+    const fx = effects(l);
     return {
       ...props,
       kind: 'raster',
       tile: (key) => l.tiles.get(key)?.data,
       mask: flatMask,
       clipped: l.clipped,
+      effects: fx ? { below: fx.below.map(flat), above: fx.above.map(flat) } : null,
     };
   });
 }

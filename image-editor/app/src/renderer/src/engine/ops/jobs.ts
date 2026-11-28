@@ -11,6 +11,8 @@ import { trimContent, type TrimBasis } from './trim';
 import { colorRange, magicWand, type WandOptions } from './wand';
 import { fillRegion } from './fill';
 import { paintGradient, type GradientFill } from './gradient';
+import { computeEffects } from './effects';
+import type { LayerStyles } from '../doc/document';
 
 /**
  * Pixel jobs too heavy for the UI thread (docs/02 §5.6): Image Size and arbitrary rotation. Pure, so the ops
@@ -100,6 +102,16 @@ export type OpsJob =
       preserveAlpha: boolean;
       keys: TileKey[] | null;
     }
+  /**
+   * Layer styles (FR-LAY-07): one layer's effects from its tiles and enabled mask. The result has one entry
+   * per computed effect, ids 'shadow', 'glow' and 'stroke'.
+   */
+  | {
+      op: 'effects';
+      layer: LayerTiles;
+      mask: { tiles: LayerTiles['tiles']; background: number } | null;
+      styles: LayerStyles;
+    }
   /** Image › Trim (FR-TRF-06): the composite pixels to keep, as a mask. */
   | { op: 'trim'; layers: LayerSnapshot[]; size: Size; basis: TrimBasis }
   /** Select › Color Range (FR-SEL-05). */
@@ -143,6 +155,16 @@ export function runOpsJob(job: OpsJob, onProgress?: (p: number) => void): LayerT
             : colorRange(snapshotLayers(job.layers), job.size, job.color, job.fuzziness);
     onProgress?.(1);
     return [{ id: 'mask', tiles }];
+  }
+  if (job.op === 'effects') {
+    const m = job.mask ? new Map(job.mask.tiles) : null;
+    const mask = m ? { tile: (k: TileKey) => m.get(k), background: job.mask!.background } : null;
+    const fx = computeEffects(new Map(job.layer.tiles), mask, job.styles);
+    onProgress?.(1);
+    return (['shadow', 'glow', 'stroke'] as const).flatMap((id) => {
+      const tiles = fx[id];
+      return tiles ? [{ id, tiles: [...tiles] }] : [];
+    });
   }
   if (job.op === 'fill') {
     const region = magicWand(snapshotLayers(job.sample), job.size, job.seed, job.options);

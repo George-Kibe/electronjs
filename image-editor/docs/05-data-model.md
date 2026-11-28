@@ -59,6 +59,16 @@ interface TextModel {
                   size: number; color: RGBA; letterSpacing: number; underline: boolean; strike: boolean }> }>;
 }
 
+// Layer styles (FR-LAY-07): effects drawn from the layer's alpha after its mask. Sizes in document px.
+// Effects this version does not know are kept on save; styles that fail validation open as none.
+interface EffectBase { enabled: boolean; color: RGB /* 0..255 */; opacity: number /* 0..1 */; blendMode: BlendMode }
+interface LayerStyles {
+  dropShadow?: EffectBase & { angle: number /* light from, degrees, -360..360 */; distance: number /* 0..30000 */;
+                              spread: number /* 0..1 */; size: number /* 0..250 */ };
+  outerGlow?:  EffectBase & { spread: number; size: number };
+  stroke?:     EffectBase & { size: number /* 1..250 */; position: 'outside' | 'inside' | 'center' };
+}
+
 interface ShapeModel {
   kind: 'rect'|'rounded-rect'|'ellipse'|'line'|'polygon'|'star';
   params: Record<string, number>;            // w, h, radius, sides, innerRadius, arrow heads...
@@ -133,6 +143,9 @@ and layer ids must be unique across the whole tree. Adjustment layers (`type: "a
 carry `adjustment` (the `Adjustment` union in §1, every number range-checked on load; missing Levels or
 Curves channels default to the identity) and an optional `mask` stored like a raster layer's, at
 `masks/<n>/tiles.bin`; an adjustment kind the reader does not know is left out like an unknown layer type.
+Raster, text and shape layers may carry `styles` (`LayerStyles` in §1, as built in M3; absent = none):
+only the settings are stored, the effects are computed again on open. Out-of-range styles open as none;
+effects the reader does not know are kept and written back.
 A layer type the reader does not know is left out and
 the document opens read-only (Save becomes Save As), so it is never silently dropped from the original
 file. The manifest is validated with zod on load. Unknown fields are preserved on save (forward

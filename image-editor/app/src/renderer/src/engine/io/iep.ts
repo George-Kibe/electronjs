@@ -224,6 +224,9 @@ export function writeIep(
     }
     const tiles = `layers/${n}/tiles.bin`;
     files[tiles] = [encodeTiles(l.tiles), { level: 0 }]; // payloads are already deflated
+    // Layer styles (FR-LAY-07); none = no key.
+    if (l.styles) Object.assign(common, { styles: l.styles });
+    else delete (common as Record<string, unknown>)['styles'];
     if (l.type === 'text' || l.type === 'shape') {
       // docs/05 §2: the rendering is the text or shape layer's `cache`.
       const mask = l.mask ? writeMask(l.mask, n) : undefined;
@@ -517,10 +520,12 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
     }
     if (p.kind === 'shape') {
       const tiles = p.index.map((t): [TileKey, Uint8Array] => [tileKey(t.tx, t.ty), decodeTile(p.bin, t)]);
-      if (p.asPixels) return { ...common, type: 'raster', tiles, ...(mask ? { mask } : {}) };
+      const styles = p.entry.styles ? { styles: p.entry.styles } : {};
+      if (p.asPixels) return { ...common, type: 'raster', tiles, ...(mask ? { mask } : {}), ...styles };
       const extra = pick(p.entry, KNOWN_SHAPE_KEYS);
       return {
         ...common,
+        ...styles,
         type: 'shape',
         shape: p.entry.shape,
         transform: p.entry.transform,
@@ -532,10 +537,12 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
     if (p.kind === 'text') {
       const tiles = p.index.map((t): [TileKey, Uint8Array] => [tileKey(t.tx, t.ty), decodeTile(p.bin, t)]);
       // Pixels only (the document opens read-only, so the text in the file is never saved over).
-      if (p.asPixels) return { ...common, type: 'raster', tiles, ...(mask ? { mask } : {}) };
+      const styles = p.entry.styles ? { styles: p.entry.styles } : {};
+      if (p.asPixels) return { ...common, type: 'raster', tiles, ...(mask ? { mask } : {}), ...styles };
       const extra = pick(p.entry, KNOWN_TEXT_KEYS);
       return {
         ...common,
+        ...styles,
         type: 'text',
         text: p.entry.text,
         transform: p.entry.transform,
@@ -549,7 +556,14 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
       tileKey(t.tx, t.ty),
       decodeTile(p.bin, t),
     ]);
-    return { ...common, type: 'raster', tiles, ...(mask ? { mask } : {}), ...(extra ? { extra } : {}) };
+    return {
+      ...common,
+      type: 'raster',
+      tiles,
+      ...(mask ? { mask } : {}),
+      ...(p.entry.styles ? { styles: p.entry.styles } : {}),
+      ...(extra ? { extra } : {}),
+    };
   };
   const layers = plans.map(build);
   let selection: Array<[TileKey, Uint8Array]> | null = null;

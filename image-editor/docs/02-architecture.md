@@ -164,6 +164,18 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
      multiplies with opacity for every mode; Photoshop treats Fill differently for its "special eight"
      (of ours: Color Burn, Color Dodge, Linear Dodge, Difference), which is a follow-up.
    - Clipping: a clipped layer uses the base layer's alpha as an extra mask.
+   - *Layer styles (as built, M3 slice 5, FR-LAY-07):* a styled layer draws as up to four passes of the
+     same tile program: drop shadow and outer glow beneath its pixels, the stroke above, each with its own
+     blend mode and the layer's opacity × the effect's (Fill applies to the pixels only), clipped like the
+     layer and moved with it during a Move or Free Transform preview. The effect tiles themselves are
+     computed on the CPU (`engine/ops/effects.ts`) from the layer's alpha after its mask: an exact
+     Euclidean distance transform (Felzenszwalb–Huttenlocher) for the stroke and the spread, a three-pass
+     box blur (≈ Gaussian, σ = size / 3) for softness, and the shadow's offset from its angle. The screen
+     recomputes them in the ops worker whenever the pixels, mask or the styles' geometry change, drawing
+     the last result meanwhile; merges, flatten and export compute them in place (`effects-cache.ts`).
+     Opacity and blend mode changes cost no recomputation. This deviates from FR-LAY-07's "rendered on the
+     GPU": compositing is on the GPU, the effect shapes are not (a GPU path, jump flooding plus a separable
+     blur, is possible later if large layers need it).
 3. The result is drawn to the canvas with the view transform, plus a checkerboard for transparency and overlays.
 4. **Dirty-rect rendering:** commands and tool previews report dirty rectangles, and only those are re-composited.
    A cache of the composite of layers below the active one ("below cache") speeds up painting on upper layers.

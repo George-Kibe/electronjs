@@ -46,6 +46,8 @@ export const MENU_COMMANDS = [
   'layer.mergeDown',
   'layer.rasterizeType',
   'layer.rasterizeShape',
+  'layer.style',
+  'layer.styleClear',
   'layer.mergeVisible',
   'layer.flatten',
   'layer.alignLeft',

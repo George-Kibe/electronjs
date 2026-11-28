@@ -88,10 +88,47 @@ export const LayerMaskEntry = z.object({
   tiles: EntryPath,
 });
 
+const rgbByte = z.tuple([z.number().min(0).max(255), z.number().min(0).max(255), z.number().min(0).max(255)]);
+const effect = {
+  enabled: z.boolean(),
+  color: rgbByte,
+  opacity: unit,
+  blendMode: BlendModeSchema.catch('normal'),
+};
+/** Effect sizes in px; Photoshop's limits (FR-LAY-07). */
+const effectSize = z.number().min(0).max(250);
+
+/**
+ * Layer styles (docs/05 §1 `LayerStyles`, FR-LAY-07). Effects this version does not know are kept (a loose
+ * object). Styles that fail validation are dropped and the layer opens without them, like an unknown blend
+ * mode opening as Normal.
+ */
+export const LayerStylesSchema = z.looseObject({
+  dropShadow: z
+    .object({
+      ...effect,
+      angle: z.number().min(-360).max(360),
+      distance: z.number().min(0).max(30_000),
+      spread: unit,
+      size: effectSize,
+    })
+    .optional(),
+  outerGlow: z.object({ ...effect, spread: unit, size: effectSize }).optional(),
+  stroke: z
+    .object({
+      ...effect,
+      size: z.number().min(1).max(250),
+      position: z.enum(['outside', 'inside', 'center']),
+    })
+    .optional(),
+});
+const styles = LayerStylesSchema.optional().catch(undefined);
+
 export const RasterLayerEntry = LayerBase.extend({
   type: z.literal('raster'),
   tiles: EntryPath,
   mask: LayerMaskEntry.optional(),
+  styles,
 });
 export type RasterLayerEntry = z.infer<typeof RasterLayerEntry>;
 
@@ -257,6 +294,7 @@ export const TextLayerEntry = LayerBase.extend({
   transform: z.array(z.number().finite()).length(9),
   cache: EntryPath,
   mask: LayerMaskEntry.optional(),
+  styles,
 });
 export type TextLayerEntry = z.infer<typeof TextLayerEntry>;
 
@@ -288,6 +326,7 @@ export const ShapeLayerEntry = LayerBase.extend({
   transform: z.array(z.number().finite()).length(9),
   cache: EntryPath,
   mask: LayerMaskEntry.optional(),
+  styles,
 });
 export type ShapeLayerEntry = z.infer<typeof ShapeLayerEntry>;
 

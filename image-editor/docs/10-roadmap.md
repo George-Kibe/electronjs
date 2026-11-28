@@ -380,7 +380,17 @@ start only after approval):
       crop and Canvas Size keep them editable; rotate, flip and Image Size make them pixels; pixel tools ask
       for Layer › Rasterize Shape. Saved in `.iep` per docs/05 §2 (`shape`, `transform`, `cache`),
       validated with limits. E2E green on 3 OSes (run 46142451672).
-- [ ] Slice 5 ⚑ — layer styles: drop shadow, stroke, outer glow (FR-LAY-07), stored in `.iep`
+- [x] Slice 5 ⚑ — layer styles: drop shadow, stroke, outer glow (FR-LAY-07), stored in `.iep`. As built:
+      Layer › Layer Style › Layer Style… and the Layers panel's fx button open a dialog with the three
+      effects (colour, blend mode, opacity; the shadow's angle, distance, spread and size; the glow's spread
+      and size; the stroke's size and position outside, inside or centred). The canvas shows every change
+      at once and OK makes it one undo step ("Layer Style"); Cancel leaves the layer alone. Effects follow
+      the layer's alpha after its mask, are not affected by Fill, and are baked into pixels by Merge Down,
+      Merge Visible, Flatten and export. Styled rows show fx; Clear Layer Style removes them. Saved as
+      `styles` on raster, text and shape layers (docs/05), validated with limits. The effect shapes are
+      computed on the CPU in the ops worker and composited on the GPU (docs/02 §5.2), not rendered on the GPU
+      as FR-LAY-07 says. Unit, conformance (GPU vs CPU), golden (`layer-styles.png`) and E2E tests. E2E
+      green on 3 OSes (run 46170410887).
 - [ ] Slice 6 — PSD import (FR-DOC-07) in the files worker, with a fixture corpus and fuzzing (untrusted
       input, docs/06)
 - [ ] Slice 7 — PSD export (FR-DOC-08), journey 5, T-IO-05

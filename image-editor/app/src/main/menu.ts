@@ -200,6 +200,10 @@ export function menuTemplate(
         cmd('Rasterize Type', 'layer.rasterizeType'),
         cmd('Rasterize Shape', 'layer.rasterizeShape'),
         { type: 'separator' },
+        {
+          label: 'Layer Style',
+          submenu: [cmd('Layer Style…', 'layer.style'), cmd('Clear Layer Style', 'layer.styleClear')],
+        },
         cmd('Create Clipping Mask', 'layer.clip', 'CmdOrCtrl+Alt+G'),
         cmd('Release Clipping Mask', 'layer.unclip'),
         {

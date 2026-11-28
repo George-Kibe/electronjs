@@ -19,6 +19,7 @@ import {
 } from '../doc/document';
 import { defaultAdjustment, type Adjustment } from '../ops/adjust';
 import { compositePixel, liveLayers } from '../doc/flatten';
+import { layerEffects } from '../doc/effects-cache';
 import { ellipseMask, maskTile, rectMask, type Mask } from '../doc/selection';
 import { translateLayer } from '../doc/translate';
 import { Editor } from '../editor';
@@ -171,7 +172,15 @@ function maxCompositeError(
   const compositor = new Compositor(gl);
   const stroke = new StrokeBuffer(gl, compositor.quad);
   compositor.targetFormat = format ?? stroke.format;
-  compositor.render(doc, new Viewport(), { cssWidth: w, cssHeight: h, width: w, height: h, dpr: 1 });
+  // Layer styles as the CPU reference computes them (FR-LAY-07).
+  compositor.render(
+    doc,
+    new Viewport(),
+    { cssWidth: w, cssHeight: h, width: w, height: h, dpr: 1 },
+    undefined,
+    undefined,
+    { effects: layerEffects },
+  );
   const pixels = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
   const err = { opaque: 0, translucent: 0 };
@@ -832,6 +841,49 @@ describe('Filter › … (FR-FLT-01)', () => {
     );
     expect(editor.getSnapshot().canRepeatFilter).toBe(true);
     editor.dispose();
+  });
+});
+
+describe('layer styles: GPU vs CPU (FR-LAY-07)', () => {
+  it('shadow, glow and stroke composite like the CPU reference (blend modes, opacity, fill, mask, clipping)', () => {
+    const size = 300;
+    const rgba = new Uint8Array(size * size * 4);
+    // A soft-edged disc and a hard square, so the effects follow anti-aliased and straight edges.
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const d = Math.hypot(x - 90, y - 90);
+        const a = Math.max(0, Math.min(1, 50 - d)) * 255;
+        if (a > 0) rgba.set([240, 180, 20, Math.round(a)], (y * size + x) * 4);
+        if (x >= 170 && x < 240 && y >= 160 && y < 230) rgba.set([30, 120, 220, 255], (y * size + x) * 4);
+      }
+    const maskData = new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4);
+    for (let i = 0; i < 256 * 256; i++) maskData[i * 4 + 3] = i % 256 < 200 ? 255 : 60;
+    const maskGrid = new TileGrid();
+    maskGrid.set('0,0', createTile(maskData));
+    const fx = { enabled: true, opacity: 0.8 };
+    const doc = new Document(size, size, [
+      createRasterLayer('bg', TileGrid.filled(size, size, [200, 220, 240, 255])),
+      createRasterLayer('styled', TileGrid.fromRgba(size, size, rgba), {
+        opacity: 0.9,
+        fillOpacity: 0.6,
+        mask: { grid: maskGrid, background: 255, enabled: true, linked: true },
+        styles: {
+          dropShadow: {
+            ...fx,
+            color: [20, 10, 40],
+            blendMode: 'multiply',
+            angle: 135,
+            distance: 12,
+            spread: 0.2,
+            size: 10,
+          },
+          outerGlow: { ...fx, color: [255, 250, 160], blendMode: 'screen', spread: 0.3, size: 14 },
+          stroke: { ...fx, color: [200, 0, 60], blendMode: 'normal', size: 4, position: 'center' },
+        },
+      }),
+      createRasterLayer('clipped', TileGrid.filled(size, size, [0, 200, 90, 120]), { clipped: true }),
+    ]);
+    expectClose(doc);
   });
 });
 

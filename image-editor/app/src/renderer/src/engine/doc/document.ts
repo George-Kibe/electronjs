@@ -82,16 +82,41 @@ export type RasterLayer = {
   readonly tiles: TileGrid;
   /** Layer mask (FR-LAY-04); absent or null = none. */
   mask?: LayerMask | null;
+  /** Layer styles (FR-LAY-07): effects drawn from the layer's pixels; absent or null = none. */
+  styles?: LayerStyles | null;
   /** Manifest fields this version does not understand, kept so saving does not drop them (docs/05 §2.1). */
   extra?: Record<string, unknown>;
 };
+
+/** Shared by the effects: colour (straight RGB 0..255), opacity 0..1 and how it blends with what is below. */
+type EffectBase = {
+  enabled: boolean;
+  color: [number, number, number];
+  opacity: number;
+  blendMode: BlendMode;
+};
+
+/**
+ * Layer styles (FR-LAY-07, docs/05 §1 `styles`), drawn from the layer's alpha (after its mask), as in
+ * Photoshop: a drop shadow and an outer glow beneath the layer, a stroke on top. Sizes are in document px.
+ */
+export type LayerStyles = {
+  /** `angle`: where the light comes from (degrees, counter-clockwise from the right; 120 = upper left). */
+  dropShadow?: EffectBase & { angle: number; distance: number; spread: number; size: number };
+  /** `spread` 0..1: how much of `size` grows the shape before the rest blurs it. */
+  outerGlow?: EffectBase & { spread: number; size: number };
+  stroke?: EffectBase & { size: number; position: 'outside' | 'inside' | 'center' };
+};
+
+export const hasStyles = (s: LayerStyles | null | undefined): s is LayerStyles =>
+  Boolean(s && (s.dropShadow?.enabled || s.outerGlow?.enabled || s.stroke?.enabled));
 
 /**
  * A folder of layers (FR-LAY-01). Pass-through groups (the default, as in Photoshop) let children blend
  * with everything below; otherwise the group is composited on its own first ("isolated") and the result is
  * blended with the group's mode and opacity.
  */
-export type GroupLayer = Omit<RasterLayer, 'type' | 'tiles' | 'mask'> & {
+export type GroupLayer = Omit<RasterLayer, 'type' | 'tiles' | 'mask' | 'styles'> & {
   readonly type: 'group';
   children: Layer[];
   passThrough: boolean;
@@ -103,7 +128,7 @@ export type GroupLayer = Omit<RasterLayer, 'type' | 'tiles' | 'mask'> & {
  * An adjustment layer (FR-ADJ-01, docs/05 §1): no pixels; the compositor adjusts everything below it in its
  * container, through its mask and opacity. The `adjustment` object is replaced, never mutated, by commands.
  */
-export type AdjustmentLayer = Omit<RasterLayer, 'type' | 'tiles'> & {
+export type AdjustmentLayer = Omit<RasterLayer, 'type' | 'tiles' | 'styles'> & {
   readonly type: 'adjustment';
   adjustment: Adjustment;
 };
@@ -218,7 +243,7 @@ export function shiftText(l: VectorLayer, dx: number, dy: number): number[] {
 
 export type LayerProps = Pick<
   RasterLayer,
-  'name' | 'visible' | 'opacity' | 'fillOpacity' | 'blendMode' | 'locks' | 'clipped'
+  'name' | 'visible' | 'opacity' | 'fillOpacity' | 'blendMode' | 'locks' | 'clipped' | 'styles'
 > & { passThrough?: boolean };
 
 let layerSeq = 1;

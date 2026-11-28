@@ -191,6 +191,7 @@ const PROP_LABELS: Record<string, string> = {
   locks: 'Lock Layer',
   passThrough: 'Blend Mode',
   clipped: 'Clipping Mask',
+  styles: 'Layer Style',
 };
 
 export class SetLayerPropsCommand implements Command {
