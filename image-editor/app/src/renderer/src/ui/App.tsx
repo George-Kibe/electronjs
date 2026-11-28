@@ -70,6 +70,7 @@ import { useRecent } from './useRecent';
 import { useRecovery } from './useRecovery';
 import { useSettings } from './useSettings';
 import { useUpdates } from './useUpdates';
+import { useModels } from './useModels';
 import { useWorkspace } from './useWorkspace';
 import { applyPreset, toggleVisible } from './workspace';
 import { useSwatches } from './useSwatches';
@@ -231,6 +232,7 @@ export function App() {
   const { gridSpacing, gridSubdivisions } = prefs.settings.general;
   useEffect(() => editor?.setGrid(gridSpacing, gridSubdivisions), [editor, gridSpacing, gridSubdivisions]);
   const updates = useUpdates();
+  const models = useModels();
   const autosaveMs =
     appInfo.autosaveSecondsOverride !== null
       ? appInfo.autosaveSecondsOverride * 1000
@@ -875,6 +877,7 @@ export function App() {
           updates={updates}
           version={appInfo.version}
           crashReportsAvailable={appInfo.crashReportsAvailable}
+          models={models}
         />
       )}
       {newOpen && <NewDocumentDialog onCancel={() => setNewOpen(false)} {...newDocumentForm} />}

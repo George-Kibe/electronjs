@@ -3,6 +3,7 @@ import { PRODUCT_NAME } from '@shared/constants';
 import { memoryBudgetBytes, type Settings, type SettingsPatch } from '@shared/settings';
 import { describeUpdate } from '../update-text';
 import type { Updates } from '../useUpdates';
+import { megabytes, type Models } from '../useModels';
 import { Button } from './Button';
 import { Modal } from './Modal';
 
@@ -15,6 +16,7 @@ type Props = {
   version: string;
   /** The build has a crash-report address (FR-GEN-07). */
   crashReportsAvailable: boolean;
+  models: Models;
 };
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -30,7 +32,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 }
 
 const selectClass = 'bg-ui-bg border-ui-border rounded border px-1.5 py-1';
-const SECTIONS = ['General', 'Performance', 'Files', 'Updates', 'Privacy'] as const;
+const SECTIONS = ['General', 'Performance', 'Files', 'Updates', 'AI models', 'Privacy'] as const;
 type Section = (typeof SECTIONS)[number];
 
 /**
@@ -46,6 +48,7 @@ export function PreferencesDialog({
   updates,
   version,
   crashReportsAvailable,
+  models,
 }: Props) {
   const [section, setSection] = useState<Section>('General');
   const { general, performance } = settings;
@@ -268,6 +271,53 @@ export function PreferencesDialog({
               </Row>
             </>
           )}
+          {section === 'AI models' && (
+            <>
+              <p className="text-ui-muted pb-2 text-[11px]">
+                Remove Background and Select Subject run on this computer; no image ever leaves it. Each model
+                is downloaded once, when you choose, and checked before use.
+              </p>
+              {models.rows.map((m) => {
+                const d = m.status.downloading;
+                return (
+                  <Row
+                    key={m.id}
+                    label={m.name}
+                    hint={`${m.description} ${m.license} license. From ${m.source}`}
+                  >
+                    {d ? (
+                      <>
+                        <progress
+                          aria-label={`Downloading ${m.name}`}
+                          value={d.received}
+                          max={d.total}
+                          className="w-32"
+                        />
+                        <span className="tabular-nums">{Math.floor((d.received / d.total) * 100)} %</span>
+                        <Button onClick={() => models.cancel(m.id)}>Cancel</Button>
+                      </>
+                    ) : m.status.installed ? (
+                      <>
+                        <span>Installed ({megabytes(m.bytes)})</span>
+                        <Button onClick={() => models.remove(m.id)} aria-label={`Remove ${m.name}`}>
+                          Remove
+                        </Button>
+                      </>
+                    ) : (
+                      <Button onClick={() => void models.download(m.id)} aria-label={`Download ${m.name}`}>
+                        Download ({megabytes(m.bytes)})
+                      </Button>
+                    )}
+                  </Row>
+                );
+              })}
+              {models.error && (
+                <p role="alert" className="text-danger pt-2">
+                  {models.error}
+                </p>
+              )}
+            </>
+          )}
           {section === 'Privacy' && (
             <>
               <Row
@@ -290,7 +340,7 @@ export function PreferencesDialog({
               </Row>
               <Row
                 label="Usage data"
-                hint="The only network use is the update check and, if you turn them on, crash reports."
+                hint="The only network use is the update check, AI models you choose to download and, if you turn them on, crash reports."
               >
                 <span>None. {PRODUCT_NAME} collects no usage statistics.</span>
               </Row>

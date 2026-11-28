@@ -1,6 +1,6 @@
 # ADR-0006: On-device AI with onnxruntime-web and permissively licensed models
 
-- **Status:** Proposed. Model selection is finalised at the start of M4 (requirements Q2).
+- **Status:** Accepted (2026-11-28, at the start of M4; requirements Q2 decided by the maintainer).
 - **Date:** 2026-09-27
 - **Related requirements:** FR-AI-01..05, FR-SEL-08, FR-BAT-05, NFR-PERF-06
 
@@ -34,6 +34,20 @@ license must allow commercial redistribution, because the app is MIT and may be 
 onnxruntime-web in an AI worker. Primary model: a BiRefNet-lite variant (MIT), exported to ONNX, fp16
 where WebGPU supports it. Fast/fallback model: U²-Netp. Both are downloaded on demand from a URL we
 control (a GitHub Release asset), with their SHA-256 and license pinned in `models.json`.
+
+## Decision (accepted, 2026-11-28)
+
+As proposed, with one change to where the files come from:
+
+- **Models:** BiRefNet lite (MIT) is the main model, as onnx-community's fp16 ONNX export
+  (`onnx-community/BiRefNet_lite-ONNX` at commit `de15b22`, 114.5 MB); U²-Net small (u2netp, Apache-2.0,
+  4.6 MB) is the fast one (`BritishWerewolf/U-2-Netp` at commit `7112208`, byte-identical to the
+  `u2netp.onnx` rembg ships).
+- **Source:** the upstream Hugging Face files, pinned to a commit, instead of a release asset we host.
+  Each entry in `shared/models.ts` (the `models.json` of the proposal) has its URL, SHA-256, size,
+  license and source; main downloads nothing else, and a file that is not exactly those bytes is
+  deleted. If an upstream file disappears, the fallback is to host the same bytes ourselves (same hash).
+- Benchmarks on the fixture set (T-AI-01, NFR-PERF-06) come with the AI worker (M4 slice 1b).
 
 ## Consequences
 

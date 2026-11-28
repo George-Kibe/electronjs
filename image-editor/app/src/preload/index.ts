@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import type { ModelStatus } from '@shared/models';
 import { CODEC_PORT_MESSAGE } from '../shared/constants';
 import type { Channel, ImageEditorBridge, IpcResult, RequestOf, ResponseOf } from '../shared/ipc-contract';
 import { isMenuCommand, type MenuCommandId } from '../shared/menu';
@@ -71,6 +72,13 @@ const api: ImageEditorBridge = {
   crash: {
     report: (report) => call('crash.report', report),
   },
+  models: {
+    status: () => call('models.status'),
+    download: (id) => call('models.download', { id }),
+    cancel: (id) => call('models.cancel', { id }),
+    remove: (id) => call('models.remove', { id }),
+    read: (id) => call('models.read', { id }),
+  },
   events: {
     onCloseRequested: (cb) => on('app.closeRequested', () => cb()),
     onMenuCommand: (cb) =>
@@ -86,6 +94,8 @@ const api: ImageEditorBridge = {
     onSettingsChanged: (cb) => on('settings.changed', (_e, settings) => cb(settings as Settings)),
     // Built by main from the UpdateStatus schema; the renderer re-validates it in useUpdates.
     onUpdateStatus: (cb) => on('update.status', (_e, status) => cb(status as UpdateStatus)),
+    // Built by main from the ModelStatus schema.
+    onModelStatus: (cb) => on('models.status', (_e, status) => cb(status as ModelStatus)),
   },
 };
 

@@ -8,3 +8,4 @@ playwright-report/
 *.log
 .vitest/
 test/golden/__diff__/
+test/fixtures/models/.cache/

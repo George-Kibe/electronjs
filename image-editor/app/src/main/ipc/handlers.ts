@@ -1,4 +1,5 @@
 import type { BrowserWindow, Dialog, WebContents } from 'electron';
+import { ModelError, type ModelStore } from '../services/models';
 import type { MovedDocument } from '@shared/ipc-contract';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -49,6 +50,7 @@ export type HandlerDeps = {
   takeHandover(sender: WebContents): { project: Uint8Array; document: MovedDocument } | null;
   updates: Pick<UpdateService, 'getStatus' | 'check' | 'install'>;
   crash: Pick<CrashReporter, 'rendererError'>;
+  models: Pick<ModelStore, 'status' | 'download' | 'cancel' | 'remove' | 'read'>;
 };
 
 const OPEN_FILTERS = [
@@ -242,5 +244,21 @@ export function createHandlers(deps: HandlerDeps): Handlers {
 
     // Fire and forget: the window must not wait on the network, and a failed send is only logged.
     'crash.report': (report) => void deps.crash.rendererError(report),
+
+    'models.status': () => deps.models.status(),
+    'models.download': ({ id }) => modelCall(() => deps.models.download(id)),
+    'models.cancel': ({ id }) => deps.models.cancel(id),
+    'models.remove': ({ id }) => modelCall(() => deps.models.remove(id)),
+    'models.read': ({ id }) => modelCall(() => deps.models.read(id)),
   };
+}
+
+/** Model errors as the renderer's error codes; their messages are written for the user. */
+async function modelCall<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (err) {
+    if (err instanceof ModelError) throw new HandlerError(err.code, err.message);
+    throw err;
+  }
 }

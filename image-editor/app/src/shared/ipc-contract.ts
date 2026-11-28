@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ModelId, ModelStatus } from './models';
 import { ExportFormat } from './export-options';
 import type { MenuCommandId } from './menu';
 import { AppInfo, FileRef, type IpcError } from './schemas';
@@ -123,6 +124,14 @@ export const ipcContract = {
   'update.check': { request: z.void(), response: z.void() },
   /** Quits and installs a downloaded update. FORBIDDEN while any window has unsaved changes. */
   'update.install': { request: z.void(), response: z.void() },
+  /** AI models (FR-AI-04, ADR-0006): main downloads only the registry's pinned files; changes arrive as 'models.status'. */
+  'models.status': { request: z.void(), response: z.array(ModelStatus) },
+  /** Resolves when the model is installed; DOWNLOAD_FAILED or CANCELLED otherwise. */
+  'models.download': { request: z.object({ id: ModelId }), response: z.void() },
+  'models.cancel': { request: z.object({ id: ModelId }), response: z.void() },
+  'models.remove': { request: z.object({ id: ModelId }), response: z.void() },
+  /** The installed model file, for the renderer's AI worker. */
+  'models.read': { request: z.object({ id: ModelId }), response: Bytes },
   /** An uncaught renderer error for an opt-in crash report (FR-GEN-07); dropped when reports are off. */
   'crash.report': { request: CrashReportInput, response: z.void() },
 } as const;
@@ -146,6 +155,8 @@ export interface ImageEditorEvents {
   onSettingsChanged(cb: (settings: Settings) => void): () => void;
   /** The auto-updater's status changed (FR-GEN-05). */
   onUpdateStatus(cb: (status: UpdateStatus) => void): () => void;
+  /** An AI model's download progressed or ended, or it was removed (FR-AI-04). */
+  onModelStatus(cb: (status: ModelStatus) => void): () => void;
 }
 
 /** Unwrapped API used by renderer code (renderer/src/lib/api.ts). */
@@ -196,6 +207,13 @@ export interface ImageEditorApi {
     install(): Promise<void>;
   };
   crash: { report(report: CrashReportInput): Promise<void> };
+  models: {
+    status(): Promise<ModelStatus[]>;
+    download(id: ModelId): Promise<void>;
+    cancel(id: ModelId): Promise<void>;
+    remove(id: ModelId): Promise<void>;
+    read(id: ModelId): Promise<Uint8Array>;
+  };
 }
 
 /**

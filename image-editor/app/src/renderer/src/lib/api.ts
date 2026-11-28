@@ -56,6 +56,13 @@ export const api: ImageEditorApi = {
     install: () => unwrap(bridge.update.install()),
   },
   crash: { report: (report) => unwrap(bridge.crash.report(report)) },
+  models: {
+    status: () => unwrap(bridge.models.status()),
+    download: (id) => unwrap(bridge.models.download(id)),
+    cancel: (id) => unwrap(bridge.models.cancel(id)),
+    remove: (id) => unwrap(bridge.models.remove(id)),
+    read: (id) => unwrap(bridge.models.read(id)),
+  },
 };
 
 export const events: ImageEditorEvents = bridge.events;
