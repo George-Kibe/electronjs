@@ -171,6 +171,11 @@ describe('IPC handlers', () => {
     expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(
       expect.objectContaining({ defaultPath: join(dir, 'a_b.iep') }),
     );
+    const psd = (await handlers['dialog.saveAs']({ suggestedName: 'Poster', kind: 'psd' }, event))!;
+    expect(psd.displayName).toBe('out.psd');
+    expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ filters: [{ name: 'Photoshop document', extensions: ['psd'] }] }),
+    );
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
     expect(await handlers['dialog.saveAs']({ suggestedName: 'x', kind: 'jpeg' }, event)).toBeNull();
   });

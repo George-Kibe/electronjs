@@ -1,5 +1,15 @@
 import type { DocSnapshot, LayerSnapshot } from './snapshot';
 
+/** CSS generic families: available everywhere, so text in them always stays editable. */
+export const GENERIC_FONTS: ReadonlySet<string> = new Set([
+  'serif',
+  'sans-serif',
+  'monospace',
+  'cursive',
+  'fantasy',
+  'system-ui',
+]);
+
 /**
  * PSD text and the installed fonts (FR-DOC-07), on the page (which knows the fonts), apart from the parser so
  * the page never loads ag-psd.
@@ -29,7 +39,10 @@ export function applyFonts(doc: DocSnapshot, installed: FontFace[] | null): stri
           if (face) {
             r.font.family = face.family;
             if (/italic|oblique/i.test(face.style)) r.font.style = 'italic';
-          } else if (!families.has(r.font.family.toLowerCase())) {
+          } else if (
+            !families.has(r.font.family.toLowerCase()) &&
+            !GENERIC_FONTS.has(r.font.family.toLowerCase())
+          ) {
             ok = false;
             missing.add(r.font.family);
           }

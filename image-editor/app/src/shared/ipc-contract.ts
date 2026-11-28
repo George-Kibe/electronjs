@@ -64,7 +64,7 @@ export const ipcContract = {
   'dialog.saveAs': {
     request: z.object({
       suggestedName: z.string().min(1).max(255),
-      kind: z.union([z.literal('project'), ExportFormat]),
+      kind: z.union([z.literal('project'), z.literal('psd'), ExportFormat]),
     }),
     response: FileRef.nullable(),
   },

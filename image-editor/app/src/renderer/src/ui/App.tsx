@@ -313,6 +313,7 @@ export function App() {
           'file.saveAs': actions.saveAs,
           'file.exportAs': actions.exportAs,
           'file.quickExport': actions.quickExport,
+          'file.exportPsd': () => void files.exportPsd(),
           'file.revert': () => void files.revert(),
           'file.close': () => void files.closeDocument(),
           'app.preferences': () => setPreferencesOpen(true),

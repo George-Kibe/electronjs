@@ -183,7 +183,28 @@ const layered = {
 
 const flat = { width: 64, height: 48, imageData: image(64, 48, (x, y) => [x * 4, y * 5, 128, 255]) };
 
-const files = { 'layered.psd': layered, 'flat.psd': flat };
+/** One point text in a CSS generic family (as this app writes its default text): editable on every OS. */
+const text = {
+  width: 200,
+  height: 80,
+  imageData: solid(200, 80, [255, 255, 255, 255]),
+  children: [
+    {
+      name: 'Hello',
+      top: 20,
+      left: 20,
+      imageData: solid(80, 30, [0, 0, 0, 255]),
+      text: {
+        text: 'Hello',
+        transform: [1, 0, 0, 1, 20, 45],
+        style: { font: { name: 'sans-serif' }, fontSize: 32, fillColor: { r: 0, g: 0, b: 0 } },
+      },
+    },
+    { name: 'Background', top: 0, left: 0, imageData: solid(200, 80, [255, 255, 255, 255]) },
+  ],
+};
+
+const files = { 'layered.psd': layered, 'flat.psd': flat, 'text.psd': text };
 for (const [name, psd] of Object.entries(files)) {
   const bytes = writePsd(psd, { invalidateTextLayers: false });
   writeFileSync(join(dir, name), new Uint8Array(bytes));

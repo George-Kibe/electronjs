@@ -391,7 +391,7 @@ start only after approval):
       computed on the CPU in the ops worker and composited on the GPU (docs/02 §5.2), not rendered on the GPU
       as FR-LAY-07 says. Unit, conformance (GPU vs CPU), golden (`layer-styles.png`) and E2E tests. E2E
       green on 3 OSes (run 46170410887).
-- [ ] Slice 6 — PSD import (FR-DOC-07) in the files worker, with a fixture corpus and fuzzing (untrusted
+- [x] Slice 6 — PSD import (FR-DOC-07) in the files worker, with a fixture corpus and fuzzing (untrusted
       input, docs/06). As built: File › Open, a file on the command line or "Open with" takes `.psd` and
       `.psb`. ag-psd 34.2.0 (MIT) parses in the file worker with no canvas (plain pixel arrays); before
       that, a bounds-checked pre-scan of the header and layer records enforces docs/06 §3 (20,000² px,
@@ -408,8 +408,21 @@ start only after approval):
       them (300 cases per run). A 50-layer 4K file (77 MB) opens in 1.7 s on the development laptop
       (NFR-PERF-01: 5 s). Not yet: colour-profile conversion (docs/09 §3 asks for it through codec-host, a
       sensitive area; the notice names the profile instead), and fixtures made in Photoshop, GIMP and
-      Photopea.
-- [ ] Slice 7 — PSD export (FR-DOC-08), journey 5, T-IO-05
+      Photopea. E2E green on 3 OSes (run 46175565147).
+- [ ] Slice 7 — PSD export (FR-DOC-08), journey 5, T-IO-05. As built: File › Export as PSD… writes a copy
+      (the document keeps its own file) from the file worker (`engine/io/psd-write.ts`, ag-psd): raster,
+      text and group layers (pass-through, collapsed), masks (including empty Reveal All / Hide All ones),
+      blend modes, opacity, fill, clipping, locks, the 12 adjustments, drop shadow / outer glow / stroke,
+      resolution, guides, and the composite image. Shapes are written as pixels, and the notice says so.
+      Text carries its runs (font, size, colour, weight, tracking, leading, underline, strikethrough), its
+      alignment and box, and our rendering, so it looks the same until edited in Photoshop; the font is the
+      one the PSD named, or one built from the family (Arial, bold → `Arial-Bold`), and CSS generic
+      families (our default `sans-serif`) travel as themselves with faux bold / italic, so the app's own
+      text reopens editable on any machine. T-IO-05 / NFR-QUAL-02 as round-trip tests (import → export →
+      import): the tree, masks, adjustments, styles and text come back equal, and the composite within
+      1/255 (PSD stores opacity as a byte, so values like 0.9 move by up to 1/510 per layer). Journey 5 in
+      `e2e/journeys.spec.ts`. Not yet: an sRGB ICC profile in the file (untagged; Photoshop and others treat
+      it as their working RGB) and a manual check in Photoshop, GIMP and Photopea (docs/09 §3 promise).
 
 ## M4 — Batch, AI, customisation
 

@@ -10,6 +10,7 @@ export const MENU_COMMANDS = [
   'file.saveAs',
   'file.exportAs',
   'file.quickExport',
+  'file.exportPsd',
   'file.revert',
   'file.close',
   'app.preferences',

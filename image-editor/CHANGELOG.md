@@ -61,6 +61,9 @@ All notable changes to ImageEditor are documented here. The format follows
 - View › Grid (Ctrl+') shows a grid that things snap to. The Navigator panel (Window › Navigator) shows
   the whole image with the part in view outlined; click or drag in it to move around, and use its slider
   to zoom.
+- File › Export as PSD… saves a copy as a Photoshop file: layers, groups, masks, blend modes, opacity,
+  adjustment layers, layer styles and text (still editable) go with it, plus the flattened image. Shapes
+  are saved as pixels.
 - Open Photoshop files (.psd, .psb): layers, groups, masks, clipping, blend modes, opacity, adjustment
   layers, drop shadow, outer glow and stroke, guides and resolution come in. Text stays editable when its
   fonts are installed. Smart objects and shapes open as pixels. A note lists anything that was changed or
