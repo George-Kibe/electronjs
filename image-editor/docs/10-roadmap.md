@@ -146,7 +146,7 @@ FR-NAV-04, 05 · FR-HIS-03
 
 Progress (vertical slices, each E2E-tested on 3 OSes):
 
-- [ ] Slice 1 — selections (FR-SEL-01..06), in parts:
+- [x] Slice 1 — selections (FR-SEL-01..06), in parts:
   - [x] 1a Selection model (8-bit mask tiles, shared full tiles, never off the canvas), Rectangular and
         Elliptical Marquee (M, Shift+M) with new/add/subtract/intersect (options bar, Shift/Alt at
         mouse-down), Shift to constrain and Alt from the centre, fixed ratio and fixed size, ellipse
@@ -161,26 +161,28 @@ Progress (vertical slices, each E2E-tested on 3 OSes):
         premultiplied colour (all transparent pixels match each other), contiguous (scanline flood fill)
         or not, anti-alias, active layer or all layers (T-SEL-01). Every selection tool takes the four modes. E2E
         green on 3 OSes (run 44817086962).
-  - [ ] 1c Select › Modify in the ops worker, linear in pixels at any radius: Feather (Shift+F6, three-box
+  - [x] 1c Select › Modify in the ops worker, linear in pixels at any radius: Feather (Shift+F6, three-box
         Gaussian), Expand / Contract (exact Euclidean distance transform; the canvas edge counts as
         unselected), Border (a soft band), Smooth (majority vote); Select › Color Range (basic: closeness to
         the foreground colour with a fuzziness falloff, one layer or all); Copy / Copy Merged / Cut take only
         the selection (the file worker masks the composite); Image › Crop to the selection; T-HIS-01 includes
-        selections.
-  - [ ] 1d The selection is saved in `.iep` (`document.selection` → one-channel `selection/tiles.bin`;
+        selections. E2E green on 3 OSes (run 44844627006).
+  - [x] 1d The selection is saved in `.iep` (`document.selection` → one-channel `selection/tiles.bin`;
         optional and additive, so no version bump; a missing or damaged entry only loses the selection),
         and so it also survives recovery snapshots and a tab moved to its own window. Quick Mask (Q) moves
-        to slice 2: it paints into a mask exactly like layer masks do.
-- [ ] Slice 2 — layer masks and clipping masks (FR-LAY-04/05), Quick Mask (FR-SEL-06), multi-layer
+        to slice 2: it paints into a mask exactly like layer masks do. E2E green on 3 OSes (run
+        44845151962).
+- [x] Slice 2 — layer masks and clipping masks (FR-LAY-04/05), Quick Mask (FR-SEL-06), multi-layer
       selection (FR-LAY-08), in parts:
-  - [ ] 2a Layer masks on raster layers: Layer › Layer Mask › Reveal All / Hide All / Reveal Selection /
+  - [x] 2a Layer masks on raster layers: Layer › Layer Mask › Reveal All / Hide All / Reveal Selection /
         Hide Selection (and the panel's Add layer mask button), Delete, Apply (baked into the pixels'
         alpha), Disable / Enable (Shift-click the thumbnail), Link / Unlink; click the mask thumbnail to
         paint it (the brush and pencil paint the foreground colour's grey, the eraser the background's;
         the selection clips it); Ctrl+I inverts it. Stored as RGBA tiles with coverage in alpha, so moves,
         crops, rotations, flips and resampling transform masks with their layers; saved in `.iep` as
         one-channel `masks/<n>/tiles.bin`. GPU preview and CPU commit agree (conformance tests). Masks on
-        groups, Alt-click to view the mask, and density/feather properties are later.
+        groups, Alt-click to view the mask, and density/feather properties are later. E2E green on 3 OSes (run
+        44847650443).
   - [x] 2b Clipping masks (FR-LAY-05): Layer › Create / Release Clipping Mask (Ctrl+Alt+G); a clipped layer
         shows only where the nearest unclipped layer below it in the same group has pixels (its alpha × its
         mask × its opacity), several layers can share one base, and a hidden base hides them. As built this
