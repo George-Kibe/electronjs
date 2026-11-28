@@ -50,6 +50,7 @@ import { PanelDock } from './components/PanelDock';
 import { AdjustmentDialog, PropertiesPanel } from './components/PropertiesPanel';
 import { HistogramPanel } from './components/HistogramPanel';
 import { FilterDialog } from './components/FilterDialog';
+import { LayerStyleDialog } from './components/LayerStyleDialog';
 import { PreferencesDialog } from './components/PreferencesDialog';
 import { Scrollbars } from './components/Scrollbars';
 import { SelectionOverlay } from './components/SelectionOverlay';
@@ -381,6 +382,8 @@ export function App() {
           'layer.mergeDown': () => editor?.mergeDown(),
           'layer.rasterizeType': () => editor?.rasterizeType(),
           'layer.rasterizeShape': () => editor?.rasterizeShape(),
+          'layer.style': () => editor?.beginLayerStyle(),
+          'layer.styleClear': () => editor?.clearLayerStyle(),
           'layer.mergeVisible': () => editor?.mergeVisible(),
           'layer.flatten': () => editor?.flattenImage(),
           'layer.alignLeft': () => editor?.align('left'),
@@ -800,6 +803,16 @@ export function App() {
           onPreview={(on) => editor.setFilterPreview(on)}
           onApply={() => void editor.commitFilter()}
           onCancel={() => editor.cancelFilter()}
+        />
+      )}
+      {snap?.styling && editor && (
+        <LayerStyleDialog
+          styling={snap.styling}
+          recent={snap.colors.recent}
+          onAddSwatch={swatches.add}
+          onChange={(styles) => editor.setLayerStyle(styles)}
+          onApply={() => editor.commitLayerStyle()}
+          onCancel={() => editor.cancelLayerStyle()}
         />
       )}
       {snap?.adjusting && editor && (

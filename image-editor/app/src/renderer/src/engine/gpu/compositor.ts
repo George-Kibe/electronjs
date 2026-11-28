@@ -3,6 +3,7 @@ import { GRAIN_SIZE, tipGrain, type BrushTip } from '../brush/tips';
 import { blendModeIndex, DISSOLVE } from '../doc/blend';
 import { isNeutral, preparedFor, type Adjustment } from '../ops/adjust';
 import { hasPixels, type Document, type Layer, type RasterLayer, type VectorLayer } from '../doc/document';
+import type { EffectPass, EffectPasses, StyledLayer } from '../doc/effects-cache';
 import type { Mask, MaskTile } from '../doc/selection';
 import { PIXEL_GRID_ZOOM, type Viewport } from '../render/viewport';
 import { parseTileKey, TILE_SIZE, tileKey, type TileKey } from '../tiles/tile';
@@ -64,6 +65,7 @@ type DrawContext = {
   stroke?: StrokePreview;
   move?: MovePreview;
   transform?: TransformPreview;
+  effects?: (layer: StyledLayer) => EffectPasses | null;
 };
 
 type Size = { cssWidth: number; cssHeight: number; width: number; height: number; dpr: number };
@@ -207,6 +209,8 @@ export class Compositor {
       pixelGrid?: boolean;
       quickMask?: QuickMaskOverlay | null;
       transform?: TransformPreview | null;
+      /** Each styled layer's effect passes (FR-LAY-07), as last computed. */
+      effects?: (layer: StyledLayer) => EffectPasses | null;
     } = {},
   ): void {
     const gl = this.gl;
@@ -234,7 +238,18 @@ export class Compositor {
       -k,
       (size.cssHeight - viewport.panY) / viewport.zoom,
     ];
-    this.drawLayers(doc.layers, main, { docToClip, visible, rect, viewport, size, stroke, move, transform });
+    const effects = overlays.effects;
+    this.drawLayers(doc.layers, main, {
+      docToClip,
+      visible,
+      rect,
+      viewport,
+      size,
+      stroke,
+      move,
+      transform,
+      effects,
+    });
 
     // Present: surround, checkerboard under the document, then the composite (premultiplied source-over).
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -356,14 +371,42 @@ export class Compositor {
       }
       const opacity = layer.opacity * layer.fillOpacity;
       const preview = ctx.stroke && ctx.stroke.layerId === layer.id ? ctx.stroke : undefined;
-      if (opacity === 0) continue;
-      const mode = blendModeIndex(layer.blendMode);
-      this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, target.framebuffer);
-      const backdrop = mode === 0 || mode === DISSOLVE ? null : this.backdropOf(target);
       const clip = clipped && hasPixels(base!) ? base! : null;
-      this.drawRaster(layer, opacity, mode, backdrop, ctx, preview, clip);
-      if (backdrop) this.release(backdrop);
+      // Layer styles (FR-LAY-07): shadow and glow beneath the pixels, the stroke above; fill opacity does
+      // not apply to them (docs/05 §1).
+      const fx = ctx.effects?.(layer) ?? null;
+      for (const pass of fx?.below ?? []) this.drawEffect(layer, pass, target, ctx, clip);
+      if (opacity > 0) {
+        const mode = blendModeIndex(layer.blendMode);
+        this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, target.framebuffer);
+        const backdrop = mode === 0 || mode === DISSOLVE ? null : this.backdropOf(target);
+        this.drawRaster(layer, opacity, mode, backdrop, ctx, preview, clip);
+        if (backdrop) this.release(backdrop);
+      }
+      for (const pass of fx?.above ?? []) this.drawEffect(layer, pass, target, ctx, clip);
     }
+  }
+
+  /**
+   * One effect of a styled layer: its tiles drawn like the layer's own (moved and transformed with it,
+   * clipped to the same base), with the layer's opacity × the effect's and the effect's blend mode. The
+   * layer's mask already shaped the effect, so it is not applied again.
+   */
+  private drawEffect(
+    layer: RasterLayer | VectorLayer,
+    pass: EffectPass,
+    target: Target,
+    ctx: DrawContext,
+    clip: RasterLayer | VectorLayer | null,
+  ): void {
+    const opacity = layer.opacity * pass.opacity;
+    if (opacity === 0) return;
+    const mode = blendModeIndex(pass.blendMode);
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, target.framebuffer);
+    const backdrop = mode === 0 || mode === DISSOLVE ? null : this.backdropOf(target);
+    const effect = { ...layer, tiles: pass.tiles, mask: null } as RasterLayer;
+    this.drawRaster(effect, opacity, mode, backdrop, ctx, undefined, clip);
+    if (backdrop) this.release(backdrop);
   }
 
   private drawRaster(

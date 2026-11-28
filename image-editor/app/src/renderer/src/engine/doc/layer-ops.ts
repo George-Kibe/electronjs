@@ -14,6 +14,7 @@ import {
   hasPixels,
 } from './document';
 import { compositeTile, liveLayers, type FlatLayer } from './flatten';
+import { layerEffects } from './effects-cache';
 
 /**
  * Layer operations of FR-LAY-02 as TreeCommands (docs/04 §2.2). Each returns null when the operation does
@@ -31,7 +32,12 @@ const lockedAll = (l: Layer) => l.locks.all;
 function tileKeys(layers: readonly Layer[], out = new Set<TileKey>()): Set<TileKey> {
   for (const l of layers) {
     if (l.type === 'group') tileKeys(l.children, out);
-    else if (hasPixels(l)) for (const k of l.tiles.keys()) out.add(k);
+    else if (hasPixels(l)) {
+      for (const k of l.tiles.keys()) out.add(k);
+      // Layer styles reach beyond the pixels (FR-LAY-07).
+      const fx = layerEffects(l);
+      for (const p of fx ? [...fx.below, ...fx.above] : []) for (const k of p.tiles.keys()) out.add(k);
+    }
   }
   return out;
 }

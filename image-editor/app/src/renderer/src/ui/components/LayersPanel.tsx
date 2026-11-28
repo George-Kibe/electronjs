@@ -364,6 +364,19 @@ export function LayersPanel({ editor, snap }: Props) {
                   {row.name}
                 </span>
               )}
+              {row.styled && (
+                <button
+                  aria-label={`Edit ${row.name} layer style`}
+                  title="Layer style: click to change it"
+                  className="text-ui-muted shrink-0 text-[11px] italic"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    editor.beginLayerStyle(row.id);
+                  }}
+                >
+                  fx
+                </button>
+              )}
               {lockedAny && (
                 <span aria-label="locked" title="Locked" className="text-ui-muted">
                   🔒
@@ -376,6 +389,13 @@ export function LayersPanel({ editor, snap }: Props) {
       <div className="flex justify-end gap-1 px-2 py-1">
         <Button aria-label="New group" title="New group" onClick={() => editor.addGroup()}>
           ▭
+        </Button>
+        <Button
+          aria-label="Layer style"
+          title="Layer style: drop shadow, outer glow, stroke"
+          onClick={() => editor.beginLayerStyle()}
+        >
+          <span className="italic">fx</span>
         </Button>
         <Button
           aria-label="Add layer mask"

@@ -61,6 +61,11 @@ All notable changes to ImageEditor are documented here. The format follows
 - View › Grid (Ctrl+') shows a grid that things snap to. The Navigator panel (Window › Navigator) shows
   the whole image with the part in view outlined; click or drag in it to move around, and use its slider
   to zoom.
+- Layer styles: Layer › Layer Style › Layer Style… (or the fx button in the Layers panel) adds a drop
+  shadow, an outer glow or a stroke to a pixel, text or shape layer: colour, blend mode, opacity, and the
+  shadow's angle and distance, spread and size. The canvas shows each change as you make it; OK keeps them
+  as one step. They follow the layer's pixels as you paint, stay when Fill is 0, are saved in the project
+  and become pixels when the layer is merged. Layers with styles show fx; Clear Layer Style removes them.
 - Text: select some characters to give them their own colour, weight or size. The font field lists the
   fonts installed on your computer, each shown in its own face. Right-to-left scripts and emoji work.
 - Shapes (U): rectangles, rounded rectangles, ellipses, lines with arrowheads, polygons and stars, each

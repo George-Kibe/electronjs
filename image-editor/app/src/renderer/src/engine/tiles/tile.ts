@@ -38,6 +38,12 @@ export function tileKeysInRect(x0: number, y0: number, x1: number, y1: number): 
 /** Sparse grid of tiles. Missing keys are fully transparent. */
 export class TileGrid {
   private readonly tiles = new Map<TileKey, Tile>();
+  private changes = 0;
+
+  /** Grows whenever a tile is replaced or removed (caches derived from the grid check it). */
+  get version(): number {
+    return this.changes;
+  }
 
   get(key: TileKey): Tile | undefined {
     return this.tiles.get(key);
@@ -45,12 +51,14 @@ export class TileGrid {
 
   /** Replaces a tile (undefined = transparent). Callers are commands; tools never write directly. */
   set(key: TileKey, tile: Tile | undefined): void {
+    this.changes++;
     if (tile) this.tiles.set(key, tile);
     else this.tiles.delete(key);
   }
 
   /** Removes every tile (commands that replace a whole layer's pixels). */
   clear(): void {
+    this.changes++;
     this.tiles.clear();
   }
 

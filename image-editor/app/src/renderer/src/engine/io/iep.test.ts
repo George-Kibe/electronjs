@@ -10,6 +10,7 @@ import {
   createGroupLayer,
   createRasterLayer,
   Document,
+  type LayerStyles,
   type RasterLayer,
 } from '../doc/document';
 import { defaultAdjustment } from '../ops/adjust';
@@ -419,6 +420,87 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       gamma: 1,
       outBlack: 0,
       outWhite: 255,
+    });
+  });
+
+  it('round-trips layer styles on raster, text and shape layers (FR-LAY-07)', () => {
+    const styles: LayerStyles = {
+      dropShadow: {
+        enabled: true,
+        color: [10, 20, 30],
+        opacity: 0.75,
+        blendMode: 'multiply',
+        angle: 120,
+        distance: 8,
+        spread: 0.1,
+        size: 12,
+      },
+      outerGlow: {
+        enabled: false,
+        color: [255, 255, 190],
+        opacity: 0.5,
+        blendMode: 'screen',
+        spread: 0,
+        size: 9,
+      },
+      stroke: {
+        enabled: true,
+        color: [255, 0, 0],
+        opacity: 1,
+        blendMode: 'normal',
+        size: 3,
+        position: 'center',
+      },
+    };
+    const a = createRasterLayer('A', TileGrid.filled(64, 64, [0, 0, 255, 255]), { styles });
+    const t = createTextLayer('T', textModel('Hi', DEFAULT_TEXT_STYLE), { x: 1, y: 2 }, new TileGrid(), {
+      styles: { stroke: styles.stroke! },
+    });
+    const sh = createShapeLayer(
+      'S',
+      shapeModel(DEFAULT_SHAPE_STYLE, 10, 10),
+      { x: 3, y: 4 },
+      new TileGrid(),
+      {
+        styles: { outerGlow: { ...styles.outerGlow!, enabled: true } },
+      },
+    );
+    const plain = createRasterLayer('P', TileGrid.filled(8, 8, [0, 0, 0, 255]));
+    const back = roundTrip(new Document(64, 64, [a, t, sh, plain])).doc.layers as RasterLayer[];
+    expect(back[0]!.styles).toEqual(styles);
+    expect(back[1]!.styles).toEqual({ stroke: styles.stroke });
+    expect(back[2]!.styles).toEqual({ outerGlow: { ...styles.outerGlow, enabled: true } });
+    expect(back[3]!.styles ?? null).toBeNull();
+    const entries = JSON.parse(
+      strFromU8(
+        unzipSync(writeIep(toSnapshot(new Document(64, 64, [plain])), { appVersion: '0.1.0' }))[
+          'manifest.json'
+        ]!,
+      ),
+    ).layers;
+    expect('styles' in entries[0]).toBe(false);
+  });
+
+  it('opens a layer whose styles are out of range without them, and keeps effects it does not know', () => {
+    const bad = layerEntry({
+      styles: {
+        stroke: {
+          enabled: true,
+          color: [0, 0, 0],
+          opacity: 1,
+          blendMode: 'normal',
+          size: 9000,
+          position: 'outside',
+        },
+      },
+    });
+    expect(
+      readIep(zip(manifest({}, [bad]), { 'layers/0/tiles.bin': oneTile() }), BUDGET).doc.layers[0],
+    ).not.toHaveProperty('styles');
+    const future = layerEntry({ styles: { innerShadow: { enabled: true, size: 5 } } });
+    const read = readIep(zip(manifest({}, [future]), { 'layers/0/tiles.bin': oneTile() }), BUDGET);
+    expect((read.doc.layers[0] as { styles?: unknown }).styles).toEqual({
+      innerShadow: { enabled: true, size: 5 },
     });
   });
 

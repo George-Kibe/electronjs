@@ -6,6 +6,7 @@ import {
   createAdjustmentLayer,
   createRasterLayer,
   Document,
+  type LayerStyles,
 } from '../../src/renderer/src/engine/doc/document';
 import { compositeTile, liveLayers } from '../../src/renderer/src/engine/doc/flatten';
 import { defaultAdjustment, type Adjustment } from '../../src/renderer/src/engine/ops/adjust';
@@ -21,7 +22,7 @@ import { decodePng, encodePng } from './png';
 
 /**
  * Golden images (docs/07 §2, M2 exit): every blend mode × opacity × mask, every adjustment and filter at 3
- * settings, rendered by the CPU reference (deterministic on every OS; the GPU is held to it by the
+ * settings, gradients and layer styles, rendered by the CPU reference (deterministic on every OS; the GPU is held to it by the
  * conformance tests in gpu.gpu.test.ts). Each set is one contact sheet, compared cell by cell within ±2/255.
  * A missing baseline is written (never in CI); `pnpm test:golden --update` rewrites them, only after the
  * change has been reviewed (CLAUDE.md). Failures leave the actual image and a diff in __diff__/.
@@ -327,6 +328,76 @@ describe('golden images', () => {
       }),
     );
     compare('filters', sheetOf(S, rows));
+  });
+
+  it('layer styles: each effect at 3 settings, and all together (FR-LAY-07)', () => {
+    const S = 96;
+    // A soft disc and a hard bar on a pale backdrop: effects follow anti-aliased and straight edges.
+    const shape = image(S, (x, y) => {
+      const disc = Math.max(0, Math.min(1, 22 - Math.hypot(x - 36, y - 38)));
+      if (x >= 54 && x < 66 && y >= 20 && y < 76) return [40, 90, 200, 255];
+      return [240, 170, 30, Math.round(disc * 255)];
+    });
+    const fx = { enabled: true, opacity: 1, blendMode: 'normal' as const };
+    const shadow = (angle: number, distance: number, spread: number, size: number, opacity = 0.75) => ({
+      dropShadow: {
+        ...fx,
+        color: [0, 0, 0] as [number, number, number],
+        blendMode: 'multiply' as const,
+        opacity,
+        angle,
+        distance,
+        spread,
+        size,
+      },
+    });
+    const glow = (spread: number, size: number, color: [number, number, number]) => ({
+      outerGlow: { ...fx, color, blendMode: 'screen' as const, opacity: 0.9, spread, size },
+    });
+    const stroke = (size: number, position: 'outside' | 'inside' | 'center') => ({
+      stroke: { ...fx, color: [200, 0, 60] as [number, number, number], size, position },
+    });
+    const rows: Array<Array<{ label: string; styles: LayerStyles; fill?: number }>> = [
+      [
+        { label: 'shadow 120° 6px hard', styles: shadow(120, 6, 1, 0) },
+        { label: 'shadow 90° 8px soft', styles: shadow(90, 8, 0, 10) },
+        { label: 'shadow -45° 10px spread', styles: shadow(-45, 10, 0.5, 8, 1) },
+      ],
+      [
+        { label: 'glow soft', styles: glow(0, 10, [255, 255, 190]) },
+        { label: 'glow spread', styles: glow(0.6, 12, [0, 220, 255]) },
+        { label: 'glow hard', styles: glow(1, 6, [255, 0, 200]) },
+      ],
+      [
+        { label: 'stroke 3 outside', styles: stroke(3, 'outside') },
+        { label: 'stroke 4 inside', styles: stroke(4, 'inside') },
+        { label: 'stroke 6 center', styles: stroke(6, 'center') },
+      ],
+      [
+        {
+          label: 'all',
+          styles: { ...shadow(135, 7, 0, 6), ...glow(0, 8, [255, 255, 190]), ...stroke(2, 'outside') },
+        },
+        { label: 'all, fill 0', styles: { ...shadow(135, 7, 0, 6), ...stroke(2, 'center') }, fill: 0 },
+        {
+          label: 'stroke multiply',
+          styles: { stroke: { ...stroke(5, 'outside').stroke, blendMode: 'multiply' } },
+        },
+      ],
+    ];
+    const sheet = sheetOf(
+      S,
+      rows.map((row) =>
+        row.map(({ label, styles, fill }) => {
+          const doc = new Document(S, S, [
+            createRasterLayer('bg', TileGrid.filled(S, S, [225, 235, 245, 255])),
+            createRasterLayer('shape', TileGrid.fromRgba(S, S, shape), { styles, fillOpacity: fill ?? 1 }),
+          ]);
+          return { label, rgba: render(doc, S) };
+        }),
+      ),
+    );
+    compare('layer-styles', sheet);
   });
 
   it('gradients: 5 types at 3 settings each (FR-PNT-04)', () => {

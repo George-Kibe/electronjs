@@ -61,6 +61,8 @@ import {
   createShapeLayer,
   createTextLayer,
   hasPixels,
+  hasStyles,
+  type LayerStyles,
   isVector,
   rasterize,
   textOrigin,
@@ -78,6 +80,16 @@ import {
   type LayerProps,
 } from './doc/document';
 import { compositePixel, compositeTile, liveLayers, flattenPreview } from './doc/flatten';
+import {
+  cachedEffects,
+  effectsFresh,
+  effectsInput,
+  effectsStamp,
+  storeEffects,
+  type EffectGrids,
+  type EffectPasses,
+  type StyledLayer,
+} from './doc/effects-cache';
 import {
   duplicateLayer,
   flattenImage,
@@ -433,6 +445,8 @@ export type EditorSnapshot = {
   filtering: { layerId: string; filter: Filter; preview: boolean; updating: boolean } | null;
   /** Filter › Last Filter (Ctrl+Alt+F) has something to repeat. */
   canRepeatFilter: boolean;
+  /** Layer › Layer Style… open (FR-LAY-07): the layer and the styles tried so far (shown live). */
+  styling: { layerId: string; layerName: string; styles: LayerStyles } | null;
   /** View › Rulers / Guides / Lock Guides / Snap (FR-NAV-04). */
   view: { rulers: boolean; guides: boolean; guidesLocked: boolean; snap: boolean; grid: boolean };
   /** Guides, document px (FR-NAV-04). */
@@ -484,6 +498,8 @@ export type LayerRow = {
   clipped: boolean;
   /** The layer mask (FR-LAY-04): its state and a key that changes with its contents (for its thumbnail). */
   mask: { enabled: boolean; linked: boolean; key: string } | null;
+  /** Has layer styles switched on (FR-LAY-07): the row shows fx. */
+  styled: boolean;
 };
 
 type ActiveStroke = {
@@ -1022,6 +1038,7 @@ export class Editor {
     if (this.filtering) window.clearTimeout(this.filtering.timer);
     this.filtering = null;
     this.filterPreview = null;
+    this.styling = null;
     this.sampling = null;
     this.cropDrag = null;
     this.strokeBuffer.clear();
@@ -1172,6 +1189,7 @@ export class Editor {
     if (this.filtering) window.clearTimeout(this.filtering.timer);
     this.filtering = null;
     this.filterPreview = null;
+    this.styling = null;
     this.strokeBuffer.clear();
     this.doc = doc;
     this.history = new History(
@@ -1313,6 +1331,14 @@ export class Editor {
         updating: this.filtering.running || this.filtering.timer !== 0,
       },
       canRepeatFilter: this.lastFilter !== null,
+      styling:
+        this.styling && doc?.has(this.styling.layerId)
+          ? {
+              layerId: this.styling.layerId,
+              layerName: doc.layer(this.styling.layerId).name,
+              styles: this.styling.styles,
+            }
+          : null,
       adjusting: this.adjusting && {
         layerId: this.adjusting.layerId,
         adjustment: this.adjusting.adjustment,
@@ -1581,6 +1607,78 @@ export class Editor {
     this.exec(new SetLayerPropsCommand(id, props), { coalesce });
   }
 
+  // ---- layer styles (FR-LAY-07) ---------------------------------------------------------------------
+
+  /** Layer › Layer Style… open: the styles being tried, drawn live; OK makes them one undo step. */
+  private styling: { layerId: string; styles: LayerStyles } | null = null;
+
+  /** Layer › Layer Style… (and the Layers panel's fx button) for the active layer, or `id`. */
+  beginLayerStyle(id?: string): void {
+    const doc = this.doc;
+    if (!doc || this.styling) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const layerId = id ?? doc.activeLayerId;
+    const layer = doc.layer(layerId);
+    if (!hasPixels(layer))
+      return this.notice(
+        'Layer styles apply to pixel, text and shape layers, not to groups or adjustment layers.',
+      );
+    if (layer.locks.all) return this.notice('This layer is locked.');
+    this.styling = { layerId, styles: structuredClone(layer.styles ?? {}) };
+    this.changed();
+  }
+
+  /** The dialog's settings changed: the canvas shows them at once. */
+  setLayerStyle(styles: LayerStyles): void {
+    if (!this.styling) return;
+    this.styling = { ...this.styling, styles };
+    this.changed();
+  }
+
+  /** OK: the styles become the layer's, as one undo step ("Layer Style"); unchanged = no step. */
+  commitLayerStyle(): void {
+    const s = this.styling;
+    const doc = this.doc;
+    this.styling = null;
+    if (!s || !doc?.has(s.layerId)) return this.changed();
+    const layer = doc.layer(s.layerId);
+    const next = Object.keys(s.styles).length ? s.styles : null;
+    if (!hasPixels(layer) || JSON.stringify(layer.styles ?? null) === JSON.stringify(next))
+      return this.changed();
+    this.exec(new SetLayerPropsCommand(s.layerId, { styles: next }));
+  }
+
+  cancelLayerStyle(): void {
+    if (!this.styling) return;
+    this.styling = null;
+    this.changed();
+  }
+
+  /** Layer › Layer Style › Clear Layer Style. */
+  clearLayerStyle(): void {
+    const doc = this.doc;
+    if (!doc) return;
+    const layer = doc.activeLayer;
+    if (!hasPixels(layer) || !layer.styles) return;
+    if (layer.locks.all) return this.notice('This layer is locked.');
+    this.exec(new SetLayerPropsCommand(layer.id, { styles: null }));
+  }
+
+  /** The document with the dialog's styles on its layer (the canvas while Layer Style is open). */
+  private stylePreview(): Document | null {
+    const s = this.styling;
+    const doc = this.doc;
+    if (!s || !doc?.has(s.layerId)) return null;
+    const swap = (list: readonly Layer[]): Layer[] =>
+      list.map((l): Layer => {
+        if (l.type === 'group') return { ...l, children: swap(l.children) };
+        return l.id === s.layerId && hasPixels(l) ? ({ ...l, styles: s.styles } as Layer) : l;
+      });
+    const preview = new Document(doc.width, doc.height, swap(doc.layers));
+    preview.selection = doc.selection;
+    return preview;
+  }
+
   setLayerVisible(id: string, visible: boolean): void {
     this.setLayerProps(id, { visible });
   }
@@ -1622,7 +1720,12 @@ export class Editor {
       ...(hasPixels(layer) ? { mask: null } : {}),
     } as Layer;
     if (plain.type === 'group') plain.passThrough = false;
-    const thumb = flattenPreview(liveLayers([plain]), doc.width, doc.height, maxSide);
+    const thumb = flattenPreview(
+      liveLayers([plain], () => null),
+      doc.width,
+      doc.height,
+      maxSide,
+    );
     if (this.thumbs.size > 500) this.thumbs.clear();
     this.thumbs.set(key, thumb);
     return thumb;
@@ -2398,6 +2501,7 @@ export class Editor {
     window.clearTimeout(this.filtering.timer);
     this.filtering = null;
     this.filterPreview = null;
+    this.styling = null;
     this.changed();
   }
 
@@ -4577,7 +4681,7 @@ export class Editor {
   private colorAt(x: number, y: number): string | null {
     const doc = this.doc;
     if (!doc || x < 0 || y < 0 || x >= doc.width || y >= doc.height) return null;
-    const [r, g, b, a] = compositePixel(liveLayers(doc.layers), x, y);
+    const [r, g, b, a] = compositePixel(liveLayers(doc.layers, cachedEffects), x, y);
     if (a === 0) return null;
     return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
   }
@@ -4663,6 +4767,57 @@ export class Editor {
 
   // ---- rendering -------------------------------------------------------------------------------
 
+  /** Grids whose effects the ops worker is computing (FR-LAY-07). */
+  private readonly effectJobs = new WeakSet<TileGrid>();
+
+  /**
+   * A styled layer's effects for the screen: the last computed ones, while stale ones are computed again in
+   * the ops worker (one job per layer at a time; the frame after a result checks again, so the latest
+   * pixels and styles always win).
+   */
+  private readonly displayEffects = (l: StyledLayer): EffectPasses | null => {
+    if (!effectsFresh(l) && !this.effectJobs.has(l.tiles)) {
+      const grid = l.tiles;
+      const stamp = effectsStamp(l);
+      const input = effectsInput(l);
+      const job: OpsJob = {
+        op: 'effects',
+        layer: {
+          id: l.id,
+          tiles: [...input.tiles].map(([k, t]) => [k, new Uint8Array(t.buffer, t.byteOffset, t.byteLength)]),
+        },
+        mask: input.mask
+          ? {
+              tiles: [...input.mask.tiles].map(([k, t]) => [
+                k,
+                new Uint8Array(t.buffer, t.byteOffset, t.byteLength),
+              ]),
+              background: input.mask.background,
+            }
+          : null,
+        styles: input.styles,
+      };
+      this.effectJobs.add(grid);
+      const run = this.options.runOps ?? ((j: OpsJob) => Promise.resolve(runOpsJob(j)));
+      run(job, () => {})
+        .then((result) => {
+          const grids: EffectGrids = {};
+          for (const r of result) grids[r.id as keyof EffectGrids] = toGrid(r.tiles);
+          storeEffects(l, stamp, grids);
+        })
+        .catch((err: unknown) => {
+          // Not again for the same inputs: the layer shows without its effects until it changes.
+          console.error('[layer styles]', err);
+          storeEffects(l, stamp, {});
+        })
+        .finally(() => {
+          this.effectJobs.delete(grid);
+          this.requestRender();
+        });
+    }
+    return cachedEffects(l);
+  };
+
   requestRender(inputTime?: number): void {
     if (inputTime !== undefined) this.pendingInputTimes.push(inputTime);
     if (this.frame) return;
@@ -4711,6 +4866,7 @@ export class Editor {
         this.textEditPreview() ??
         this.adjustPreview ??
         this.filterPreview ??
+        this.stylePreview() ??
         this.doc,
       this.viewport,
       { cssWidth, cssHeight, width, height, dpr },
@@ -4719,6 +4875,7 @@ export class Editor {
       {
         pixelGrid: this.pixelGrid,
         transform: shown,
+        effects: this.displayEffects,
         quickMask: this.quickMask
           ? {
               selection: this.doc.selection,
@@ -4838,6 +4995,7 @@ function layerRows(layers: Layer[]): LayerRow[] {
           l.type !== 'group' && l.mask
             ? { enabled: l.mask.enabled, linked: l.mask.linked, key: maskKey(l.mask) }
             : null,
+        styled: hasPixels(l) && hasStyles(l.styles),
       });
       if (l.type === 'group' && !l.collapsed) visit(l.children, depth + 1, l.id);
     }
