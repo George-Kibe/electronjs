@@ -5,7 +5,9 @@ import type { FileRef } from '@shared/schemas';
 import type { Editor } from '../engine/editor';
 import { api, errorMessage, events } from '../lib/api';
 import { decodeImage } from '../lib/codec';
-import { encodeExport, readProject, thumbnailPng, writeProject } from '../lib/files';
+import { encodeExport, readProject, readPsdBytes, thumbnailPng, writeProject } from '../lib/files';
+import { installedFaces } from '../lib/fonts';
+import { applyFonts } from '../engine/io/psd-fonts';
 import type { UnsavedChoice } from './components/UnsavedDialog';
 
 const LAST_EXPORT_KEY = 'export.last';
@@ -31,6 +33,7 @@ function saveLastExport(options: ExportOptions): void {
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled';
 const isProjectFile = (ref: FileRef) => /\.iep$/i.test(ref.displayName);
+const isPsdFile = (ref: FileRef) => /\.ps[db]$/i.test(ref.displayName);
 
 export type FileActions = ReturnType<typeof useFileActions>;
 
@@ -148,6 +151,16 @@ export function useFileActions(
           const { doc, readOnlyReason } = await readProject(await api.file.readBytes(ref));
           editor.openProject(doc, ref, readOnlyReason, replace);
           setNotice(readOnlyReason ? `${readOnlyReason} Use Save As to keep your changes.` : null);
+        } else if (isPsdFile(ref)) {
+          // FR-DOC-07: parsed in the file worker; fonts are checked here, where they are known.
+          const { doc, notices } = await readPsdBytes(await api.file.readBytes(ref));
+          const missing = applyFonts(doc, await installedFaces());
+          if (missing.length)
+            notices.push(
+              `Text in fonts that are not installed (${missing.join(', ')}) was opened as pixels.`,
+            );
+          editor.openImported(doc, ref, replace);
+          setNotice(notices.length ? `Opened ${ref.displayName} with changes: ${notices.join(' ')}` : null);
         } else {
           const { header, rgba } = await decodeImage(ref);
           editor.loadImage(

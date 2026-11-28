@@ -2,6 +2,7 @@ import type { ExportOptions } from '@shared/export-options';
 import type { SelectionClip } from '../engine/doc/selection';
 import type { DocSnapshot } from '../engine/io/snapshot';
 import type { IepReadResult } from '../engine/io/iep';
+import type { PsdImport } from '../engine/io/psd';
 import type { FilesRequest, FilesResponse } from '../workers/files.worker';
 import { api } from './api';
 import { codecPort } from './codec';
@@ -57,6 +58,29 @@ export function readProject(bytes: Uint8Array): Promise<IepReadResult> {
   return request({ op: 'readIep', bytes, maxTileBytes: MAX_PROJECT_TILE_BYTES }, [
     bytes.buffer as ArrayBuffer,
   ]);
+}
+
+/**
+ * Opens a PSD in the file worker (FR-DOC-07). A parse that runs past 60 s ends the worker (docs/06 §3): a
+ * crafted file cannot hang the window, and the next request starts a fresh worker.
+ */
+export function readPsdBytes(bytes: Uint8Array, timeoutMs = 60_000): Promise<PsdImport> {
+  const parse = request<PsdImport>({ op: 'readPsd', bytes, maxBytes: MAX_PROJECT_TILE_BYTES }, [
+    bytes.buffer as ArrayBuffer,
+  ]);
+  let timer = 0;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      const w = worker;
+      worker = null;
+      w?.terminate();
+      for (const p of pending.values())
+        p.reject(new Error('Opening the PSD took too long, so it was stopped.'));
+      pending.clear();
+      reject(new Error('Opening the PSD took too long, so it was stopped.'));
+    }, timeoutMs);
+  });
+  return Promise.race([parse, timeout]).finally(() => window.clearTimeout(timer));
 }
 
 export function writeProject(doc: DocSnapshot, appVersion: string): Promise<Uint8Array> {

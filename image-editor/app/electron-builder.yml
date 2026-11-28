@@ -14,7 +14,7 @@ asarUnpack:
   - '**/node_modules/sharp/**'
   - '**/node_modules/@img/**'
 fileAssociations:
-  - ext: [png, jpg, jpeg, webp, avif, gif, bmp, tif, tiff]
+  - ext: [psd, png, jpg, jpeg, webp, avif, gif, bmp, tif, tiff]
     name: Image
     role: Editor
     rank: Alternate

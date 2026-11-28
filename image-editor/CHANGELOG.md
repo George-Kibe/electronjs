@@ -61,6 +61,10 @@ All notable changes to ImageEditor are documented here. The format follows
 - View › Grid (Ctrl+') shows a grid that things snap to. The Navigator panel (Window › Navigator) shows
   the whole image with the part in view outlined; click or drag in it to move around, and use its slider
   to zoom.
+- Open Photoshop files (.psd, .psb): layers, groups, masks, clipping, blend modes, opacity, adjustment
+  layers, drop shadow, outer glow and stroke, guides and resolution come in. Text stays editable when its
+  fonts are installed. Smart objects and shapes open as pixels. A note lists anything that was changed or
+  left out. Save keeps your work as a project.
 - Layer styles: Layer › Layer Style › Layer Style… (or the fx button in the Layers panel) adds a drop
   shadow, an outer glow or a stroke to a pixel, text or shape layer: colour, blend mode, opacity, and the
   shadow's angle and distance, spread and size. The canvas shows each change as you make it; OK keeps them

@@ -5,15 +5,18 @@ import type { ExportOptions } from '@shared/export-options';
 import { flatten, flattenPreview } from '../engine/doc/flatten';
 import { clipToSelection, type SelectionClip } from '../engine/doc/selection';
 import { IepError, readIep, writeIep } from '../engine/io/iep';
+import { PsdError, readPsdFile } from '../engine/io/psd';
 import { snapshotLayers, type DocSnapshot, type LayerSnapshot } from '../engine/io/snapshot';
 
 /**
- * File worker (docs/02 §2): `.iep` zip read/write, flattening for export and previews. Keeps full-canvas
+ * File worker (docs/02 §2): `.iep` zip read/write, PSD import, flattening for export and previews. Keeps full-canvas
  * buffers and untrusted project parsing off the UI thread. Export pixels stream from here straight to the
  * codec host over a MessagePort the page transfers in.
  */
 export type FilesRequest =
   | { op: 'readIep'; bytes: Uint8Array; maxTileBytes: number }
+  /** PSD import (FR-DOC-07): parsed here, never on the page (docs/06 §2). */
+  | { op: 'readPsd'; bytes: Uint8Array; maxBytes: number }
   | { op: 'writeIep'; doc: DocSnapshot; appVersion: string }
   /** Recent-files thumbnail (FR-GEN-08): a small PNG of the composite. */
   | { op: 'thumbnail'; doc: DocSnapshot; maxSide: number }
@@ -36,7 +39,7 @@ export type FilesResponse =
       id: number;
       ok: false;
       message: string;
-      code: 'INVALID_PROJECT' | 'CODEC' | 'INTERNAL' | 'CLIPBOARD';
+      code: 'INVALID_PROJECT' | 'INVALID_PSD' | 'CODEC' | 'INTERNAL' | 'CLIPBOARD';
     }
   | { id: number; progress: number };
 
@@ -155,6 +158,9 @@ self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
     if (req.op === 'readIep') {
       const result = readIep(req.bytes, { maxTileBytes: req.maxTileBytes });
       reply({ id, ok: true, result }, [...new Set(tileBuffers(result.doc.layers))]);
+    } else if (req.op === 'readPsd') {
+      const result = readPsdFile(req.bytes, { maxBytes: req.maxBytes });
+      reply({ id, ok: true, result }, [...new Set(tileBuffers(result.doc.layers))]);
     } else if (req.op === 'writeIep') {
       const bytes = writeIep(req.doc, { appVersion: req.appVersion, previewPng: await previewPng(req.doc) });
       reply({ id, ok: true, result: bytes }, [bytes.buffer as ArrayBuffer]);
@@ -175,6 +181,7 @@ self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
     }
   } catch (err) {
     if (err instanceof IepError) reply({ id, ok: false, code: 'INVALID_PROJECT', message: err.message });
+    else if (err instanceof PsdError) reply({ id, ok: false, code: 'INVALID_PSD', message: err.message });
     else if (err instanceof ClipboardError) reply({ id, ok: false, code: 'CLIPBOARD', message: err.message });
     else if (err instanceof Error && 'codec' in err)
       reply({ id, ok: false, code: 'CODEC', message: err.message });
