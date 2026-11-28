@@ -443,6 +443,33 @@ floating panels · offline installer variant (Q3)
 **Exit:** T-AI-01, T-BAT-01 green. NFR-PERF-06 met. The model license gate passes. The model is chosen
 (Q2) and recorded in ADR-0006.
 
+Slices (planned at the start of M4). The human decided Q2 (BiRefNet lite + U²-Net small, from pinned
+upstream URLs) and approved the ⚑ slices, which touch "ask a human first" areas: AI model URLs and hashes,
+codec-host (batch) and the `.iep` format (selection channels).
+
+- [ ] Slice 1 ⚑ — on-device AI (FR-AI-01..05, FR-SEL-08), T-AI-01, NFR-PERF-06, in parts:
+  - [x] 1a Models: the registry, downloads by main, Preferences › AI models. As built: `shared/models.ts`
+        lists BiRefNet lite (onnx-community's fp16 ONNX at commit de15b22, MIT, 114.5 MB) and U²-Net small
+        (u2netp, Apache-2.0, 4.6 MB, byte-identical to rembg's), each with its pinned URL, SHA-256 and size;
+        a test enforces the license allowlist. Main's `ModelStore` downloads only those URLs (Electron's
+        `net.fetch`, so the system proxy applies), streaming into a `.part` file while hashing; the exact
+        size and hash or the file is deleted, then an atomic rename. Progress, cancel and remove; one
+        download per model at a time; older versions are removed. Preferences › AI models shows each model
+        with its size before download, license and source. Tests fetch models with
+        `test/fixtures/models/fetch.mjs` (cached in CI) and E2E serves them through `E2E_MODEL_DIR`. E2E
+        green on 3 OSes (run 46182634937).
+  - [ ] 1b The AI worker (onnxruntime-web: WebGPU, else WASM SIMD with threads), Layer › Remove Background
+        (a layer mask, FR-AI-01) and Select › Subject (FR-AI-02/FR-SEL-08), the first-use download prompt,
+        T-AI-01 on public-domain fixture photos with stored reference mattes, NFR-PERF-06.
+- [ ] Slice 2 ⚑ — batch processing (FR-BAT-01..04), T-BAT-01: the batch window and action chain, a batch
+      job in codec-host, progress, cancel, the report, presets, concurrency.
+- [ ] Slice 3 — Fade the last filter (FR-FLT-02), Rotate View (R, FR-NAV-03), Distort and Perspective
+      (FR-TRF-05).
+- [ ] Slice 4 — custom keyboard shortcuts (FR-GEN-03), floating panels.
+- [ ] Slice 5 ⚑ — selections saved as channels in the document (FR-SEL-07): a new `.iep` entry.
+- [ ] Slice 6 ⚑ — batch background removal (FR-BAT-05) and the offline installer variant with the models
+      bundled (Q3).
+
 ## M5 — Hardening & v1.0
 
 FR-GEN-06 (Swahili) · accessibility audit (WCAG 2.2 AA on chrome) · codec-host OS sandboxing ([Security §2](06-security.md#2-isolation-design)) ·

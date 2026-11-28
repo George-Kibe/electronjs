@@ -22,6 +22,7 @@ import { launchPaths } from './services/launch-args';
 import { logger } from './services/logger';
 import { RecentFiles } from './services/recent-files';
 import { RecoveryStore } from './services/recovery';
+import { fileFetch, ModelStore } from './services/models';
 import { SettingsStore } from './services/settings-store';
 import { UpdateService } from './services/updater';
 
@@ -244,6 +245,17 @@ if (!app.requestSingleInstanceLock()) {
       for (const w of BrowserWindow.getAllWindows()) w.webContents.send('recent.changed');
     });
 
+    // AI models (FR-AI-04): downloaded by main from the registry's pinned URLs only. E2E: E2E_MODEL_DIR holds
+    // files named by their SHA-256 that stand in for the network (the checks are the same).
+    const modelDir = process.env['E2E_MODEL_DIR'];
+    const models = new ModelStore({
+      dir: join(app.getPath('userData'), 'models'),
+      fetch: modelDir ? fileFetch(modelDir) : (url, init) => net.fetch(url, init),
+      onStatus: (status) => {
+        for (const w of BrowserWindow.getAllWindows()) w.webContents.send('models.status', status);
+      },
+    });
+
     registerIpc(
       ipcMain,
       createHandlers({
@@ -287,6 +299,7 @@ if (!app.requestSingleInstanceLock()) {
         launchPaths: launchPaths(process.argv, app.isPackaged),
         updates,
         crash,
+        models,
       }),
       makeSenderCheck(() => (isDev ? devServerUrl! : APP_ORIGIN)),
       (channel, err) => logger.error(`IPC ${channel} failed`, err),

@@ -96,6 +96,9 @@ with these specifics:
   profile and orientation-normalised pixels. The policy is shown in the export dialog every time.
 - **AI stays local:** the model runs in-process. The only network call is the model download (which sends
   no image data), with explicit consent, and it can be avoided with the offline installer variant.
+  *As built (M4):* main downloads only the registry's pinned URLs (`shared/models.ts`: a Hugging Face file
+  at a fixed commit, its size and SHA-256), when the user asks, into `<userData>/models/`; a file that is
+  not exactly those bytes is deleted. The renderer's CSP keeps `connect-src 'self'`: it never fetches.
 - Recent-file thumbnails and recovery snapshots stay in `<userData>`. "Clear recent" and
   "Discard recovery" are available. Uninstall can remove all user data.
 

@@ -128,6 +128,7 @@ test(`[${target}] runs cross-origin isolated with the security baseline`, async 
       'events',
       'file',
       'files',
+      'models',
       'recent',
       'recovery',
       'settings',

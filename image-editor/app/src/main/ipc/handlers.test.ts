@@ -8,6 +8,7 @@ import { RecentFiles } from '../services/recent-files';
 import { RecoveryStore } from '../services/recovery';
 import { SettingsStore } from '../services/settings-store';
 import { UpdateBlockedError } from '../services/updater';
+import { ModelError } from '../services/models';
 import { createHandlers, type HandlerDeps } from './handlers';
 
 const dir = mkdtempSync(join(tmpdir(), 'ie-handlers-'));
@@ -55,6 +56,13 @@ function setup(over: Partial<HandlerDeps> = {}, launchPaths: string[] = []) {
       install: vi.fn(async () => undefined),
     },
     crash: { rendererError: vi.fn(async () => undefined) },
+    models: {
+      status: vi.fn(async () => []),
+      download: vi.fn(async () => undefined),
+      cancel: vi.fn(),
+      remove: vi.fn(async () => undefined),
+      read: vi.fn(async () => new Uint8Array([1, 2, 3])),
+    },
     ...over,
   };
   return { refs, codec, dialog, deps, handlers: createHandlers(deps), event: { sender: { id: 1 } } as never };
@@ -178,6 +186,29 @@ describe('IPC handlers', () => {
     );
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
     expect(await handlers['dialog.saveAs']({ suggestedName: 'x', kind: 'jpeg' }, event)).toBeNull();
+  });
+
+  it('AI models: passes model ids through and turns model errors into their codes (FR-AI-04)', async () => {
+    const download = vi.fn(async () => {
+      throw new ModelError(
+        'DOWNLOAD_FAILED',
+        'The downloaded model was damaged (its checksum did not match).',
+      );
+    });
+    const { handlers, deps, event } = setup({
+      models: { ...setup().deps.models, download, read: vi.fn(async () => new Uint8Array([7])) },
+    });
+    await expect(handlers['models.download']({ id: 'u2netp' }, event)).rejects.toMatchObject({
+      code: 'DOWNLOAD_FAILED',
+      message: expect.stringContaining('checksum'),
+    });
+    expect(download).toHaveBeenCalledWith('u2netp');
+    expect(await handlers['models.read']({ id: 'birefnet-lite' }, event)).toEqual(new Uint8Array([7]));
+    await handlers['models.cancel']({ id: 'u2netp' }, event);
+    expect(deps.models.cancel).toHaveBeenCalledWith('u2netp');
+    // Anything else stays an internal error (not shown to the user as is).
+    download.mockRejectedValueOnce(new Error('disk exploded'));
+    await expect(handlers['models.download']({ id: 'u2netp' }, event)).rejects.toThrow('disk exploded');
   });
 
   it('writes only to refs from a save dialog or an opened project (docs/06 §4)', async () => {
