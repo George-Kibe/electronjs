@@ -3,6 +3,7 @@ import type { SelectionClip } from '../engine/doc/selection';
 import type { DocSnapshot } from '../engine/io/snapshot';
 import type { IepReadResult } from '../engine/io/iep';
 import type { PsdImport } from '../engine/io/psd';
+import type { PsdExport } from '../engine/io/psd-write';
 import type { FilesRequest, FilesResponse } from '../workers/files.worker';
 import { api } from './api';
 import { codecPort } from './codec';
@@ -81,6 +82,11 @@ export function readPsdBytes(bytes: Uint8Array, timeoutMs = 60_000): Promise<Psd
     }, timeoutMs);
   });
   return Promise.race([parse, timeout]).finally(() => window.clearTimeout(timer));
+}
+
+/** The document as a PSD (FR-DOC-08), written in the file worker; `notices` lists what became pixels. */
+export function writePsdBytes(doc: DocSnapshot): Promise<PsdExport> {
+  return request({ op: 'writePsd', doc });
 }
 
 export function writeProject(doc: DocSnapshot, appVersion: string): Promise<Uint8Array> {

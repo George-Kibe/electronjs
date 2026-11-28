@@ -69,6 +69,7 @@ export function menuTemplate(
         { type: 'separator' },
         cmd('Export As…', 'file.exportAs', 'CmdOrCtrl+Alt+Shift+W'),
         cmd('Quick Export as PNG', 'file.quickExport', "CmdOrCtrl+Alt+Shift+'"),
+        cmd('Export as PSD…', 'file.exportPsd'),
         ...(mac
           ? []
           : [

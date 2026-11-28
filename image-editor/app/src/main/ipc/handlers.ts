@@ -60,6 +60,8 @@ const OPEN_FILTERS = [
 ];
 
 const PROJECT = { label: 'ImageEditor project', extensions: ['iep'] };
+/** PSD export (FR-DOC-08): written by the renderer's file worker, saved by main like any other file. */
+const PSD = { label: 'Photoshop document', extensions: ['psd'] };
 
 function withExtension(path: string, extensions: string[]): string {
   const ext = extname(path).slice(1).toLowerCase();
@@ -123,7 +125,7 @@ export function createHandlers(deps: HandlerDeps): Handlers {
     },
 
     'dialog.saveAs': async ({ suggestedName, kind }, event) => {
-      const info = kind === 'project' ? PROJECT : FORMAT_INFO[kind];
+      const info = kind === 'project' ? PROJECT : kind === 'psd' ? PSD : FORMAT_INFO[kind];
       const win = deps.window(event.sender);
       const options = {
         title: kind === 'project' ? 'Save' : 'Export',

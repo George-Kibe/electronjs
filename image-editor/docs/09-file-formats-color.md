@@ -71,6 +71,10 @@ features opens as pixels rather than as text with a warning; the embedded colour
 yet (the notice names it). Point text is placed from its baseline with a typical ascent, so editing it may
 move it by a pixel or two. Every change is listed in one notice after opening.
 
+*As built (M3 slice 7, export):* `engine/io/psd-write.ts` in the file worker, from File › Export as PSD….
+Shapes are written as pixels (as the table says), layer styles as their Photoshop effects, and text with
+its runs plus our rendering. No ICC profile is embedded yet (the file is untagged sRGB).
+
 **Compatibility promise:** a PSD made by ImageEditor re-opens in Photoshop, GIMP and Photopea with its
 layers, masks, groups, blend modes, opacity and text intact (verified manually each release with a
 checklist file).

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { docCanvas, launch, paintLine, stubSaveDialog, target, zoomField } from './app';
+import { appRoot, docCanvas, launch, paintLine, stubSaveDialog, target, zoomField } from './app';
 
 /**
  * The M1 exit journeys (docs/07 §4, docs/10 M1), end to end and checked in the exported file:
@@ -212,5 +212,35 @@ test(`[${target}] NFR-PERF-05: Gaussian blur radius 50 on a 24 MP layer`, async 
   test.info().annotations.push({ type: 'gaussian-50-24mp', description: line });
   console.log(`[${process.platform}/${target}] Gaussian blur r=50 on 24 MP: ${line}`);
   expect(warm).toBeGreaterThan(0);
+  await close();
+});
+
+test(`[${target}] journey 5: open PSD → edit a text layer → export PSD → reopen (FR-DOC-07/08)`, async () => {
+  const exported = join(dir, 'jambo');
+  {
+    const { app, win, close } = await launch([join(appRoot, 'test', 'fixtures', 'psd', 'text.psd')]);
+    await expect(win.getByLabel('Document', { exact: true })).toHaveText('text.psd');
+    const layers = win.getByRole('listbox', { name: 'Layers' });
+    // The text came in editable (a generic family is on every machine): edit it in place.
+    await layers.getByRole('button', { name: 'Edit Hello text' }).dblclick();
+    const editor = win.getByRole('textbox', { name: 'Text' });
+    await expect(editor).toHaveText('Hello');
+    await win.keyboard.press('ControlOrMeta+a');
+    await win.keyboard.type('Jambo');
+    await win.keyboard.press('Escape');
+    await expect(win.getByRole('list', { name: 'History' })).toContainText('Edit Type Layer');
+    // File › Export as PSD… writes a copy.
+    await stubSaveDialog(app, exported);
+    await menu(app, ['File', 'Export as PSD…']);
+    await expect(win.getByRole('status').filter({ hasText: 'Exported jambo.psd.' })).toBeVisible();
+    await close();
+  }
+  const { win, close } = await launch([`${exported}.psd`]);
+  await expect(win.getByLabel('Document', { exact: true })).toHaveText('jambo.psd');
+  const layers = win.getByRole('listbox', { name: 'Layers' });
+  await layers.getByRole('button', { name: 'Edit Hello text' }).dblclick();
+  await expect(win.getByRole('textbox', { name: 'Text' })).toHaveText('Jambo');
+  await win.keyboard.press('Escape');
+  await expect(layers.getByRole('option', { name: /Background/ })).toBeAttached();
   await close();
 });

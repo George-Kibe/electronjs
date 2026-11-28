@@ -5,7 +5,14 @@ import type { FileRef } from '@shared/schemas';
 import type { Editor } from '../engine/editor';
 import { api, errorMessage, events } from '../lib/api';
 import { decodeImage } from '../lib/codec';
-import { encodeExport, readProject, readPsdBytes, thumbnailPng, writeProject } from '../lib/files';
+import {
+  encodeExport,
+  readProject,
+  readPsdBytes,
+  thumbnailPng,
+  writeProject,
+  writePsdBytes,
+} from '../lib/files';
 import { installedFaces } from '../lib/fonts';
 import { applyFonts } from '../engine/io/psd-fonts';
 import type { UnsavedChoice } from './components/UnsavedDialog';
@@ -290,6 +297,21 @@ export function useFileActions(
     [editor, run],
   );
 
+  /** File › Export as PSD… (FR-DOC-08): a copy; the document keeps its own file (a project or none). */
+  const exportPsd = useCallback(async () => {
+    const doc = editor?.getSnapshot().doc;
+    if (!editor || !doc) return;
+    const suggestedName = `${baseName(doc.name)}.psd`;
+    const ref = await run('', () => api.dialog.saveAs({ suggestedName, kind: 'psd' }));
+    if (!ref) return;
+    const snapshot = editor.getDocSnapshot()!;
+    await run(`Exporting ${ref.displayName}…`, async () => {
+      const { bytes, notices } = await writePsdBytes(snapshot);
+      await api.file.writeAtomic(ref, bytes);
+      setNotice([`Exported ${ref.displayName}.`, ...notices].join(' '));
+    });
+  }, [editor, run]);
+
   /** FR-DOC-06: PNG with the last PNG settings (or defaults). */
   const quickExport = useCallback(
     () =>
@@ -341,6 +363,7 @@ export function useFileActions(
       closeExport: () => setExporting(false),
       exportWith,
       quickExport,
+      exportPsd,
       openRef,
       openDialog,
       openRecent,
@@ -361,6 +384,7 @@ export function useFileActions(
       editor,
       exportWith,
       quickExport,
+      exportPsd,
       openRef,
       openDialog,
       openRecent,

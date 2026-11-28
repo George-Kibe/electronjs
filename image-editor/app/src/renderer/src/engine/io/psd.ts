@@ -24,6 +24,7 @@ import {
 } from '../doc/document';
 import type { Adjustment } from '../ops/adjust';
 import { TILE_SIZE, tileKey, type TileKey } from '../tiles/tile';
+import { GENERIC_FONTS } from './psd-fonts';
 import type { DocSnapshot, LayerSnapshot, MaskSnapshot } from './snapshot';
 
 /**
@@ -515,6 +516,9 @@ function stylesOf(fx: LayerEffectsInfo | undefined, ctx: Context): LayerStyles |
 
 /** A guess at the family of a PostScript font name ("TimesNewRomanPS-BoldItalicMT" → Times New Roman). */
 export function fontOf(postscript: string): { family: string; weight: number; italic: boolean } {
+  // CSS generic families (this app's default text is sans-serif): kept as they are, styled by faux flags.
+  if (GENERIC_FONTS.has(postscript.toLowerCase()))
+    return { family: postscript.toLowerCase(), weight: 400, italic: false };
   const [stem = postscript, face = ''] = postscript.split('-');
   const family =
     stem
@@ -589,7 +593,7 @@ function textOf(
       text: chars,
       font: {
         family: font.family,
-        postscriptName: name.slice(0, 256),
+        ...(GENERIC_FONTS.has(name.toLowerCase()) ? {} : { postscriptName: name.slice(0, 256) }),
         weight: s.fauxBold ? 700 : font.weight,
         style: s.fauxItalic || font.italic ? 'italic' : 'normal',
       },
@@ -651,8 +655,12 @@ function maskOf(l: PsdLayer, ctx: Context): MaskSnapshot | null {
   if (!m) return null;
   const background = finite(m.defaultColor, 0) >= 128 ? 255 : 0;
   if (!m.imageData) {
-    if (m.fromVectorData || l.vectorMask) ctx.notes.add('Vector masks were left out.');
-    return null;
+    if (m.fromVectorData || l.vectorMask) {
+      ctx.notes.add('Vector masks were left out.');
+      return null;
+    }
+    // An empty mask rectangle: the mask is its default colour everywhere (Reveal All / Hide All).
+    return { background, enabled: !m.disabled, linked: true, tiles: [] };
   }
   const left = finite(m.left, 0);
   const top = finite(m.top, 0);

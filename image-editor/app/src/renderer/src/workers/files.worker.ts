@@ -6,6 +6,7 @@ import { flatten, flattenPreview } from '../engine/doc/flatten';
 import { clipToSelection, type SelectionClip } from '../engine/doc/selection';
 import { IepError, readIep, writeIep } from '../engine/io/iep';
 import { PsdError, readPsdFile } from '../engine/io/psd';
+import { writePsdFile } from '../engine/io/psd-write';
 import { snapshotLayers, type DocSnapshot, type LayerSnapshot } from '../engine/io/snapshot';
 
 /**
@@ -18,6 +19,8 @@ export type FilesRequest =
   /** PSD import (FR-DOC-07): parsed here, never on the page (docs/06 §2). */
   | { op: 'readPsd'; bytes: Uint8Array; maxBytes: number }
   | { op: 'writeIep'; doc: DocSnapshot; appVersion: string }
+  /** PSD export (FR-DOC-08). */
+  | { op: 'writePsd'; doc: DocSnapshot }
   /** Recent-files thumbnail (FR-GEN-08): a small PNG of the composite. */
   | { op: 'thumbnail'; doc: DocSnapshot; maxSide: number }
   /** Clipboard paste (FR-DOC-02/12): decoded by Chromium inside the sandbox (docs/06 §2). */
@@ -161,6 +164,9 @@ self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
     } else if (req.op === 'readPsd') {
       const result = readPsdFile(req.bytes, { maxBytes: req.maxBytes });
       reply({ id, ok: true, result }, [...new Set(tileBuffers(result.doc.layers))]);
+    } else if (req.op === 'writePsd') {
+      const result = writePsdFile(req.doc);
+      reply({ id, ok: true, result }, [result.bytes.buffer as ArrayBuffer]);
     } else if (req.op === 'writeIep') {
       const bytes = writeIep(req.doc, { appVersion: req.appVersion, previewPng: await previewPng(req.doc) });
       reply({ id, ok: true, result: bytes }, [bytes.buffer as ArrayBuffer]);
