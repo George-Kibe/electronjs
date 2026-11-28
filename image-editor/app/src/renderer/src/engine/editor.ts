@@ -938,6 +938,19 @@ export class Editor {
   }
 
   /**
+   * Opens a document imported from another format (a PSD, FR-DOC-07). It is not a project: Save asks where
+   * to save one. Text that arrived without its rendering is drawn here (the file worker has no fonts).
+   */
+  openImported(snapshot: DocSnapshot, file: DocumentFile | null, replace = false): void {
+    const doc = fromSnapshot(snapshot);
+    if (file) doc.meta.name = file.displayName;
+    for (const l of doc.allLayers())
+      if (l.type === 'text' && l.tiles.size === 0)
+        for (const [k, t] of this.renderTextModel(l.text, textOrigin(l)).tiles.entries()) l.tiles.set(k, t);
+    this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
+  }
+
+  /**
    * Reopens a recovery snapshot (FR-DOC-10) as an unsaved document that keeps its id, so later autosaves
    * overwrite the same recovery entry and saving removes it.
    */

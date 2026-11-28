@@ -53,9 +53,9 @@ tracked for M5.
 | --- | --- | --- |
 | Max input pixels | 400 MP (e.g. 20,000 × 20,000) | sharp `limitInputPixels` (checks header before decoding) |
 | Max document size | 20,000 × 20,000 | Engine refuses larger ones and offers to downscale on import |
-| PSD | Declared dimensions ≤ 20,000², layers ≤ 1,000, total declared channel bytes ≤ memory budget | Checked from headers before allocating |
+| PSD | Declared dimensions ≤ 20,000², layers ≤ 1,000, total declared channel bytes ≤ memory budget | Checked from headers before allocating. *As built:* `scanPsd` reads the header and every layer record (bounds-checked) before ag-psd runs, and ag-psd's `totalMemoryLimit` is the same budget. |
 | `.iep` | Same, plus zip entry size checks | [05 §2.4](05-data-model.md#24-safety-limits-on-load) |
-| Worker timeouts | PSD parse 60 s, zip 60 s, AI 120 s | Terminated. The user sees an error with a retry option. |
+| Worker timeouts | PSD parse 60 s, zip 60 s, AI 120 s | Terminated. The user sees an error with a retry option. *As built (PSD):* the page ends the file worker; the next request starts a new one. |
 | SVG | Not supported in v1 | (If added later: rasterize via librsvg in codec-host with external resource loading disabled.) |
 
 ## 4. Electron hardening

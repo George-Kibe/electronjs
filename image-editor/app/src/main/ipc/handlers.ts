@@ -54,7 +54,7 @@ export type HandlerDeps = {
 const OPEN_FILTERS = [
   {
     name: 'Images and projects',
-    extensions: ['iep', 'png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'bmp', 'tif', 'tiff'],
+    extensions: ['iep', 'psd', 'psb', 'png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'bmp', 'tif', 'tiff'],
   },
   { name: 'All files', extensions: ['*'] },
 ];

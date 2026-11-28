@@ -4,7 +4,7 @@
  * browser may need a user gesture; null when the API is missing or refused (the field then suggests
  * common families and takes any name typed).
  */
-type FontData = { family: string };
+type FontData = { family: string; postscriptName: string; style: string };
 type WithFonts = { queryLocalFonts?: () => Promise<FontData[]> };
 
 let families: Promise<string[] | null> | null = null;
@@ -22,4 +22,32 @@ export function installedFonts(): Promise<string[] | null> {
     }
   })();
   return families;
+}
+
+let faces: Promise<FontData[] | null> | null = null;
+
+/**
+ * Every installed face (family, PostScript name, style), for matching a PSD's fonts (FR-DOC-07); null when
+ * the API is missing or refused.
+ */
+export function installedFaces(): Promise<Array<{
+  family: string;
+  postscriptName: string;
+  style: string;
+}> | null> {
+  faces ??= (async () => {
+    const query = (window as WithFonts).queryLocalFonts;
+    if (!query) return null;
+    try {
+      return (await query.call(window)).map((f) => ({
+        family: f.family,
+        postscriptName: f.postscriptName,
+        style: f.style,
+      }));
+    } catch {
+      faces = null;
+      return null;
+    }
+  })();
+  return faces;
 }

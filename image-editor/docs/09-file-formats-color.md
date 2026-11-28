@@ -64,6 +64,13 @@ sharp(path, { limitInputPixels: 400_000_000, failOn: 'error', sequentialRead: tr
 | 16/32-bit, CMYK, Lab, multichannel | Converted to 8-bit sRGB from the composite (layers dropped) with a notice. ag-psd reads RGB 8/16. | — |
 | Colour profile | Embedded ICC → sRGB conversion of layer pixels (via codec-host on raw buffers) | sRGB ICC embedded |
 
+*As built (M3 slice 6, import):* `engine/io/psd.ts` in the file worker. Differences from the table: vector
+masks are left out (not yet rasterized), as are masks and layer styles on groups (our groups have
+neither); other adjustment layers are left out instead of kept as opaque layers; text with advanced
+features opens as pixels rather than as text with a warning; the embedded colour profile is not converted
+yet (the notice names it). Point text is placed from its baseline with a typical ascent, so editing it may
+move it by a pixel or two. Every change is listed in one notice after opening.
+
 **Compatibility promise:** a PSD made by ImageEditor re-opens in Photoshop, GIMP and Photopea with its
 layers, masks, groups, blend modes, opacity and text intact (verified manually each release with a
 checklist file).
