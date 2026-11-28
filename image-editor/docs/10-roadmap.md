@@ -409,7 +409,7 @@ start only after approval):
       (NFR-PERF-01: 5 s). Not yet: colour-profile conversion (docs/09 §3 asks for it through codec-host, a
       sensitive area; the notice names the profile instead), and fixtures made in Photoshop, GIMP and
       Photopea. E2E green on 3 OSes (run 46175565147).
-- [ ] Slice 7 — PSD export (FR-DOC-08), journey 5, T-IO-05. As built: File › Export as PSD… writes a copy
+- [x] Slice 7 — PSD export (FR-DOC-08), journey 5, T-IO-05. As built: File › Export as PSD… writes a copy
       (the document keeps its own file) from the file worker (`engine/io/psd-write.ts`, ag-psd): raster,
       text and group layers (pass-through, collapsed), masks (including empty Reveal All / Hide All ones),
       blend modes, opacity, fill, clipping, locks, the 12 adjustments, drop shadow / outer glow / stroke,
@@ -422,7 +422,18 @@ start only after approval):
       import): the tree, masks, adjustments, styles and text come back equal, and the composite within
       1/255 (PSD stores opacity as a byte, so values like 0.9 move by up to 1/510 per layer). Journey 5 in
       `e2e/journeys.spec.ts`. Not yet: an sRGB ICC profile in the file (untagged; Photoshop and others treat
-      it as their working RGB) and a manual check in Photoshop, GIMP and Photopea (docs/09 §3 promise).
+      it as their working RGB) and a manual check in Photoshop, GIMP and Photopea (docs/09 §3 promise). E2E
+      green on 3 OSes (run 46177567702).
+
+M3 exit status:
+
+- [x] Journey 5 (open PSD → edit a text layer → export PSD → reopen): `e2e/journeys.spec.ts`. Green on 3
+      OSes (run 46177567702).
+- [x] T-IO-05: the PSD fixture corpus and round trips (`psd.test.ts`, `psd-write.test.ts`): groups, masks,
+      clipping, text and blend modes are preserved, and what is not supported is listed in the notice.
+      Same run.
+- [ ] **Maintainer:** a PSD round trip opened in Photoshop, GIMP and Photopea (the manual checklist,
+      docs/09 §3), and files made in those apps added to `test/fixtures/psd/` with their origin.
 
 ## M4 — Batch, AI, customisation
 
