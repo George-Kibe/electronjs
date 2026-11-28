@@ -3,8 +3,20 @@ import { join } from 'node:path';
 import { deflateSync, strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { createGroupLayer, createRasterLayer, Document, type RasterLayer } from '../doc/document';
+import {
+  createAdjustmentLayer,
+  createShapeLayer,
+  createTextLayer,
+  createGroupLayer,
+  createRasterLayer,
+  Document,
+  type RasterLayer,
+} from '../doc/document';
+import { defaultAdjustment } from '../ops/adjust';
+import { ellipseMask, Mask, rectMask } from '../doc/selection';
 import { createTile, TILE_BYTES, TileGrid } from '../tiles/tile';
+import { DEFAULT_TEXT_STYLE, textModel } from '../text/text';
+import { DEFAULT_SHAPE_STYLE, shapeModel } from '../shape/shape';
 import { encodeTiles, IepError, readIep, writeIep } from './iep';
 import { fromSnapshot, toSnapshot } from './snapshot';
 
@@ -192,12 +204,222 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
   });
 
   it('leaves out layer types it cannot show, and opens read-only so they are not lost by saving over', () => {
-    const bytes = zip(manifest({}, [layerEntry(), { id: 'T1', type: 'text', name: 'Title' }]), {
+    const bytes = zip(manifest({}, [layerEntry(), { id: 'S1', type: 'smart-object', name: 'Logo' }]), {
       'layers/0/tiles.bin': oneTile(),
     });
     const { readOnlyReason, doc } = readIep(bytes, BUDGET);
     expect(readOnlyReason).toMatch(/1 layer/);
     expect(doc.layers.map((l) => l.id)).toEqual(['L1']);
+  });
+
+  describe('text layers (FR-TXT-01, docs/05 §2)', () => {
+    const model = textModel('Sale\nToday', {
+      ...DEFAULT_TEXT_STYLE,
+      family: 'Noto Sans',
+      size: 72,
+      color: [200, 30, 40, 1],
+    });
+    const textDoc = () => {
+      const cache = TileGrid.filled(300, 120, [200, 30, 40, 255]);
+      const mask = new TileGrid();
+      mask.set('0,0', createTile(new Uint8ClampedArray(TILE_BYTES).map((_, i) => (i % 4 === 3 ? 128 : 0))));
+      return new Document(512, 512, [
+        createRasterLayer('bg', TileGrid.filled(512, 512, [255, 255, 255, 255])),
+        createTextLayer('Sale', model, { x: 40, y: 60 }, cache, {
+          opacity: 0.8,
+          mask: { grid: mask, background: 255, enabled: true, linked: true },
+        }),
+      ]);
+    };
+
+    it('round-trip their text, position, rendering and mask, editable', () => {
+      const doc = textDoc();
+      const { doc: back, readOnlyReason } = roundTrip(doc);
+      expect(readOnlyReason).toBeNull();
+      const t = back.layers[1]!;
+      expect(t.type).toBe('text');
+      if (t.type !== 'text') return;
+      expect(t.text).toEqual(model);
+      expect(t.transform).toEqual([1, 0, 40, 0, 1, 60, 0, 0, 1]);
+      expect(t.opacity).toBe(0.8);
+      const orig = doc.layers[1]! as typeof t;
+      expect([...t.tiles.keys()].sort()).toEqual([...orig.tiles.keys()].sort());
+      for (const [k, tile] of orig.tiles.entries()) expect(t.tiles.get(k)!.data).toEqual(tile.data);
+      expect(t.mask?.grid.get('0,0')!.data[3]).toBe(128);
+    });
+
+    it('store the rendering as the layer’s cache, so the file shows where the fonts are missing', () => {
+      const files = unzipSync(writeIep(toSnapshot(textDoc()), { appVersion: '0.1.0' }));
+      const m = JSON.parse(strFromU8(files['manifest.json']!)) as { layers: Array<Record<string, unknown>> };
+      const entry = m.layers[1]!;
+      expect(entry['type']).toBe('text');
+      expect(entry['cache']).toMatch(/^layers\/\d+\/tiles\.bin$/);
+      expect(entry['tiles']).toBeUndefined();
+      expect(files[entry['cache'] as string]).toBeDefined();
+    });
+
+    it('a transform this version cannot edit opens as pixels, read-only', () => {
+      const files = unzipSync(writeIep(toSnapshot(textDoc()), { appVersion: '0.1.0' }));
+      const m = JSON.parse(strFromU8(files['manifest.json']!)) as { layers: Array<Record<string, unknown>> };
+      m.layers[1]!['transform'] = [0, -1, 40, 1, 0, 60, 0, 0, 1]; // rotated 90°
+      files['manifest.json'] = strToU8(JSON.stringify(m));
+      const { doc, readOnlyReason } = readIep(zipSync(files as Zippable), BUDGET);
+      expect(doc.layers[1]!.type).toBe('raster');
+      expect(readOnlyReason).toMatch(/text or shape layer is transformed/);
+    });
+
+    it.each([
+      [
+        'a size of 0',
+        (t: { paragraphs: Array<{ runs: Array<{ size: number }> }> }) => (t.paragraphs[0]!.runs[0]!.size = 0),
+      ],
+      [
+        'too much text',
+        (t: { paragraphs: Array<{ runs: Array<{ text: string }> }> }) =>
+          (t.paragraphs[0]!.runs[0]!.text = 'x'.repeat(100_001)),
+      ],
+      ['a box without its size', (t: { mode: string }) => (t.mode = 'box')],
+    ])('refuses text with %s (files are untrusted)', (_, damage) => {
+      const files = unzipSync(writeIep(toSnapshot(textDoc()), { appVersion: '0.1.0' }));
+      const m = JSON.parse(strFromU8(files['manifest.json']!)) as { layers: Array<Record<string, unknown>> };
+      (damage as (t: unknown) => void)(m.layers[1]!['text']);
+      files['manifest.json'] = strToU8(JSON.stringify(m));
+      expect(() => readIep(zipSync(files as Zippable), BUDGET)).toThrow(IepError);
+    });
+  });
+
+  describe('shape layers (FR-PNT-08, docs/05 §2)', () => {
+    const shape = shapeModel(
+      {
+        ...DEFAULT_SHAPE_STYLE,
+        kind: 'star',
+        points: 6,
+        stroke: [10, 20, 30, 1],
+        strokeWidth: 3,
+        dash: 'dashed',
+      },
+      120,
+      90,
+    );
+    const shapeDoc = () =>
+      new Document(512, 512, [
+        createRasterLayer('bg', TileGrid.filled(512, 512, [255, 255, 255, 255])),
+        createShapeLayer('Star 1', shape, { x: 20, y: 30 }, TileGrid.filled(150, 130, [0, 0, 0, 255])),
+      ]);
+
+    it('round-trip their shape, position and rendering, editable', () => {
+      const { doc, readOnlyReason } = roundTrip(shapeDoc());
+      expect(readOnlyReason).toBeNull();
+      const l = doc.layers[1]!;
+      expect(l.type).toBe('shape');
+      if (l.type !== 'shape') return;
+      expect(l.shape).toEqual(shape);
+      expect(l.transform).toEqual([1, 0, 20, 0, 1, 30, 0, 0, 1]);
+      expect(l.tiles.size).toBeGreaterThan(0);
+    });
+
+    it.each([
+      [
+        '2 sides',
+        (sh: { kind: string; params: Record<string, number> }) => {
+          sh.kind = 'polygon';
+          sh.params['sides'] = 2;
+        },
+      ],
+      [
+        'too many parameters',
+        (sh: { params: Record<string, number> }) => {
+          for (let i = 0; i < 40; i++) sh.params[`p${i}`] = 1;
+        },
+      ],
+      ['an unknown kind', (sh: { kind: string }) => (sh.kind = 'heart')],
+    ] as Array<[string, (sh: never) => unknown]>)(
+      'refuses a shape with %s (files are untrusted)',
+      (_, damage) => {
+        const files = unzipSync(writeIep(toSnapshot(shapeDoc()), { appVersion: '0.1.0' }));
+        const m = JSON.parse(strFromU8(files['manifest.json']!)) as {
+          layers: Array<Record<string, unknown>>;
+        };
+        damage(m.layers[1]!['shape'] as never);
+        files['manifest.json'] = strToU8(JSON.stringify(m));
+        expect(() => readIep(zipSync(files as Zippable), BUDGET)).toThrow(IepError);
+      },
+    );
+
+    it('a rotated shape opens as pixels, read-only', () => {
+      const files = unzipSync(writeIep(toSnapshot(shapeDoc()), { appVersion: '0.1.0' }));
+      const m = JSON.parse(strFromU8(files['manifest.json']!)) as { layers: Array<Record<string, unknown>> };
+      m.layers[1]!['transform'] = [0, -1, 20, 1, 0, 30, 0, 0, 1];
+      files['manifest.json'] = strToU8(JSON.stringify(m));
+      const { doc, readOnlyReason } = readIep(zipSync(files as Zippable), BUDGET);
+      expect(doc.layers[1]!.type).toBe('raster');
+      expect(readOnlyReason).toMatch(/shape layer is transformed/);
+    });
+  });
+
+  it('round-trips adjustment layers with their settings, mask, clipping and blend mode (FR-ADJ-01)', () => {
+    const levels = defaultAdjustment('levels');
+    levels.channels.rgb = { inBlack: 12, inWhite: 240, gamma: 1.1, outBlack: 0, outWhite: 255 };
+    const mask = new TileGrid();
+    mask.set('0,0', createTile(new Uint8ClampedArray(TILE_BYTES).map((_, i) => (i % 4 === 3 ? i % 251 : 0))));
+    const doc = new Document(256, 256, [
+      createRasterLayer('bg', TileGrid.filled(256, 256, [10, 20, 30, 255])),
+      createAdjustmentLayer('Levels 1', levels, {
+        opacity: 0.6,
+        blendMode: 'multiply',
+        clipped: true,
+        mask: { grid: mask, background: 0, enabled: false, linked: true },
+      }),
+      createAdjustmentLayer('Invert', { kind: 'invert' }, { mask: null }),
+    ]);
+    const { doc: back, readOnlyReason } = roundTrip(doc);
+    expect(readOnlyReason).toBeNull();
+    const [, a, b] = back.layers;
+    expect(a).toMatchObject({
+      type: 'adjustment',
+      name: 'Levels 1',
+      opacity: 0.6,
+      blendMode: 'multiply',
+      clipped: true,
+    });
+    if (a?.type !== 'adjustment' || b?.type !== 'adjustment') throw new Error('expected adjustment layers');
+    expect(a.adjustment).toEqual(levels);
+    expect(a.mask).toMatchObject({ background: 0, enabled: false, linked: true });
+    expect(sameBytes(a.mask!.grid.get('0,0')!.data, mask.get('0,0')!.data)).toBe(true);
+    expect(b.adjustment).toEqual({ kind: 'invert' });
+    expect(b.mask ?? null).toBeNull();
+  });
+
+  it('checks adjustment settings: a value out of range is a damaged file; an unknown kind is left out', () => {
+    const adjustment = (adj: unknown) => ({ id: 'A1', type: 'adjustment', name: 'Adj', adjustment: adj });
+    const files = { 'layers/0/tiles.bin': oneTile() };
+    const bad = zip(manifest({}, [layerEntry(), adjustment({ kind: 'posterize', levels: 1 })]), files);
+    expect(() => readIep(bad, BUDGET)).toThrow(IepError);
+    const newer = zip(manifest({}, [layerEntry(), adjustment({ kind: 'gradient-map', stops: [] })]), files);
+    const { doc, readOnlyReason } = readIep(newer, BUDGET);
+    expect(doc.layers.map((l) => l.id)).toEqual(['L1']);
+    expect(readOnlyReason).toMatch(/1 layer/);
+    // Missing channels take their defaults (the docs/05 example lists only "rgb").
+    const partial = zip(
+      manifest({}, [
+        layerEntry(),
+        adjustment({
+          kind: 'levels',
+          channels: { rgb: { inBlack: 5, inWhite: 250, gamma: 1, outBlack: 0, outWhite: 255 } },
+        }),
+      ]),
+      files,
+    );
+    const read = readIep(partial, BUDGET).doc.layers[1];
+    expect(
+      read?.type === 'adjustment' && read.adjustment.kind === 'levels' && read.adjustment.channels.g,
+    ).toEqual({
+      inBlack: 0,
+      inWhite: 255,
+      gamma: 1,
+      outBlack: 0,
+      outWhite: 255,
+    });
   });
 
   it('falls back to Normal for an unknown blend mode instead of failing', () => {
@@ -317,6 +539,100 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       );
       // ~1 s locally, over 5 s on Windows CI runners: keep all 300 cases, allow the time.
     }, 20_000);
+  });
+
+  describe('the saved selection (docs/05 §2, FR-SEL)', () => {
+    const same = (a: Mask | null, b: Mask | null) => {
+      if (!a || !b) return a === b;
+      for (let y = 0; y < a.height; y++)
+        for (let x = 0; x < a.width; x++) if (a.value(x, y) !== b.value(x, y)) return false;
+      return true;
+    };
+
+    it('round-trips a soft-edged selection exactly', () => {
+      const doc = sampleDoc();
+      doc.selection = rectMask({ x0: 0, y0: 0, x1: doc.width, y1: 20 }, doc.width, doc.height).combine(
+        'add',
+        ellipseMask({ x0: 10.5, y0: 15.5, x1: doc.width - 10, y1: doc.height - 5 }, doc.width, doc.height),
+      );
+      const back = roundTrip(doc).doc;
+      expect(same(back.selection, doc.selection)).toBe(true);
+      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      expect(files['selection/tiles.bin']![6]).toBe(1); // one channel
+    });
+
+    it('writes nothing for no selection, and drops a stale reference from another version', () => {
+      const doc = sampleDoc();
+      doc.meta.extra = { document: { selection: 'selection/tiles.bin' } };
+      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      expect(files['selection/tiles.bin']).toBeUndefined();
+      expect(JSON.parse(strFromU8(files['manifest.json']!)).document.selection).toBeUndefined();
+      expect(roundTrip(doc).doc.selection).toBeNull();
+    });
+
+    it('a missing or damaged selection only loses the selection', () => {
+      const tiles = { 'layers/0/tiles.bin': oneTile() };
+      const withSel = (sel: Uint8Array | undefined) =>
+        readIep(
+          zip(manifest({ document: { width: 256, height: 256, selection: 'selection/tiles.bin' } }), {
+            ...tiles,
+            ...(sel ? { 'selection/tiles.bin': sel } : {}),
+          }),
+          BUDGET,
+        );
+      expect(withSel(undefined).doc.selection).toBeNull(); // re-saved by an older version: entry gone
+      expect(withSel(new Uint8Array([1, 2, 3])).doc.selection).toBeNull(); // garbage
+      expect(withSel(oneTile()).doc.selection).toBeNull(); // 4-channel tiles are not a selection
+      const offCanvas = encodeTiles([['5,5', new Uint8Array(256 * 256).fill(255)]], 1);
+      expect(withSel(offCanvas).doc.selection).toBeNull();
+      const good = encodeTiles([['0,0', new Uint8Array(256 * 256).fill(255)]], 1);
+      expect(fromSnapshot(withSel(good).doc).selection?.bounds()).toEqual({ x0: 0, y0: 0, x1: 256, y1: 256 });
+    });
+  });
+
+  describe('layer masks (FR-LAY-04, docs/05 §2.1)', () => {
+    const masked = () => {
+      const doc = sampleDoc();
+      const layer = doc.layers.find((l) => l.type === 'raster')! as RasterLayer;
+      const data = new Uint8ClampedArray(TILE_BYTES);
+      for (let i = 0; i < 256 * 256; i++) data[i * 4 + 3] = i % 256;
+      const grid = new TileGrid();
+      grid.set('0,0', createTile(data));
+      layer.mask = { grid, background: 0, enabled: false, linked: false };
+      return { doc, id: layer.id };
+    };
+
+    it('round-trips the mask exactly, stored as one channel', () => {
+      const { doc, id } = masked();
+      const back = roundTrip(doc).doc.raster(id).mask!;
+      expect([back.background, back.enabled, back.linked]).toEqual([0, false, false]);
+      expect(sameBytes(back.grid.get('0,0')!.data, doc.raster(id).mask!.grid.get('0,0')!.data)).toBe(true);
+      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      const entry = JSON.parse(strFromU8(files['manifest.json']!)).layers.find(
+        (l: { id: string }) => l.id === id,
+      );
+      expect(entry.mask).toMatchObject({ background: 0, enabled: false, linked: false });
+      expect(files[entry.mask.tiles]![6]).toBe(1); // one channel
+    });
+
+    it('a missing mask opens the layer unmasked and the document read-only; a damaged one fails', () => {
+      const mask = { background: 255, tiles: 'masks/0/tiles.bin' };
+      const missing = readIep(
+        zip(manifest({}, [layerEntry({ mask })]), { 'layers/0/tiles.bin': oneTile() }),
+        BUDGET,
+      );
+      expect(missing.readOnlyReason).toMatch(/mask is missing/);
+      expect((missing.doc.layers[0] as { mask?: unknown }).mask).toBeUndefined();
+      expect(() =>
+        readIep(
+          zip(manifest({}, [layerEntry({ mask })]), {
+            'layers/0/tiles.bin': oneTile(),
+            'masks/0/tiles.bin': oneTile(),
+          }),
+          BUDGET,
+        ),
+      ).toThrow(IepError); // 4-channel tiles where a mask belongs
+    });
   });
 
   it('loads the committed v1 golden fixture (must load forever, docs/05 §2.3)', () => {

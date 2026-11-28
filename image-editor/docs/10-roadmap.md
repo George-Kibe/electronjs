@@ -81,7 +81,7 @@ Progress (built in vertical slices, each E2E-tested on 3 OSes):
       undoable step; snapshots last for the session and are not saved in `.iep` (FR-HIS-02). T-HIS-01 covers
       every command kind. E2E green on Linux, Windows and macOS (image-editor-ci run 38310262376,
       2026-10-13).
-- [ ] Slice 6 — app shell, in parts:
+- [x] Slice 6 — app shell, in parts:
   - [x] 6.1 Preferences (Ctrl+, / ⌘,): theme light/dark/system, interface scale, canvas surround, painting
         cursor, history steps, memory budget (automatic = a quarter of RAM, 1–8 GB), GPU off (FR-GEN-02/04).
         Settings store in main (docs/05 §3). E2E launches now use a fresh profile each.
@@ -104,7 +104,15 @@ Progress (built in vertical slices, each E2E-tested on 3 OSes):
         New Window (FR-DOC-03): main manages several windows (a close guard each, menu commands to the
         focused one), the document travels as `.iep` bytes with its file, id and unsaved state; undo history
         stays behind. E2E green on 3 OSes (run 38622991684).
-  - [ ] 6.6 Auto-update and opt-in crash reports (FR-GEN-05/07)
+  - [x] 6.6 Auto-update and opt-in crash reports (FR-GEN-05/07): electron-updater checks 10 s after
+        start and every 4 h, downloads in the background and installs at the next quit; the banner's
+        Restart Now is refused while any window has unsaved changes; Help › Check for Updates; Stable/Beta
+        channel (docs/08 §3). Crash reports are opt-in (Preferences › Privacy), scrubbed of paths, file
+        names and user data, sent as Sentry envelopes to a build-time DSN, without minidumps (ADR-0009).
+        Updates come from this repo's `image-editor-v*` releases, found through the GitHub API (ADR-0010).
+        E2E covers the update flow with a scripted feed and the crash reports with a local ingest server.
+        The release workflow, code signing and the DSN secret remain for the M1 exit. E2E green on 3 OSes
+        (run 44807850616).
   - [x] 6.7 Panel dock and workspaces (FR-GEN-01): collapsible panels, reorder by dragging a header or
         Alt+↑/↓, resize between panels and the dock's width, show/hide from the Window menu, Essentials and
         Photography presets, Reset Workspace, Tab hides the interface (from the canvas only, so keyboard
@@ -114,6 +122,21 @@ Progress (built in vertical slices, each E2E-tested on 3 OSes):
 **Exit:** journeys 1–2 (minus adjustments) pass E2E on 3 OSes. T-HIS-01, T-GPU-01, T-IO-01..04, T-REC-01
 green. Signed installers with auto-update. 10 testers use it for a week with no data loss.
 
+M1 exit status:
+
+- [x] Journeys 1–2 without the later-milestone steps (text: M3, adjustments: M2), end to end with the
+      exported file checked: `e2e/journeys.spec.ts`. Green on 3 OSes, dev and packaged (run 44811768362).
+- [x] Critical tests in CI: T-HIS-01 (`history.test.ts`), T-GPU-01 (context loss in `gpu.gpu.test.ts`),
+      T-IO-01 (`decode.test.ts`, `exif.test.ts`), T-IO-02 (`encode.test.ts`, `files.spec.ts`), T-IO-03
+      (`iep.test.ts` with the v1 golden fixture), T-IO-04 (`atomic-write.test.ts`, new), T-REC-01
+      (`recovery.spec.ts`). Green in the same run.
+- [x] Auto-update in the app (slice 6.6).
+- [x] Release workflow (docs/08 §3.1): signed, draft-first releases with update manifests. The unsigned
+      dry run builds, checks and smoke-tests every installer on 3 OSes (run 44811768359).
+- [ ] **Maintainer:** signing certificates and the secrets in docs/08 §3.1, the crash-report project and
+      its DSN, then a first tagged release, and an update from it to a second one on each OS (docs/07 §8).
+- [ ] **Maintainer:** 10 testers use it for a week with no data loss.
+
 ## M2 — Selections, masks, transforms, adjustments & filters
 
 FR-SEL-01..06 · FR-LAY-03 (all modes), 04, 05, 08 · FR-TRF-04, 06 · FR-ADJ-01..03 · FR-FLT-01 ·
@@ -121,12 +144,246 @@ FR-NAV-04, 05 · FR-HIS-03
 
 **Exit:** T-BLD-01, T-SEL-01, T-TRF-01, T-HIS-02 green. The full golden set is baselined. NFR-PERF-04/05 met on the matrix.
 
+Progress (vertical slices, each E2E-tested on 3 OSes):
+
+- [x] Slice 1 — selections (FR-SEL-01..06), in parts:
+  - [x] 1a Selection model (8-bit mask tiles, shared full tiles, never off the canvas), Rectangular and
+        Elliptical Marquee (M, Shift+M) with new/add/subtract/intersect (options bar, Shift/Alt at
+        mouse-down), Shift to constrain and Alt from the centre, fixed ratio and fixed size, ellipse
+        anti-aliasing; Select › All / Deselect / Reselect / Inverse; marching ants (still with reduced
+        motion); painting and erasing reach only selected pixels, in proportion to their coverage (GPU
+        preview and CPU commit agree); Edit › Clear (Delete). Canvas changes drop the selection (undo
+        restores it). The selection is not yet saved in `.iep`, recovery snapshots or a moved tab. E2E green
+        on 3 OSes (run 44815064333).
+  - [x] 1b Lasso and Polygonal Lasso (L, Shift+L: freehand closes on release; polygon by clicks, closed
+        with Enter, a double-click or a click on the first point; Esc cancels, Backspace removes the last
+        point; anti-aliased edges) and Magic Wand (W) in the ops worker: tolerance 0–255 compared on
+        premultiplied colour (all transparent pixels match each other), contiguous (scanline flood fill)
+        or not, anti-alias, active layer or all layers (T-SEL-01). Every selection tool takes the four modes. E2E
+        green on 3 OSes (run 44817086962).
+  - [x] 1c Select › Modify in the ops worker, linear in pixels at any radius: Feather (Shift+F6, three-box
+        Gaussian), Expand / Contract (exact Euclidean distance transform; the canvas edge counts as
+        unselected), Border (a soft band), Smooth (majority vote); Select › Color Range (basic: closeness to
+        the foreground colour with a fuzziness falloff, one layer or all); Copy / Copy Merged / Cut take only
+        the selection (the file worker masks the composite); Image › Crop to the selection; T-HIS-01 includes
+        selections. E2E green on 3 OSes (run 44844627006).
+  - [x] 1d The selection is saved in `.iep` (`document.selection` → one-channel `selection/tiles.bin`;
+        optional and additive, so no version bump; a missing or damaged entry only loses the selection),
+        and so it also survives recovery snapshots and a tab moved to its own window. Quick Mask (Q) moves
+        to slice 2: it paints into a mask exactly like layer masks do. E2E green on 3 OSes (run
+        44845151962).
+- [x] Slice 2 — layer masks and clipping masks (FR-LAY-04/05), Quick Mask (FR-SEL-06), multi-layer
+      selection (FR-LAY-08), in parts:
+  - [x] 2a Layer masks on raster layers: Layer › Layer Mask › Reveal All / Hide All / Reveal Selection /
+        Hide Selection (and the panel's Add layer mask button), Delete, Apply (baked into the pixels'
+        alpha), Disable / Enable (Shift-click the thumbnail), Link / Unlink; click the mask thumbnail to
+        paint it (the brush and pencil paint the foreground colour's grey, the eraser the background's;
+        the selection clips it); Ctrl+I inverts it. Stored as RGBA tiles with coverage in alpha, so moves,
+        crops, rotations, flips and resampling transform masks with their layers; saved in `.iep` as
+        one-channel `masks/<n>/tiles.bin`. GPU preview and CPU commit agree (conformance tests). Masks on
+        groups, Alt-click to view the mask, and density/feather properties are later. E2E green on 3 OSes (run
+        44847650443).
+  - [x] 2b Clipping masks (FR-LAY-05): Layer › Create / Release Clipping Mask (Ctrl+Alt+G); a clipped layer
+        shows only where the nearest unclipped layer below it in the same group has pixels (its alpha × its
+        mask × its opacity), several layers can share one base, and a hidden base hides them. As built this
+        multiplies each clipped layer by the base on its own, which matches Photoshop wherever the base is
+        opaque; Photoshop's isolated clipping group (base opacity and mode applied to the whole group) needs
+        source-atop blend modes in `blend.glsl`/`blend.ts`, a golden-image area, and is a follow-up. Groups
+        as bases clip nothing yet. E2E green on 3 OSes (run 44848140590).
+  - [x] 2b′ Quick Mask (Q, the toolbar's ◩): the unselected area shows under 50 % red instead of marching
+        ants, and the brush, pencil and eraser paint the selection itself (white selects, black deselects,
+        greys in between); each stroke is one selection step in History, so leaving Quick Mask needs no
+        conversion. With no selection everything counts as selected. GPU overlay and CPU commit agree. E2E
+        green on 3 OSes (run 44848795338).
+  - [x] 2c Several layers at once (FR-LAY-08): Ctrl/⌘-click toggles a layer in the selection and Shift-click
+        selects a range in the Layers panel; the Move tool, arrow-key nudges, Layer › Align (to each other
+        with several, to the canvas with one), Layer › Distribute (three or more: the outer two stay), Group
+        (Ctrl+G) and Delete act on all of them, each as one undo step. A group and a layer inside it never
+        both act. The layer selection is UI state, like the active layer. E2E green on 3 OSes (run
+        44849927215).
+- [x] Slice 3 — free transform of a layer or selection, trim / reveal all (FR-TRF-04/06), T-TRF-01
+  - [x] 3a Free Transform of layers (Ctrl+T): the active layer or every selected layer (linked masks too)
+        gets a box with 8 handles. Drag inside to move, a corner to scale in proportion (Shift: free, Alt:
+        from the centre; docs/03 §5.4), an edge to stretch, outside to rotate (Shift: 15° steps), Ctrl+edge
+        to skew; arrows nudge the box. The options bar shows centre X/Y,
+        W/H %, angle and skew, Flip H/V, Cancel (Esc) and Apply (Enter). The preview runs on the GPU and the
+        commit runs in the ops worker as one undo step. Edit › Transform › Rotate 180°/90° and Flip
+        Horizontal/Vertical apply at once, bit-exact. T-TRF-01 (affine half) is covered by unit and GPU tests.
+        E2E green on 3 OSes (run 44884832669).
+  - [x] 3b Transforming a selection: with a selection, Ctrl+T (and Edit › Transform) move only the selected
+        pixels of the active or selected layers. They are lifted off (a soft edge splits each pixel by its
+        coverage), drawn through the matrix in a preview-only copy of the document, and put back over what
+        stayed (source-over) on Apply. The selection moves with them, and undo restores both. Layer masks
+        stay where they are. Preview and commit agree to ±1/255 (GPU test). E2E green on 3 OSes (run
+        44884832669).
+  - [x] 3c Image › Trim… crops away edges that are transparent, or the colour of the top-left or bottom-right
+        pixel of the composite, on the chosen sides (the ops worker finds them; pixels outside are deleted).
+        Image › Reveal All grows the canvas to show every layer's pixels outside it. Each is one undo step.
+        E2E green on 3 OSes (run 44884835490).
+- [x] Slice 4 — adjustments as layers and commands, auto tone/contrast/colour, Histogram panel
+      (FR-ADJ-01..03), NFR-PERF-04
+  - [x] 4a Adjustment layers: all 12 kinds of FR-ADJ-01 (Brightness/Contrast, Levels, Curves, Exposure,
+        Vibrance, Hue/Saturation with Colorize, Color Balance, Black & White with Tint, Photo Filter, Invert,
+        Posterize, Threshold) from Layer › New Adjustment Layer or the Layers panel's ◑ button. The new
+        Properties panel changes them live, and a slider drag is one undo step. They carry a mask (the
+        selection, if any, else reveal-all) that the brush paints, plus opacity, blend mode and clipping.
+        They are saved in `.iep` (docs/05 schema, range-checked), merge down, duplicate, and follow
+        crop/resize/rotate. The GPU pass (`adjust.frag`) matches the CPU reference (`ops/adjust.ts`) within
+        ±2/255 for every kind. E2E green on 3 OSes (run 44937126939).
+  - [x] 4b Image › Adjustments as destructive commands: a dialog with the Properties controls previews on
+        the canvas (Preview toggles it), and OK replaces the active layer's pixels in the ops worker, within
+        the selection by its coverage, as one undo step. Ctrl+L Levels, Ctrl+M Curves, Ctrl+U Hue/Saturation,
+        Ctrl+B Color Balance, Ctrl+Alt+Shift+B Black & White; Ctrl+I inverts at once. Alt-choosing in the ◑
+        menu applies the adjustment instead of adding a layer (docs/03 §5.2). Minimize moves to
+        Ctrl/⌘+Alt+M, so Ctrl/⌘+M is Curves. E2E green on 3 OSes (run 44938357278).
+  - [x] 4c Image › Auto Tone (Shift+Ctrl+L), Auto Contrast (Alt+Shift+Ctrl+L) and Auto Color (Shift+Ctrl+B)
+        compute Levels from the active layer's histogram (within the selection) and apply it as one step
+        (FR-ADJ-02). Auto Tone stretches each channel, Auto Contrast all together, and Auto Color also meets
+        the channels' midtones; all clip 0.1 %. The Histogram panel (Window › Histogram; on top in
+        Photography) shows RGB, luminosity or one channel of the image or the selected layer, with mean,
+        std dev, median and pixel count, recomputed in the ops worker after each change (FR-ADJ-03). Levels
+        shows the histogram behind its sliders and has an Auto button. NFR-PERF-04: an `adjust-latency`
+        measure (change → frame) is recorded by E2E on a 24 MP document. Locally the p95 is 14–22 ms on
+        Intel Iris Xe (≥ 45 fps). E2E green on 3 OSes (run 44940099057).
+- [ ] Slice 5 — filters with live preview, respecting the selection (FR-FLT-01), NFR-PERF-05, journey 4
+  - [x] 5a The filter framework and the blur and sharpen family: Filter › Blur › Gaussian Blur… and Box
+        Blur…, Filter › Sharpen › Sharpen and Unsharp Mask…, and Filter › Last Filter (Ctrl+Alt+F). A dialog
+        previews on the tiles in view (Preview toggles it), and OK applies to the active layer, within the
+        selection by its coverage, as one undo step. Canvas edges repeat, blurs work in premultiplied alpha,
+        and transparency lock keeps alpha. Journey 4 (marquee → feather → Gaussian blur inside the
+        selection) is E2E-tested. NFR-PERF-05 is measured by E2E: Gaussian r = 50 on 24 MP takes 1.2 s on a
+        4-core laptop, on the CPU (worker pool). That is not yet under 1 s; see 5c.
+        E2E green on 3 OSes (run 44944116530).
+  - [x] 5b The rest of FR-FLT-01: Filter › Blur › Motion Blur…, Noise › Add Noise… (uniform or Gaussian,
+        monochromatic; deterministic, so the preview is the result) and Reduce Noise… (a median, by Huang's
+        sliding histogram), Pixelate › Mosaic… (canvas-aligned cells), Stylize › Emboss… and Find Edges
+        (Sobel), and Render › Vignette…. They share 5a's dialog, preview, selection and worker pool, through a
+        window-per-tile driver (`ops/window-filters.ts`). E2E green on 3 OSes (run 44944120863).
+  - [x] 5c NFR-PERF-05: the CPU path made faster instead of a GPU path. The vertical box stages slide in one
+        pass, rows are no longer copied back after blurring, and the pool's bands travel as one transferred
+        buffer each instead of cloned tiles. Gaussian r = 50 on 24 MP now takes 1.0 s (0.99–1.05 s) on the
+        4-core development laptop (Intel Iris Xe class, like the slowest machine of the matrix), down from
+        1.2 s. CI's shared runners take 1.2–1.3 s (macOS, 3 threads), 1.5–1.6 s (Ubuntu) and 2.3 s (Windows);
+        they are not the budget's hardware (docs/07 §6). E2E green on 3 OSes (run 45140037930). Slice 5
+        stays open until the release matrix confirms NFR-PERF-05; a GPU path (docs/02 §5.5) is the fallback.
+- [x] Slice 6 — the other 9 blend modes (FR-LAY-03, T-BLD-01 full), the full golden set
+  - As built: Dissolve, Color Burn, Color Dodge, Linear Dodge (Add), Exclusion, Hue, Saturation, Color and
+        Luminosity in `blend.glsl` and `blend.ts` (W3C Compositing §10.2/§10.3), for raster layers, groups
+        and adjustment layers, through masks and clipping. Dissolve's threshold is a hash of the document
+        pixel, so the speckle stays put and the CPU and GPU agree exactly. T-BLD-01 covers all 18 modes ×
+        opacity {0.3, 1} and a mask; five modes that amplify 8-bit rounding (Dissolve, Color Burn and Dodge,
+        Hue, Saturation) are held to p99 instead of the maximum (docs/07 §3). The golden set
+        (`pnpm test:golden`): three contact sheets rendered by the CPU reference (blend modes × opacity ×
+        mask, 12 adjustments and 11 filters at up to 3 settings each), compared within ±2/255 on every OS in
+        CI. Fill acts like Opacity for every mode; Photoshop's different Fill for Color Burn, Color Dodge,
+        Linear Dodge and Difference is a follow-up. E2E and the golden set green on 3 OSes (run 45143486729).
+- [x] Slice 7 — rulers, guides, snapping, grid and the Navigator panel (FR-NAV-04/05)
+  - [x] 7a Rulers, guides and snapping:
+        - View › Rulers (Ctrl+R) shows rulers along the top and left, in px, in, cm or % (right-click a
+          ruler; saved as a preference).
+        - Drag out of a ruler to make a guide. The Move tool drags a guide, and dropping it off the canvas
+          deletes it. Each change is an undo step. View › New Guide…, Clear Guides, Guides (Ctrl+;) and
+          Lock Guides (Ctrl+Alt+;).
+        - View › Snap (Ctrl+Shift+;) makes Move-tool drags (the content's edges and centre), marquee
+          corners and guides snap to guides, the canvas edges and centre, and other layers' edges, within
+          8 screen px. E2E green on 3 OSes (run 44945203411).
+  - [x] 7b View › Grid (Ctrl+'): gridlines every 100 px with 4 subdivisions (preferences), and snapping uses
+        them when shown. The Navigator panel (Window › Navigator; on top in Photography, FR-NAV-05) shows
+        the image with the part in view outlined; click or drag in it to move the view, and its slider
+        zooms. The thumbnail fits the panel's size. E2E green on 3 OSes (run 45138641802).
+- [x] Slice 8 — history beyond the RAM budget spills to OPFS (FR-HIS-03, T-HIS-02)
+  - As built: steps beyond the memory budget keep their place in History and their tiles go to a scratch
+        file in OPFS (one per window, written by a worker), oldest first. Undo and redo read them back,
+        with "Reading history back…" in the status bar if that takes over 100 ms; the status bar shows how
+        much history is on disk. A tile still in memory comes back as the same object. Failures never touch
+        the image: a failed write drops the oldest steps as before, and a failed read removes the steps it
+        made unreachable, each with a notice. Files of crashed sessions are removed at start-up; another
+        window's open file is locked and kept. Details in docs/02 §4; tests in docs/07 (T-HIS-02). E2E green
+        on 3 OSes (run 46059514857).
+
 ## M3 — Text, shapes, painting extras, PSD
 
 FR-LAY-01 (text/shape), 07 · FR-TXT-01..03 · FR-PNT-03..05, 08, 10 · FR-DOC-07, 08
 
 **Exit:** journey 5 passes. The PSD fixture corpus passes (T-IO-05). A PSD round trip opens correctly in
 Photoshop/GIMP/Photopea (manual checklist).
+
+Slices (planned at the start of M3; the ones marked ⚑ touch an "ask a human first" area in AGENTS.md and
+start only after approval):
+
+- [x] Slice 1 — painting extras: Paint Bucket and Gradient (G, Shift+G; FR-PNT-03/04)
+  - [x] 1a Paint Bucket (FR-PNT-03). As built: G, and Alt-click picks a colour as with the brush. A click
+        pours the foreground colour into the area the Magic Wand would select there, with the same options
+        (tolerance, contiguous, anti-alias, sample all layers), within the selection by its coverage. It
+        blends Normal at 100 % in straight alpha, keeps alpha when transparency is locked, and is one undo
+        step. A click outside the selection fills nothing. It runs in the ops worker (`ops/fill.ts` on
+        `magicWand`'s region). Filling a layer mask with the bucket is later. E2E green on 3 OSes (run 46065373546).
+  - [x] 1b Gradient (FR-PNT-04). As built: Shift+G (G picks the last of Paint Bucket and Gradient), or
+        the toolbar's flyout. Drag from start to end (Shift: 45° steps); the line shows while dragging. Linear,
+        radial, angle, reflected and diamond; colours Foreground to Background, Foreground to Transparent,
+        Black-White or Spectrum, with Reverse; any of the 18 blend modes, opacity and dither (on by default,
+        a fixed per-pixel offset under half a level). Interpolation is in gamma sRGB (ADR-0004) and blending
+        uses the compositor's CPU reference, within the selection, keeping alpha when transparency is locked;
+        one undo step, computed in bands on the ops worker pool (`ops/gradient.ts`): a 24 MP gradient takes
+        about 0.6 s on the 4-core laptop. A golden sheet covers the five types
+        at three settings. Not yet: editing a gradient's stops and saving custom presets (FR-PNT-04's
+        "custom presets"), which needs a gradient editor. E2E green on 3 OSes (run 46065389156).
+- [x] Slice 2 — Clone Stamp (S; FR-PNT-05), brush blend modes and "Lock transparent pixels" for every
+      painting tool (FR-PNT-10)
+  - [x] 2a Clone Stamp (FR-PNT-05). As built: S. Alt-click sets the source (a crosshair marks it, and during
+        a stroke it shows the pixel being sampled). Then paint with the brush options (size, hardness,
+        opacity, flow, tip, pressure). Aligned (on by default) keeps the offset from the first stroke after
+        the Alt-click; off, each stroke starts again at the source. Samples the active layer or all layers
+        as they were when the stroke began, so a stroke never clones itself. Offsets are whole pixels, so
+        copies are exact. Within the selection, keeping alpha when transparency is locked; one undo step.
+        The stroke is composited on the CPU as you paint (`brush/clone.ts`) and shown as a preview document.
+        With this, transparency lock is respected by every painting tool (brush, pencil, eraser, bucket,
+        gradient, clone). E2E green on 3 OSes (run 46066688180).
+  - [x] 2b Brush blend modes (FR-PNT-10), approved. As built: the brush and pencil have a Mode (the 18
+        blend modes; the eraser has none). The colour is blended with the layer's own pixel before it is laid
+        down, by the W3C general formula the layers use: Cs' = (1 − αb)·Cs + αb·B(Cb, Cs), with αb taken as 1
+        when transparency is locked. Dissolve paints each pixel fully or not at all with the layer mode's
+        noise. The GPU preview (`layer.frag`) and the CPU commit (`brush.ts applyStroke`) agree within ±2/255
+        for every mode tested, and Normal is unchanged byte for byte. The layer blend shaders and the golden
+        baselines are untouched. E2E green on 3 OSes (run 46068222430).
+- [x] Slice 3 ⚑ — text layers (FR-LAY-01, FR-TXT-01..03): a new layer type in `.iep` (approved)
+  - [x] 3a Text layers end to end. As built: the Type tool (T). Click for point text, drag for a text box;
+        type in place (the editor is the text itself, scaled with the zoom); Esc, Ctrl/⌘+Enter or a click
+        outside commits, as one undo step ("Type Layer", "Edit Type Layer"); emptied text removes the
+        layer. Click a text layer (or double-click its thumbnail) to edit it. The options bar sets font
+        (any installed family by name), weight, italic, size, colour, alignment, letter spacing, line
+        height, underline and strikethrough, for the whole layer. Chromium lays the text out (shaping,
+        bidi, emoji, wrapping) and each word is painted onto tiles (`lib/text-render.ts`), so a text layer
+        composites, masks and clips like pixels. Moving, crop and Canvas Size keep it text; rotate, flip and
+        Image Size turn it into pixels; tools that paint, filter, adjust or transform pixels ask for
+        Layer › Rasterize Type first. Saved in `.iep` per docs/05 §2 (text, transform, `cache`), validated
+        with limits; a transform this version cannot edit opens as pixels, read-only. E2E green on 3 OSes
+        (run 46140292251).
+  - [x] 3b Per-character styling and the installed fonts (FR-TXT-02). As built: select characters while
+        typing and change colour, weight or size in the options bar: only they change (spans in the editor,
+        runs in the model); with nothing selected the change is the whole layer's. The editor is read back
+        by each character's computed style, so any markup typing makes maps to runs, and pasting inserts
+        plain text only. The font field lists the installed families (Local Font Access, which main already
+        permits, docs/06), each shown in its own face, filtered as you type; where the list is not available
+        it suggests common families and takes any name. E2E green on 3 OSes (run 46144116709).
+  - [x] 3c FR-TXT-03. As built: Chromium shapes and orders the text in the editor and the renderer; tests
+        render Arabic and emoji and type them end to end. Bidi across differently styled runs follows the
+        layout, word by word. E2E green on 3 OSes (run 46144116709).
+- [x] Slice 4 ⚑ — shape layers (FR-PNT-08): a new layer type in `.iep` (approved). As built: the Shape tool
+      (U; again or Shift+U for the next kind): rectangle, rounded rectangle, ellipse, line (with
+      arrowheads), polygon and star. Drag to draw (Shift: square, round or 45°; Alt: from the centre) and
+      an outline shows the shape meanwhile. Fill (a colour or none) and stroke (colour, width, inside,
+      centre or outside, solid, dashed or dotted), the radius, sides, points and inner radius. With a
+      shape layer selected the options bar shows and changes its look, coalesced into one undo step
+      ("Edit Shape"). The outline is SVG path data from the engine (`shape/shape.ts`), drawn by the page
+      with Path2D onto tiles (`lib/shape-render.ts`). Like text layers, shapes composite as pixels; move,
+      crop and Canvas Size keep them editable; rotate, flip and Image Size make them pixels; pixel tools ask
+      for Layer › Rasterize Shape. Saved in `.iep` per docs/05 §2 (`shape`, `transform`, `cache`),
+      validated with limits. E2E green on 3 OSes (run 46142451672).
+- [ ] Slice 5 ⚑ — layer styles: drop shadow, stroke, outer glow (FR-LAY-07), stored in `.iep`
+- [ ] Slice 6 — PSD import (FR-DOC-07) in the files worker, with a fixture corpus and fuzzing (untrusted
+      input, docs/06)
+- [ ] Slice 7 — PSD export (FR-DOC-08), journey 5, T-IO-05
 
 ## M4 — Batch, AI, customisation
 

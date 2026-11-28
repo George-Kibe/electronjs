@@ -6,6 +6,92 @@ All notable changes to ImageEditor are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Selections: Rectangular and Elliptical Marquee (M, Shift+M) with New, Add (Shift), Subtract (Alt) and
+  Intersect (Shift+Alt), Shift for a square or circle, Alt to draw from the centre, a fixed ratio or size,
+  and smooth ellipse edges. Select › All (Ctrl+A), Deselect (Ctrl+D), Reselect (Ctrl+Shift+D) and Inverse
+  (Ctrl+Shift+I). The selection shows as marching ants. Brush, pencil and eraser paint only inside it, and
+  Delete clears the selected pixels.
+- Lasso (L) and Polygonal Lasso (Shift+L): draw around an area, or click its corners and press Enter. Magic
+  Wand (W) selects similar colours, touching the click or anywhere in the image, from the active layer or
+  all layers, with an adjustable tolerance.
+- Select › Modify: Feather (Shift+F6), Expand, Contract, Border and Smooth. Select › Color Range selects
+  colours close to the foreground colour. Copy, Copy Merged and Cut (Ctrl+X) take only the selection, and
+  Image › Crop crops to it.
+- Layer masks: Layer › Layer Mask › Reveal All, Hide All, Reveal Selection or Hide Selection (or the Add
+  layer mask button), then click the mask thumbnail and paint: black hides, white shows. Shift-click the
+  thumbnail to turn the mask off, Ctrl+I inverts it, and Apply bakes it into the layer. Masks move, crop,
+  rotate and resize with their layers and are saved in the project.
+- Select several layers with Ctrl/⌘-click or Shift-click in the Layers panel, then move, nudge, align,
+  distribute (Layer › Distribute), group (Ctrl+G) or delete them together.
+- Quick Mask (Q): the selection shows as a red overlay on what is not selected, and painting changes it:
+  white adds, black removes. Press Q again to see the selection as marching ants.
+- Clipping masks: Layer › Create Clipping Mask (Ctrl+Alt+G) shows a layer only where the layer below it has
+  pixels; Release Clipping Mask undoes it.
+- Free Transform (Ctrl+T): drag inside the box to move the layer, drag a corner to scale it in proportion
+  (Shift scales freely, Alt scales from the centre) or an edge to stretch it, drag outside to rotate it
+  (Shift: 15° steps), or Ctrl-drag an edge to skew it. You can also
+  type the position, size, angle and skew in the options bar. Enter applies and Esc cancels. It works on
+  several selected layers at once, and masks follow their layers. Edit › Transform rotates by 180° or 90° and
+  flips the layer straight away. With a selection, only the selected pixels are transformed, and the
+  selection moves with them.
+- Adjustment layers: Layer › New Adjustment Layer (or the ◑ button in Layers) adds Brightness/Contrast,
+  Levels, Curves, Exposure, Vibrance, Hue/Saturation, Color Balance, Black & White, Photo Filter, Invert,
+  Posterize or Threshold above the active layer. They change everything below without touching its pixels.
+  Their settings are in the new Properties panel. Paint on an adjustment layer to hide it in places, or
+  make a selection first so it applies only there. They have opacity and blend modes, can be clipped to the
+  layer below, and are saved in projects.
+- Image › Adjustments applies the same adjustments directly to the active layer, or to the selection. A
+  dialog shows the result on the canvas as you change it (Preview turns that off), and OK applies it.
+  Shortcuts: Ctrl+L Levels, Ctrl+M Curves, Ctrl+U Hue/Saturation, Ctrl+B Color Balance, Ctrl+Alt+Shift+B
+  Black & White, and Ctrl+I to invert. Alt-click an item in the Layers panel's ◑ menu to apply it
+  directly. Minimize Window is now Ctrl+Alt+M.
+- Image › Auto Tone, Auto Contrast and Auto Color fix a dull or tinted photo in one step, from the layer's
+  histogram (Shift+Ctrl+L, Alt+Shift+Ctrl+L, Shift+Ctrl+B).
+- Histogram panel (Window › Histogram, shown in the Photography workspace): the image's or the layer's
+  RGB, luminosity or single-channel histogram, with mean, standard deviation, median and pixel count.
+  Levels shows the histogram too, and its Auto button sets the levels for you.
+- Filter menu: Gaussian Blur, Box Blur, Sharpen and Unsharp Mask. The dialog shows the result on the
+  canvas as you change it, and OK applies it to the layer, or only to the selection (soft edges blend).
+  Filter › Last Filter (Ctrl+Alt+F) repeats the last one. Also Motion Blur, Add Noise, Reduce Noise,
+  Mosaic, Emboss, Find Edges and Vignette.
+- Rulers and guides: View › Rulers (Ctrl+R), then drag from a ruler to place a guide. Drag a guide with
+  the Move tool, or drag it off the canvas to remove it. Right-click a ruler to switch between pixels,
+  inches, centimetres and percent. With View › Snap (Ctrl+Shift+;), layers, selections and guides line
+  up with guides, the canvas edges and centre, and other layers' edges.
+- View › Grid (Ctrl+') shows a grid that things snap to. The Navigator panel (Window › Navigator) shows
+  the whole image with the part in view outlined; click or drag in it to move around, and use its slider
+  to zoom.
+- Text: select some characters to give them their own colour, weight or size. The font field lists the
+  fonts installed on your computer, each shown in its own face. Right-to-left scripts and emoji work.
+- Shapes (U): rectangles, rounded rectangles, ellipses, lines with arrowheads, polygons and stars, each
+  on its own layer that stays editable: change its fill, stroke (width, position, dashes) or corners later
+  from the options bar. Layer › Rasterize Shape turns it into pixels.
+- Text (T): click to type on the canvas, or drag a box for text that wraps. Choose the font, size, weight,
+  italic, colour, alignment, spacing, underline and strikethrough. Click the text later to edit it; it moves
+  with the Move tool and is saved in the project. Layer › Rasterize Type turns it into pixels.
+- Brush and pencil blend modes: the options bar's Mode paints with any of the 18 blend modes, for example
+  Multiply to darken or Color to tint what is already on the layer.
+- Clone Stamp (S): Alt-click where to copy from, then paint to copy that part of the image. Aligned keeps
+  the same offset for every stroke; Sample all layers copies the whole image.
+- Gradient (Shift+G): drag across the image for a linear, radial, angle, reflected or diamond gradient from
+  the foreground to the background colour (or to transparent, black to white, a spectrum), with a blend
+  mode, opacity, reverse and dither. It stays inside the selection.
+- Paint Bucket (G): click to fill the area of similar colour with the foreground colour. It has the Magic
+  Wand's options (tolerance, contiguous, anti-alias, sample all layers) and stays inside the selection.
+- Long history on big images: steps beyond the memory budget (Preferences › Performance) are kept on disk
+  instead of being dropped, and undo brings them back. The status bar shows how much history is on disk.
+- All 18 blend modes in the Layers panel: Dissolve, Color Burn, Color Dodge, Linear Dodge (Add),
+  Exclusion, Hue, Saturation, Color and Luminosity join the nine from before. Dissolve's speckle stays in
+  place while you pan, zoom or paint.
+- Image › Trim… removes transparent edges, or edges of the same colour as the top-left or bottom-right
+  pixel, from the sides you choose. Image › Reveal All enlarges the canvas so that everything moved off the
+  edge is visible again.
+- Automatic updates: new versions download in the background and install when you quit, or straight away
+  with Restart Now. An update never restarts the app while a document has unsaved changes. Help › Check for
+  Updates, and a Stable or Beta channel in Preferences › Updates.
+- Optional crash reports (Preferences › Privacy, off by default). A report holds the error and where it
+  happened in the code, the app version and your operating system. It never holds images, file names or
+  anything from your documents. The app collects no usage statistics.
 - Save and open projects (`.iep`) with every layer, its opacity, blend mode and locks; Save, Save As and
   Revert. Saving is atomic, so a crash never damages the previous file.
 - Export As (PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF) with quality and format options, resize on export, a live

@@ -93,6 +93,30 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
   manager compresses (fflate level 1) the least-recently-used **history-only** tiles and writes them to an
   OPFS scratch file through the scratch worker (`createSyncAccessHandle`). Only a handle stays in memory.
   Undo reloads them transparently (async, with a spinner if it takes more than 100 ms).
+  *As built (M2 slice 8):* `engine/history/spill.ts`, `history.ts`, `scratch-file.ts`, the scratch worker
+  (`workers/scratch.worker.ts`) and its client (`lib/scratch.ts`). Each command lists its **tile holders**
+  (its own tile maps, and the grids of the layers it can put back). Over the budget, History spills the
+  oldest entries first, never the newest (it may still coalesce). For each one it writes the tiles of the
+  holders that are not grids of the live document to the store. Once a batch is written, it swaps them
+  synchronously for placeholders (`SpilledTile`, whose `data` throws), re-checking that the grid is still
+  not live and the entry unchanged. Tiles are never mutated, so anything else holding one keeps it. A
+  placeholder keeps a weak reference to its tile: if the tile is still alive, undo gets the same object
+  back without reading the disk. Undo, redo and goTo first scan the commands they will run; if they hold
+  placeholders, history reads those back (`loading`; the editor waits, and the status bar says so after
+  100 ms). The last scan and the apply happen in one synchronous step, and spills do not swap while a
+  restore runs. A tile is written once however many entries hold it, and its record is freed when no
+  placeholder for it is left (FinalizationRegistry).
+  The scratch file is one per window in OPFS (`history-scratch/<uuid>.bin`). It has fixed 256 KB slots,
+  reused when freed, with each tile deflated (fflate level 1) or stored raw if that is smaller, and a hash
+  checked on every read. The worker's sync access handle locks the file, so another window's start-up
+  clean-up, which removes files left by crashed sessions, leaves it alone. The record ids come from the
+  client and never repeat. Failures never touch the document. If a write fails (disk full, no OPFS),
+  history says so once and drops the oldest steps instead, as without a disk. If a read fails, the undo
+  does nothing and the steps it can no longer reach are removed, with a notice. Steps without tiles
+  (property changes, selections) cannot spill. If they alone exceed the budget, the oldest steps are
+  dropped, spilled ones only as far as needed to reach them. A finished spill refreshes the panels
+  without changing the document version, so a job running meanwhile keeps its result. While tiles are
+  being written, the status bar says "writing history to disk…".
 - Masks and selection use 1-byte tiles.
 
 ## 5. GPU pipeline (WebGL2)
@@ -102,6 +126,10 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
 - **CPU tiles are the source of truth. GPU textures are a cache** (LRU, bounded by a VRAM budget estimated
   from `MAX_TEXTURE_SIZE` and a conservative default of 1 GB). This makes context loss recoverable
   (NFR-REL-02): on `webglcontextrestored`, the cache is dropped and re-uploaded lazily.
+  *As built (M2 slice 8):* `TextureCache` keeps up to 4096 tile textures in one frame. Beyond 1024 it drops,
+  after each frame, the textures that frame did not draw: tiles out of view, and tiles no longer in the
+  document. Every edit makes new tiles, so without this the old ones (now held only by history, or by
+  nothing) filled GPU memory; eight 24 MP edits ran a macOS CI runner out of memory.
 - Tile textures are `RGBA8`. Intermediate framebuffers use `RGBA16F` when `EXT_color_buffer_float` is
   available (it is on ANGLE and SwiftShader). Otherwise they use `RGBA8` with dithering.
 - The compositor works in **premultiplied alpha** internally (converting on texture sample), and blends in
@@ -116,8 +144,25 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
    - Raster/Text/Shape: sample the layer texture → apply the mask → apply opacity → blend-mode shader against the backdrop.
    - Adjustment: a fullscreen pass applying the adjustment (a LUT texture for Levels/Curves/Hue-Sat, uniforms
      for the others) to the backdrop, then mixing by the adjustment layer's mask and opacity.
+     *As built (M2 slice 4a):* `adjust.frag` redraws each visible tile of the current target from a copy
+     of it, so an adjustment inside an isolated group changes only that group. Per-channel adjustments
+     (Brightness/Contrast, Levels, Curves, Exposure, Invert, Posterize) are baked into one 256×1 RGBA8
+     table, re-uploaded when the layer's adjustment object is replaced. The channel-mixing ones (Threshold,
+     Hue/Saturation, Vibrance, Color Balance, Black & White, Photo Filter) are functions on 16 packed
+     floats. The result is blended with the backdrop by the layer's blend mode and mixed in by opacity ×
+     mask (× the clipping base), keeping the backdrop's alpha. `engine/ops/adjust.ts` is the CPU reference,
+     used by flatten, merge and export. Its formulas follow GIMP's operations where Photoshop's are not
+     published.
    - Group: pass-through groups composite children directly. Non-pass-through groups render into their own
      buffer, then blend.
+   - *Blend modes (as built, M2 slice 6):* all 18 of FR-LAY-03. The separable ones follow W3C Compositing
+     and Blending §10.2, Linear Dodge is min(1, Cb + Cs), and Hue, Saturation, Color and Luminosity follow
+     §10.3 (SetLum, SetSat, ClipColor). `blend.glsl` and `engine/doc/blend.ts` share one index per mode.
+     Normal and Dissolve need no backdrop copy and use fixed-function GL blending. Dissolve draws a pixel
+     fully (as Normal) when a hash of its document coordinates is below its alpha × opacity × mask, and
+     not at all otherwise, so the pattern is fixed to the canvas and the CPU and GPU agree exactly. Fill
+     multiplies with opacity for every mode; Photoshop treats Fill differently for its "special eight"
+     (of ours: Color Burn, Color Dodge, Linear Dodge, Difference), which is a follow-up.
    - Clipping: a clipped layer uses the base layer's alpha as an extra mask.
 3. The result is drawn to the canvas with the view transform, plus a checkerboard for transparency and overlays.
 4. **Dirty-rect rendering:** commands and tool previews report dirty rectangles, and only those are re-composited.
@@ -139,14 +184,56 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
   reference that the preview shader is tested against. It measured about 17–22 ms per stroke in the M0 spike.
   An async PBO readback remains an optimisation option (ADR-0003 follow-ups).
 - Eraser = the same pipeline with a destination-out blend. Clone stamp samples a source texture with an offset.
+  *As built (M3):* a brush blend mode (FR-PNT-10) blends the colour with the layer's pixel by the layers'
+  general formula before the coverage lays it down (`layer.frag` preview, `applyStroke` commit). The clone
+  stamp composites on the CPU while painting (`brush/clone.ts`) instead of sampling a texture: a source
+  offset by whole pixels straddles tile textures, and a CPU preview of the tiles under the brush is cheap.
 
 ### 5.4 Selections
 
 - The selection is a `Mask` (A8 tiles). Marquee and lasso shapes rasterize on the GPU (anti-aliased polygon fill).
 - Magic wand and paint bucket use a **scanline flood fill** in the CPU-ops worker over the relevant tiles
   (transferred), with tolerance in RGB distance.
+  *As built (M3 slice 1a):* the paint bucket is the `fill` ops job: `magicWand`'s region (premultiplied
+  per-channel distance) from the click, then `ops/fill.ts` blends the foreground colour into the active
+  layer through it and the selection's coverage. Only the changed tiles come back, as one PaintTiles step.
 - Feather = separable Gaussian on the mask (GPU). Grow/shrink = distance-transform-based morphology (worker).
 - Marching ants: an edge-detect shader on the mask with an animated dash, drawn in the overlay pass.
+
+**As built (M2 slice 1a):** `engine/doc/selection.ts` keeps the mask as immutable 256 px A8 tiles (fully
+selected tiles share one buffer; coverage outside the canvas is always 0). Marquee shapes rasterize on the
+CPU, row by row into tiles: rectangles are exact, the ellipse and (1b) lasso polygons use 5 sub-scanlines
+with exact horizontal span coverage, so no canvas-sized buffer is allocated. This is the CPU reference the
+GPU path will be checked against if it is ever needed. The selection is saved in `.iep` (docs/05 §2), so it
+also survives recovery snapshots and a tab moved to another window. The marching ants are an SVG path of the pixel
+edges at 50 % coverage (`selection-outline.ts`) under the view transform, recomputed only when the mask
+changes. Painting is clipped twice in the same way: `layer.frag` multiplies the stroke preview's coverage
+by the tile's R8 mask texture, and `Editor.commitStroke` multiplies the read-back coverage by the same
+mask (`gpu.gpu.test.ts` checks that they agree). Measured on a 6000 × 4000 canvas (Node 24, one core): a full-canvas ellipse
+rasterizes in about 190 ms and its outline takes about 130 ms, both on the UI thread; moving them to the
+ops worker is the next step if larger selections feel slow.
+
+**Layer masks as built (M2 slice 2a):** a raster layer's `mask` keeps its coverage in the alpha channel of
+ordinary RGBA tiles (RGB 0), with a 0/255 background outside them. That way every tile operation (move,
+crop, rotate, flip, resample in the ops worker) transforms masks with their layers, at 4× the memory of
+one-channel tiles. `.iep` stores them as one channel. `layer.frag` multiplies the layer by the mask before
+opacity and blending (the CPU reference is `flatten.ts`); mask painting moves coverage toward the target
+grey in the preview and in `applyMaskStroke` alike.
+
+**Clipping masks as built (M2 slice 2b):** `flatten.ts` and `layer.frag` both multiply a clipped layer by
+its base's alpha, mask and opacity (base tile and mask on texture units 6–7). This approximates Photoshop's
+isolated clipping group: identical where the base is opaque, different where a semi-transparent base would
+be covered by the clipped layer (see the roadmap for the exact model).
+
+**Quick Mask as built (M2 slice 2b′):** a red overlay pass (`quickmask.frag`) after the composite tints
+unselected pixels; a Quick Mask stroke previews coverage moving toward the painted grey and commits through
+`applySelectionStroke` into a new immutable selection (`Mask.withTiles`), one SetSelectionCommand per stroke.
+
+**Magic wand as built (slice 1b):** `engine/ops/wand.ts` runs as an `OpsJob` in the ops worker. It
+composites the sampled layers tile by tile (`compositeTile`), marks pixels within tolerance of the seed
+in a one-byte canvas bitmap (worker memory only), flood-fills it with a 4-connected scanline fill (or
+keeps every match), and returns one-byte mask tiles. "Sample all layers" sends the document's layers as
+a snapshot (a structured copy per click; caching the composite in the worker is a later optimisation).
 
 ### 5.5 Filters & adjustments
 
@@ -154,15 +241,52 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
 | --- | --- |
 | Adjustments (Levels, Curves, Hue/Sat, Color Balance, B&W, Photo Filter, Exposure, Vibrance, Invert, Posterize, Threshold, Brightness/Contrast) | GPU fragment shaders. Curve and level adjustments are baked into 256×1 LUT textures. Used both as adjustment layers and as destructive commands (render into new tiles). |
 | Gaussian/Box/Motion blur, Sharpen, Unsharp mask, Emboss, Find edges, Pixelate, Vignette, Add noise | GPU multi-pass shaders (separable where possible) over tiles with an apron (radius padding from neighbour tiles) |
-| Median (reduce noise), auto-levels, histogram | CPU worker (histogram via GPU reduction later if needed) |
+| Median (reduce noise), auto-levels, histogram | CPU worker (histogram via GPU reduction later if needed). *As built (M2 4c):* `engine/ops/histogram.ts` composites tile by tile in the ops worker (within the selection), and the editor runs it without blocking editing, dropping stale results; Auto Tone/Contrast/Color turn it into Levels (`autoLevels`) applied like Image › Adjustments. |
 
 Destructive filters produce a `FilterCommand` (old/new tiles within the selection bounds). Previews run
 on a downscaled proxy while a slider is being dragged, then at full resolution on release.
+
+*As built (M2 slice 5a):* filters run on the CPU, in `engine/ops/filters.ts`, which is the reference for
+a later GPU path. They act on the canvas area of the active layer, with edges repeated, and mix with the
+original by the selection's coverage.
+- **Separable blurs** (Gaussian, Box, and the Unsharp Mask/Sharpen blur) stream the rows. Each row is
+  blurred along itself, then fed through running-sum stages down the columns, so every pixel is blurred
+  once per direction. Gaussian is three boxes (Kovesi) above radius 3, and an exact kernel below.
+- **Parallelism:** `lib/ops.ts` splits filter jobs into bands of tile rows across a pool of up to 4 ops
+  workers, started when the page is idle. Each band gets only the tiles it reads.
+- **Preview:** the full-resolution result for the tiles in view (no proxy yet), recomputed 120 ms after
+  the last change, one job at a time, with stale results dropped. The commit is `replaceLayers` (one
+  undo step); there is no separate `FilterCommand`.
+- **Timing:** Gaussian radius 50 on 24 MP took 1.2 s on a 4-core i7-1185G7 in slice 5a. Slice 5c brought
+  it to 1.0 s on the CPU: single-pass vertical stages, no row copies, and each band transferred as one
+  buffer. A GPU path stays open if the release matrix needs it.
+- **Window filters** (slice 5b: Motion Blur, Add Noise, Reduce Noise, Mosaic, Emboss, Find Edges,
+  Vignette) compute each output tile from a window of the tile plus the filter's reach, with edges
+  repeated (`engine/ops/window-filters.ts`). They are split across the pool the same way.
 
 ### 5.6 Transforms & resampling
 
 - Free transform: a live preview as a textured quad with an affine (later projective) matrix. On commit,
   it re-rasterizes into tiles with bicubic sampling in the shader.
+  *As built (M2 slice 3a):* the preview draws each tile of the transformed layers through a `u_transform`
+  matrix in `tile.vert`, sampled bilinear (nearest from 200 %); the other layers and the blend stack are
+  unchanged. The commit runs on the CPU in the ops worker (`engine/ops/affine.ts`). It inverse-maps each
+  destination pixel and samples bicubic in premultiplied alpha. For reductions it widens the kernel by the
+  inverse scale along each source axis, so the result does not alias. Flips and quarter turns at 100 % are
+  snapped to whole-pixel offsets, so they are exact copies. A linked mask is transformed with its layer.
+  A reveal-all mask is inverted before and after the transform, so its missing tiles stay revealed. A GPU
+  commit path is a later optimisation, as for Image Size.
+  *Selections (slice 3b):* `engine/doc/float.ts` splits each layer by the selection's coverage. Whole tiles
+  are shared, and only the tiles along the edge are computed on the UI thread. The preview renders a
+  preview-only `Document` in which each layer is an isolated group: what stays (with the layer mask)
+  under the lifted part (drawn through the matrix). The group carries the layer's blend mode and opacity,
+  so it combines the parts exactly as the commit does. The job transforms the lifted pixels and the
+  selection (as RGBA coverage), puts the pixels over what stayed, and `replaceLayers` sets the new
+  selection in the same undo step (`TreeEdit.selection`).
+- Trim and Reveal All (FR-TRF-06, slice 3c) are crops. For Trim, the ops worker composites tile by tile
+  (`engine/ops/trim.ts`) and returns the pixels to keep as a mask, and the editor crops to its bounds,
+  deleting what falls outside. Reveal All crops to the union of the canvas and every raster layer's
+  content bounds, keeping all pixels.
 - Image size: Lanczos3 / bicubic / bilinear / nearest, as two-pass separable resampling in premultiplied
   gamma space, widened when downscaling, edges extended at the canvas. M1 runs it on the CPU in the ops
   worker (`engine/ops/resample.ts`, band by band so memory follows the output width); a GPU path for

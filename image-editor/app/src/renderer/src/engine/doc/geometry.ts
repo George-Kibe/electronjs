@@ -2,7 +2,17 @@ import { tileRange } from '@shared/iep-schema';
 import { clipGrid, flipGrid, rotateGrid, type TileRange, type Turns } from '../ops/canvas';
 import { TILE_BYTES, TILE_SIZE, TileGrid } from '../tiles/tile';
 import { cloneTree, TreeCommand, type CanvasGeometry, type TreeEdit } from './commands';
-import type { Document, Layer, RasterLayer } from './document';
+import {
+  createRasterLayer,
+  isVector,
+  rasterize,
+  shiftText,
+  type Document,
+  type Layer,
+  type RasterLayer,
+  type VectorLayer,
+} from './document';
+import type { Mask } from './selection';
 import { translateGrid } from './translate';
 
 /**
@@ -19,7 +29,16 @@ function transformRasters(
   label: string,
   canvas: (doc: Document) => CanvasGeometry,
   /** `old` is the canvas size before the edit. */
-  transform: (layer: RasterLayer, range: TileRange, old: { width: number; height: number }) => TileGrid,
+  transform: (
+    layer: RasterLayer | VectorLayer,
+    range: TileRange,
+    old: { width: number; height: number },
+  ) => TileGrid,
+  /**
+   * The edit only moves pixels by whole pixels (crop, Canvas Size): text layers stay text and move with
+   * them. Without it (rotate, flip, resample) text layers become raster layers of what they show.
+   */
+  shift?: { dx: number; dy: number },
 ): TreeCommand {
   return new TreeCommand(label, (d): TreeEdit => {
     const old = { width: d.width, height: d.height };
@@ -32,10 +51,28 @@ function transformRasters(
           l.children = visit(l.children);
           return l;
         }
+        if (l.type === 'adjustment') {
+          // No pixels: only the mask follows the canvas.
+          if (!l.mask) return l;
+          const grid = transform(createRasterLayer(l.name, l.mask.grid, { id: `${l.id}#mask` }), range, old);
+          newTileBytes += grid.size * TILE_BYTES;
+          return { ...l, mask: { ...l.mask, grid } };
+        }
         const tiles = transform(l, range, old);
         const shared = new Set([...l.tiles.entries()].map(([, t]) => t.id));
         for (const [, t] of tiles.entries()) if (!shared.has(t.id)) newTileBytes += TILE_BYTES;
-        return { ...l, tiles } as RasterLayer;
+        // The mask is transformed exactly like the pixels (it is an RGBA grid too), under the id `<id>#mask`.
+        let mask = l.mask ?? null;
+        if (mask) {
+          const grid = transform({ ...l, id: `${l.id}#mask`, tiles: mask.grid }, range, old);
+          newTileBytes += grid.size * TILE_BYTES;
+          mask = { ...mask, grid };
+        }
+        if (isVector(l))
+          return shift
+            ? { ...l, tiles, mask, transform: shiftText(l, shift.dx, shift.dy) }
+            : { ...rasterize(l), tiles, mask };
+        return { ...l, tiles, mask };
       });
     return {
       root: visit(cloneTree(d.layers)),
@@ -128,6 +165,7 @@ export function resizeCanvas(
     'Canvas Size',
     (d) => ({ width, height, guides: shiftGuides(d.meta.guides, dx, dy) }),
     (l, range) => translateGrid(l.tiles, dx, dy, range),
+    { dx, dy },
   );
 }
 
@@ -137,7 +175,12 @@ export type CropRect = { x: number; y: number; width: number; height: number };
  * Crop (FR-TRF-01): the canvas becomes `rect` (whole pixels). With `deletePixels`, everything outside the new
  * canvas is removed; otherwise it is kept as hidden pixels that Move and Canvas Size can bring back.
  */
-export function cropDocument(doc: Document, rect: CropRect, deletePixels: boolean): TreeCommand | null {
+export function cropDocument(
+  doc: Document,
+  rect: CropRect,
+  deletePixels: boolean,
+  label = 'Crop',
+): TreeCommand | null {
   const r = {
     x: Math.round(rect.x),
     y: Math.round(rect.y),
@@ -147,12 +190,13 @@ export function cropDocument(doc: Document, rect: CropRect, deletePixels: boolea
   if (r.x === 0 && r.y === 0 && r.width === doc.width && r.height === doc.height && !deletePixels)
     return null;
   return transformRasters(
-    'Crop',
+    label,
     (d) => ({ width: r.width, height: r.height, guides: shiftGuides(d.meta.guides, -r.x, -r.y) }),
     (l, range) => {
       const moved = translateGrid(l.tiles, -r.x, -r.y, range);
       return deletePixels ? clipGrid(moved, r.width, r.height) : moved;
     },
+    { dx: -r.x, dy: -r.y },
   );
 }
 
@@ -173,4 +217,42 @@ export function replacePixels(
       return g ? translateGrid(g, 0, 0, range) : new TileGrid();
     },
   );
+}
+
+/**
+ * Replaces the pixels (and linked masks, under `<id>#mask`) of only the layers in `grids`, keeping the canvas
+ * (Free Transform's commit, FR-TRF-04). The selection stays unless a new one is given (a transformed selection).
+ */
+export function replaceLayers(
+  label: string,
+  grids: ReadonlyMap<string, TileGrid>,
+  selection?: Mask | null,
+): TreeCommand {
+  return new TreeCommand(label, (d): TreeEdit => {
+    let newTileBytes = 0;
+    const visit = (list: Layer[]): Layer[] =>
+      list.map((l) => {
+        if (l.type === 'group') {
+          l.children = visit(l.children);
+          return l;
+        }
+        const tiles = grids.get(l.id);
+        const maskGrid = grids.get(`${l.id}#mask`);
+        if (!tiles && !maskGrid) return l;
+        newTileBytes += ((tiles?.size ?? 0) + (maskGrid?.size ?? 0)) * TILE_BYTES;
+        if (l.type === 'adjustment')
+          return l.mask && maskGrid ? { ...l, mask: { ...l.mask, grid: maskGrid } } : l;
+        return {
+          ...l,
+          tiles: tiles ?? l.tiles,
+          mask: l.mask && maskGrid ? { ...l.mask, grid: maskGrid } : (l.mask ?? null),
+        } as RasterLayer;
+      });
+    return {
+      root: visit(cloneTree(d.layers)),
+      activeLayerId: d.activeLayerId,
+      newTileBytes,
+      ...(selection !== undefined ? { selection } : {}),
+    };
+  });
 }

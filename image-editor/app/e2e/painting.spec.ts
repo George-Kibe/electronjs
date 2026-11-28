@@ -193,3 +193,152 @@ test(`[${target}] move tool: drag, keep off-canvas pixels, nudge, align, lock an
   await black(30, 150);
   await close();
 });
+
+test(`[${target}] paint bucket: fills the area of similar colour, inside the selection, as one step (FR-PNT-03)`, async () => {
+  const { win, close } = await launch();
+  await newDocument(win);
+  const at = await docToPage(win);
+  // A black wall from top to bottom of the white background.
+  await win.getByRole('toolbar', { name: 'Tool options' }).getByRole('slider', { name: 'Size' }).fill('12');
+  await paintLine(win, at(150, 0), at(150, 199));
+  await expect.poll(() => canvasPixel(win, ...at(150, 100))).toEqual([0, 0, 0]);
+
+  await win.getByRole('button', { name: /^Foreground colour/ }).click();
+  const picker = win.getByRole('dialog', { name: 'Foreground colour' });
+  await picker.getByRole('textbox', { name: 'Hex' }).fill('FF0000');
+  await picker.getByRole('button', { name: 'OK' }).click();
+
+  // G, then a click left of the wall: the left side fills, the wall stops it.
+  await win.keyboard.press('g');
+  await expect(win.getByRole('toolbar', { name: 'Tool options' })).toContainText('Paint Bucket');
+  await win.mouse.click(...at(40, 100));
+  await expect(history(win)).toContainText('Paint Bucket', { timeout: 15_000 });
+  await expect.poll(() => canvasPixel(win, ...at(40, 100))).toEqual([255, 0, 0]);
+  await expect.poll(() => canvasPixel(win, ...at(5, 195))).toEqual([255, 0, 0]);
+  expect(await canvasPixel(win, ...at(250, 100))).toEqual([255, 255, 255]);
+  expect(await canvasPixel(win, ...at(150, 100))).toEqual([0, 0, 0]);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => canvasPixel(win, ...at(40, 100))).toEqual([255, 255, 255]);
+
+  // With a selection, only the selected part of the area fills.
+  await win.keyboard.press('m');
+  await win.mouse.move(...at(200, 50));
+  await win.mouse.down();
+  await win.mouse.move(...at(260, 150), { steps: 8 });
+  await win.mouse.up();
+  await win.keyboard.press('g');
+  await win.mouse.click(...at(230, 100));
+  await expect(history(win).getByRole('button', { name: 'Paint Bucket' })).toHaveCount(1, {
+    timeout: 15_000,
+  });
+  await expect.poll(() => canvasPixel(win, ...at(230, 100))).toEqual([255, 0, 0]);
+  expect(await canvasPixel(win, ...at(285, 100))).toEqual([255, 255, 255]);
+  expect(await canvasPixel(win, ...at(230, 170))).toEqual([255, 255, 255]);
+  await close();
+});
+
+test(`[${target}] gradient: drag a linear or radial gradient onto the layer, one undo step (FR-PNT-04)`, async () => {
+  const { win, close } = await launch();
+  await newDocument(win);
+  const at = await docToPage(win);
+  const options = win.getByRole('toolbar', { name: 'Tool options' });
+  // G is the Paint Bucket at first; Shift+G switches to the Gradient.
+  await win.keyboard.press('g');
+  await win.keyboard.press('Shift+g');
+  await expect(options).toContainText('Gradient');
+  await options.getByRole('button', { name: 'Smooth the banding of slow gradients' }).click(); // dither off
+
+  // Foreground (black) to background (white), left to right.
+  await drag(win, at(0, 100), at(299, 100));
+  await expect(history(win)).toContainText('Gradient', { timeout: 15_000 });
+  // The screenshot is colour-managed to the display (ADR-0004), which bends levels between black, mid-grey
+  // and white on some systems: check the ends, the middle and that it rises across.
+  await expect.poll(async () => (await canvasPixel(win, ...at(5, 50)))[0]).toBeLessThan(25);
+  const row = await Promise.all(
+    [5, 75, 150, 225, 295].map(async (x) => (await canvasPixel(win, ...at(x, 50)))[0]),
+  );
+  for (let i = 1; i < row.length; i++) expect(row[i]).toBeGreaterThan(row[i - 1]!);
+  expect(Math.abs(row[2]! - 128)).toBeLessThanOrEqual(4);
+  expect(row[4]).toBeGreaterThan(235);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => canvasPixel(win, ...at(2, 50))).toEqual([255, 255, 255]);
+
+  // Radial from the centre: black there, white from the radius out.
+  await options.getByRole('button', { name: 'Radial gradient' }).click();
+  await drag(win, at(150, 100), at(150, 180));
+  await expect
+    .poll(async () => (await canvasPixel(win, ...at(150, 100)))[0], { timeout: 15_000 })
+    .toBeLessThan(25);
+  expect((await canvasPixel(win, ...at(150, 140)))[0]).toBeGreaterThan(100); // half way out
+  expect(await canvasPixel(win, ...at(10, 10))).toEqual([255, 255, 255]);
+  await close();
+});
+
+test(`[${target}] clone stamp: Alt-click a source, paint a copy of it elsewhere, aligned (FR-PNT-05)`, async () => {
+  const { win, close } = await launch();
+  await newDocument(win);
+  const at = await docToPage(win);
+  const options = win.getByRole('toolbar', { name: 'Tool options' });
+  // A red line to clone.
+  await win.getByRole('button', { name: /^Foreground colour/ }).click();
+  const picker = win.getByRole('dialog', { name: 'Foreground colour' });
+  await picker.getByRole('textbox', { name: 'Hex' }).fill('FF0000');
+  await picker.getByRole('button', { name: 'OK' }).click();
+  await options.getByRole('slider', { name: 'Size' }).fill('12');
+  await paintLine(win, at(30, 50), at(70, 50));
+  await expect.poll(() => canvasPixel(win, ...at(50, 50))).toEqual([255, 0, 0]);
+
+  await win.keyboard.press('s');
+  await expect(options).toContainText('Clone Stamp');
+  await options.getByRole('slider', { name: 'Size' }).fill('12');
+  await win.mouse.click(...at(200, 150));
+  await expect(
+    win.getByRole('status').filter({ hasText: 'Alt-click where to clone from first.' }),
+  ).toBeVisible();
+
+  // Alt-click the line's middle, then paint 100 px down and 150 px right: the line's right half appears.
+  await win.keyboard.down('Alt');
+  await win.mouse.click(...at(50, 50));
+  await win.keyboard.up('Alt');
+  await paintLine(win, at(200, 150), at(240, 150));
+  await win.mouse.move(...at(10, 190)); // the brush outline follows the pointer: keep it off the pixels read
+  await expect(history(win)).toContainText('Clone Stamp');
+  await expect.poll(() => canvasPixel(win, ...at(210, 150))).toEqual([255, 0, 0]); // from (60, 50)
+  expect(await canvasPixel(win, ...at(235, 150))).toEqual([255, 255, 255]); // from (85, 50): white
+  expect(await canvasPixel(win, ...at(210, 120))).toEqual([255, 255, 255]); // outside the brush
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => canvasPixel(win, ...at(210, 150))).toEqual([255, 255, 255]);
+  await close();
+});
+
+test(`[${target}] brush blend modes: Multiply and Screen blend the colour with the pixels painted on (FR-PNT-10)`, async () => {
+  const { win, close } = await launch();
+  await newDocument(win);
+  const at = await docToPage(win);
+  const options = win.getByRole('toolbar', { name: 'Tool options' });
+  const colour = async (hex: string) => {
+    await win.getByRole('button', { name: /^Foreground colour/ }).click();
+    const picker = win.getByRole('dialog', { name: 'Foreground colour' });
+    await picker.getByRole('textbox', { name: 'Hex' }).fill(hex);
+    await picker.getByRole('button', { name: 'OK' }).click();
+  };
+  await options.getByRole('slider', { name: 'Size' }).fill('20');
+  await colour('FF0000');
+  await paintLine(win, at(20, 100), at(280, 100));
+
+  // Blue in Multiply across the red: red × blue is black; on white it stays blue.
+  await colour('0000FF');
+  await options.getByRole('combobox', { name: 'Mode' }).selectOption('multiply');
+  await paintLine(win, at(100, 20), at(100, 180));
+  // Screen: red and blue make magenta; blue screened on white is white.
+  await options.getByRole('combobox', { name: 'Mode' }).selectOption('screen');
+  await paintLine(win, at(200, 20), at(200, 180));
+  await win.mouse.move(...at(10, 190)); // keep the brush outline off the pixels read
+
+  await expect(history(win).getByRole('button', { name: 'Brush' })).toHaveCount(3);
+  await expect.poll(() => canvasPixel(win, ...at(100, 100))).toEqual([0, 0, 0]);
+  expect(await canvasPixel(win, ...at(100, 40))).toEqual([0, 0, 255]);
+  expect(await canvasPixel(win, ...at(200, 100))).toEqual([255, 0, 255]);
+  expect(await canvasPixel(win, ...at(200, 40))).toEqual([255, 255, 255]);
+  await close();
+});

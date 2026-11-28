@@ -18,7 +18,9 @@ function packagedExecutable(): string {
   const dist = join(appRoot, 'dist');
   if (process.platform === 'win32') return join(dist, 'win-unpacked', 'ImageEditor.exe');
   if (process.platform === 'darwin') {
-    const dir = readdirSync(dist).find((d) => d.startsWith('mac'));
+    // A release build has both `mac` (x64) and `mac-arm64`: run the one native to this machine.
+    const dirs = readdirSync(dist).filter((d) => d.startsWith('mac'));
+    const dir = dirs.find((d) => d === (process.arch === 'arm64' ? 'mac-arm64' : 'mac')) ?? dirs[0];
     if (!dir) throw new Error(`No mac build in ${dist}`);
     return join(dist, dir, 'ImageEditor.app', 'Contents', 'MacOS', 'ImageEditor');
   }
@@ -42,7 +44,8 @@ function start(
   userDataDir: string,
   extraEnv: Record<string, string>,
 ): Promise<ElectronApplication> {
-  const env = { ...(process.env as Record<string, string>), ...extraEnv };
+  // A scripted "no update" feed unless a test sets one: E2E never contacts the real update server.
+  const env = { ...(process.env as Record<string, string>), E2E_FAKE_UPDATE: 'none', ...extraEnv };
   // Our port comes after Playwright's own --remote-debugging-port=0, and Chromium uses the last one.
   // Each launch gets its own profile, so settings and recent files never leak between tests (or into the
   // developer's real profile).

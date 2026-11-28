@@ -18,7 +18,7 @@ interface Document {
   colorSpace: 'sRGB';                          // working space (ADR-0004)
   root: GroupLayer;                            // layer tree root (not shown)
   activeLayerId: string; selectedLayerIds: string[];
-  selection: Mask | null;
+  selection: Mask | null;                      // as built: engine/doc/selection.ts, saved in .iep (§2)
   guides: { horizontal: number[]; vertical: number[] };
   meta: { exif?: ExifSummary; sourceProfile?: string; createdAt: number; modifiedAt: number };
 }
@@ -96,7 +96,7 @@ project.iep (zip)
 ├── preview.png                    flattened, max 1024 px (thumbnails, Quick Look, recent files)
 ├── layers/<layerId>/tiles.bin     raster/text/shape cache tiles (see tile encoding)
 ├── masks/<layerId>/tiles.bin      mask tiles (1 channel)
-├── selection/tiles.bin            optional saved selection
+├── selection/tiles.bin            optional saved selection (one channel; `document.selection` names it)
 └── fonts.json                     fonts referenced by text layers (family/postscript names; fonts are NOT embedded)
 ```
 
@@ -127,7 +127,13 @@ Layers are listed bottom → top. Groups nest their children. `document` may als
 metadata policy). Tile paths are derived from the raster layer's depth-first position
 (`layers/<n>/tiles.bin`), never from its id, because ids come from files. Groups (`type: "group"`) carry
 `passThrough`, `collapsed` and nested `children`; nesting is limited to 32 levels and 1,000 layers in total,
-and layer ids must be unique across the whole tree. A layer type the reader does not know is left out and
+and raster layers may carry `mask: { background: 0|255, enabled, linked, tiles }` with one-channel tiles at
+`masks/<n>/tiles.bin` (as built in M2; a missing mask entry opens the layer unmasked and the file read-only),
+and layer ids must be unique across the whole tree. Adjustment layers (`type: "adjustment"`, as built in M2)
+carry `adjustment` (the `Adjustment` union in §1, every number range-checked on load; missing Levels or
+Curves channels default to the identity) and an optional `mask` stored like a raster layer's, at
+`masks/<n>/tiles.bin`; an adjustment kind the reader does not know is left out like an unknown layer type.
+A layer type the reader does not know is left out and
 the document opens read-only (Save becomes Save As), so it is never silently dropped from the original
 file. The manifest is validated with zod on load. Unknown fields are preserved on save (forward
 compatibility).
@@ -142,6 +148,13 @@ Entries (count ×): i32 tx | i32 ty | u8 kind (0=data, 1=uniform) | u32 payloadL
 
 Little-endian. Only non-empty tiles are written. Text and shape layers store their cache so files render
 even when the fonts are missing. On load, if the fonts are available, text re-rasterizes on the first edit.
+*As built (M3 slice 3a):* a text entry carries `text` (the TextModel, range-checked: up to 100 000
+characters, sizes 0.5–5000 px, a box needs its size), `transform` (9 numbers, row-major; this version writes
+only a translation) and `cache` (its tiles, like a raster layer's `tiles`), plus an optional `mask`. A
+transform with rotation or scale (a newer version's) opens as a raster layer and the document read-only.
+A shape entry is the same with `shape` (the ShapeModel; `params` use `w`, `h`, `radius`, `sides`, `points`,
+`inner`, `x2`, `y2`, `arrowStart`, `arrowEnd`; at most 32, polygons and stars 3–100 corners; dashes are in
+stroke widths).
 
 ### 2.3 Versioning & compatibility
 
@@ -163,8 +176,8 @@ electron-store: the zod schema already validates, the existing atomic writer sav
 transitive dependencies. `settings.json` in userData; loaded synchronously at startup (GPU off must apply
 before `ready`); a damaged file is set aside as `settings.json.damaged-<time>` and defaults are used;
 fields from newer versions are kept on save. M1 implements `general` (theme, interface scale, canvas
-surround, brush cursor), `performance` (history steps, memory budget, GPU), `files.autosaveMinutes` and
-`privacy.crashReports`, plus `workspace` (preset, panel order/visibility/sizes, dock width); the other
+surround, brush cursor), `performance` (history steps, memory budget, GPU), `files.autosaveMinutes`,
+`updates.channel` and `privacy.crashReports`, plus `workspace` (preset, panel order/visibility/sizes, dock width); the other
 sections arrive with their features. The planned full schema:
 
 ```ts

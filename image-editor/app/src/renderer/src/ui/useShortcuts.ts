@@ -13,6 +13,8 @@ export type ShortcutActions = {
   closeDocument(): void;
   copyMerged(): void;
   imageSize(): void;
+  /** Select › Modify › Feather (Shift+F6). */
+  feather(): void;
   canvasSize(): void;
 };
 
@@ -57,17 +59,58 @@ export function useShortcuts(editor: Editor | null, actions: ShortcutActions): v
         if (mod && !e.shiftKey && key === 'n') return run(() => actions.newDocument());
         if (mod && e.shiftKey && key === 'n') return run(() => editor.addLayer());
         if (mod && !e.shiftKey && key === 'j') return run(() => editor.duplicateLayer());
+        if (mod && !e.shiftKey && !e.altKey && key === 't') return run(() => editor.beginTransform());
+        // Ctrl+Alt+G: clipping mask (e.code: Alt changes e.key on macOS). Before Ctrl+G (group).
+        if (mod && e.altKey && !e.shiftKey && e.code === 'KeyG') return run(() => editor.toggleClipped());
         if (mod && key === 'g')
           return run(() => (e.shiftKey ? editor.ungroupActiveLayer() : editor.groupActiveLayer()));
         if (mod && key === 'e') return run(() => (e.shiftKey ? editor.mergeVisible() : editor.mergeDown()));
         if (mod && e.code === 'BracketRight') return run(() => editor.nudgeActiveLayer(1));
         if (mod && e.code === 'BracketLeft') return run(() => editor.nudgeActiveLayer(-1));
+        // Select menu (FR-SEL-05). In text fields these keys keep their usual meaning (see `typing`).
+        if (mod && !e.shiftKey && key === 'a') return run(() => editor.selectAll());
+        if (mod && key === 'd') return run(() => (e.shiftKey ? editor.reselect() : editor.deselect()));
+        if (mod && e.shiftKey && key === 'i') return run(() => editor.invertSelection());
+        // Ctrl+I: invert the mask being painted, else Image › Adjustments › Invert on the layer (FR-ADJ-01).
+        if (mod && !e.shiftKey && !e.altKey && key === 'i')
+          return run(() =>
+            editor.getSnapshot().editingMask
+              ? editor.invertLayerMask()
+              : editor.applyAdjustmentNow({ kind: 'invert' }),
+          );
+        // View › Rulers (Ctrl+R), Guides (Ctrl+;), Snap (Ctrl+Shift+;), Lock Guides (Ctrl+Alt+;).
+        if (mod && !e.shiftKey && !e.altKey && key === 'r') return run(() => editor.toggleView('rulers'));
+        if (mod && !e.shiftKey && !e.altKey && e.code === 'Quote')
+          return run(() => editor.toggleView('grid'));
+        if (mod && e.code === 'Semicolon')
+          return run(() => editor.toggleView(e.altKey ? 'guidesLocked' : e.shiftKey ? 'snap' : 'guides'));
+        // Filter › Last Filter (Ctrl+Alt+F); e.code: Alt changes e.key on macOS.
+        if (mod && e.altKey && !e.shiftKey && e.code === 'KeyF') return run(() => editor.repeatLastFilter());
+        // Image › Auto Tone / Auto Contrast / Auto Color (FR-ADJ-02); e.code: Alt changes e.key on macOS.
+        if (mod && e.shiftKey && !e.altKey && key === 'l') return run(() => void editor.autoAdjust('tone'));
+        if (mod && e.shiftKey && e.altKey && e.code === 'KeyL')
+          return run(() => void editor.autoAdjust('contrast'));
+        if (mod && e.shiftKey && !e.altKey && key === 'b') return run(() => void editor.autoAdjust('color'));
+        // Image › Adjustments shortcuts (docs/03 §6): Levels, Curves, Hue/Saturation, Color Balance, B&W.
+        if (mod && !e.shiftKey && !e.altKey && key === 'l')
+          return run(() => editor.beginAdjustment('levels'));
+        if (mod && !e.shiftKey && !e.altKey && key === 'm')
+          return run(() => editor.beginAdjustment('curves'));
+        if (mod && !e.shiftKey && !e.altKey && key === 'u')
+          return run(() => editor.beginAdjustment('hue-saturation'));
+        if (mod && !e.shiftKey && !e.altKey && key === 'b')
+          return run(() => editor.beginAdjustment('color-balance'));
+        if (mod && e.shiftKey && e.altKey && e.code === 'KeyB')
+          return run(() => editor.beginAdjustment('black-white'));
         if (mod && key === '0') return run(() => editor.fitToScreen());
         if (mod && key === '1') return run(() => editor.zoomTo(1));
         if (mod && (key === '=' || key === '+')) return run(() => editor.zoomStep(1));
         if (mod && key === '-') return run(() => editor.zoomStep(-1));
         if (mod || e.altKey) return false;
-        // Move tool: arrows nudge the layer, Shift = 10 px (FR-TRF-07).
+        // Free Transform takes Enter (apply) and Esc (cancel) before any tool (FR-TRF-04).
+        if (editor.transforming && e.key === 'Enter') return run(() => void editor.commitTransform());
+        if (editor.transforming && e.key === 'Escape') return run(() => editor.cancelTransform());
+        // Move tool: arrows nudge the layer, Shift = 10 px (FR-TRF-07); with Free Transform open, its box.
         const arrows: Record<string, [number, number]> = {
           ArrowLeft: [-1, 0],
           ArrowRight: [1, 0],
@@ -75,7 +118,7 @@ export function useShortcuts(editor: Editor | null, actions: ShortcutActions): v
           ArrowDown: [0, 1],
         };
         const arrow = arrows[e.key];
-        if (arrow && tool === 'move') {
+        if (arrow && (tool === 'move' || editor.transforming)) {
           const step = e.shiftKey ? 10 : 1;
           return run(() => editor.nudge(arrow[0] * step, arrow[1] * step));
         }
@@ -98,21 +141,41 @@ export function useShortcuts(editor: Editor | null, actions: ShortcutActions): v
           (e.target === document.body || e.target instanceof HTMLCanvasElement)
         )
           return run(() => actions.toggleUi());
+        if (e.shiftKey && e.key === 'F6') return run(() => actions.feather());
         if (e.shiftKey && key === 'b') return run(() => editor.selectBrushTool(true));
+        if (e.shiftKey && key === 'm') return run(() => editor.selectMarqueeTool(true));
+        if (e.shiftKey && key === 'l') return run(() => editor.selectLassoTool(true));
+        if (e.shiftKey && key === 'g') return run(() => editor.selectFillTool(true));
+        if (e.shiftKey && key === 'u') return run(() => editor.cycleShapeKind());
         if (e.shiftKey) return false;
         if (key === 'v') return run(() => editor.setTool('move'));
+        if (key === 'm') return run(() => editor.selectMarqueeTool());
+        if (key === 'l') return run(() => editor.selectLassoTool());
+        if (key === 'w') return run(() => editor.setTool('wand'));
+        if (key === 'q') return run(() => editor.toggleQuickMask());
+        // A polygonal lasso in progress takes Enter, Esc and Backspace (before Edit › Clear below).
+        if (editor.lassoActive && e.key === 'Enter') return run(() => editor.finishLasso());
+        if (editor.lassoActive && e.key === 'Escape') return run(() => editor.cancelLasso());
+        if (editor.lassoActive && e.key === 'Backspace') return run(() => editor.removeLassoPoint());
+        // Edit › Clear: the selected pixels of the active layer.
+        if ((e.key === 'Delete' || e.key === 'Backspace') && editor.hasSelection)
+          return run(() => editor.clearSelection());
         if (key === 'c') return run(() => editor.setTool('crop'));
         if (tool === 'crop' && e.key === 'Enter') return run(() => editor.commitCrop());
         if (tool === 'crop' && e.key === 'Escape') return run(() => editor.resetCrop());
         if (key === 'b') return run(() => editor.selectBrushTool());
         if (key === 'e') return run(() => editor.setTool('eraser'));
+        if (key === 's') return run(() => editor.setTool('clone'));
+        if (key === 't') return run(() => editor.setTool('text'));
+        if (key === 'u') return run(() => editor.cycleShapeKind());
+        if (key === 'g') return run(() => editor.selectFillTool());
         if (key === 'i') return run(() => editor.setTool('eyedropper'));
         if (key === 'h') return run(() => editor.setTool('hand'));
         if (key === 'z') return run(() => editor.setTool('zoom'));
         if (key === 'x') return run(() => editor.swapColors());
         if (key === 'd') return run(() => editor.resetColors());
         // 1…9, 0: opacity 10 %…90 %, 100 % for painting tools (docs/03 §6).
-        if (/^[0-9]$/.test(key) && isPaintTool(tool))
+        if (/^[0-9]$/.test(key) && (isPaintTool(tool) || tool === 'clone'))
           return run(() => editor.setBrush({ opacity: key === '0' ? 1 : Number(key) / 10 }));
         return false;
       })();

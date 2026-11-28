@@ -8,29 +8,59 @@ import {
   type DragEvent,
 } from 'react';
 import type { MenuCommandId } from '@shared/menu';
-import { Editor, isPaintTool, type EditorSnapshot, type EditorState, type Tool } from '../engine/editor';
+import {
+  Editor,
+  isPaintTool,
+  type EditorSnapshot,
+  type EditorState,
+  type Tool,
+  type ToolOptions,
+} from '../engine/editor';
 import { api, errorMessage, events } from '../lib/api';
 import { readProject } from '../lib/files';
-import { runOps } from '../lib/ops';
+import { runOps, warmUpOps } from '../lib/ops';
+import { OpfsSpillStore } from '../lib/scratch';
+import { renderText } from '../lib/text-render';
+import { renderShape } from '../lib/shape-render';
+import { TextEditor, textSelection } from './components/TextEditor';
 import { HANDLE_CURSORS } from '../engine/tools/crop';
+import { transformCursor } from '../engine/tools/transform';
+import { ADJUSTMENT_KINDS, type AdjustmentKind } from '../engine/ops/adjust';
 import { BrushCursor } from './components/BrushCursor';
 import { Button } from './components/Button';
 import { ColorPickerDialog } from './components/ColorPickerDialog';
 import { CropOverlay } from './components/CropOverlay';
-import { CanvasSizeDialog, ImageSizeDialog, RotateDialog } from './components/ImageDialogs';
+import {
+  CanvasSizeDialog,
+  ImageSizeDialog,
+  NewGuideDialog,
+  RotateDialog,
+  TrimDialog,
+} from './components/ImageDialogs';
+import { GuidesOverlay } from './components/GuidesOverlay';
+import { GridOverlay } from './components/GridOverlay';
+import { NavigatorPanel } from './components/NavigatorPanel';
+import { Rulers } from './components/Rulers';
 import { ExportDialog } from './components/ExportDialog';
 import { HistoryPanel } from './components/HistoryPanel';
 import { LayersPanel } from './components/LayersPanel';
 import { NewDocumentDialog } from './components/NewDocumentDialog';
 import { OptionsBar } from './components/OptionsBar';
 import { PanelDock } from './components/PanelDock';
+import { AdjustmentDialog, PropertiesPanel } from './components/PropertiesPanel';
+import { HistogramPanel } from './components/HistogramPanel';
+import { FilterDialog } from './components/FilterDialog';
 import { PreferencesDialog } from './components/PreferencesDialog';
 import { Scrollbars } from './components/Scrollbars';
+import { SelectionOverlay } from './components/SelectionOverlay';
+import { TransformOverlay } from './components/TransformOverlay';
+import { ColorRangeDialog, ModifyDialog, type ModifyKind } from './components/SelectionDialogs';
 import { StatusBar } from './components/StatusBar';
 import { SwatchesPanel } from './components/SwatchesPanel';
 import { TabBar } from './components/TabBar';
 import { ToolBar } from './components/ToolBar';
 import { UnsavedDialog } from './components/UnsavedDialog';
+import { UpdateBanner } from './components/UpdateBanner';
 import { Welcome } from './components/Welcome';
 import { useFileActions, type NewDocumentSpec } from './useFileActions';
 import { useShortcuts, type ShortcutActions } from './useShortcuts';
@@ -38,6 +68,7 @@ import { useClipboard } from './useClipboard';
 import { useRecent } from './useRecent';
 import { useRecovery } from './useRecovery';
 import { useSettings } from './useSettings';
+import { useUpdates } from './useUpdates';
 import { useWorkspace } from './useWorkspace';
 import { applyPreset, toggleVisible } from './workspace';
 import { useSwatches } from './useSwatches';
@@ -49,23 +80,97 @@ const CURSORS: Partial<Record<Tool, string>> = {
   hand: 'cursor-grab',
   zoom: 'cursor-zoom-in',
   eyedropper: 'cursor-crosshair',
+  bucket: 'cursor-crosshair',
+  gradient: 'cursor-crosshair',
+  text: 'cursor-text',
+  shape: 'cursor-crosshair',
 };
+
+/**
+ * Tool options from the options bar. While text is being typed, colour, weight and size apply to the
+ * selected characters if some are selected (FR-TXT-02 per-character styling), else to the whole layer.
+ */
+function setOptions<T extends keyof ToolOptions>(
+  editor: Editor,
+  tool: T,
+  patch: Partial<ToolOptions[T]>,
+): void {
+  if (tool === 'text') {
+    const p = patch as Partial<ToolOptions['text']>;
+    const keys = Object.keys(p);
+    const perCharacter =
+      keys.length > 0 && keys.every((k) => k === 'color' || k === 'weight' || k === 'size');
+    if (
+      perCharacter &&
+      textSelection.apply?.({
+        ...(p.color ? { color: p.color } : {}),
+        ...(p.weight !== undefined ? { weight: p.weight } : {}),
+        ...(p.size !== undefined ? { size: p.size } : {}),
+      })
+    )
+      return;
+  }
+  editor.setToolOptions(tool, patch);
+}
+
+type Picking = 'foreground' | 'background' | 'text' | 'shapeFill' | 'shapeStroke';
+const PICKER_TITLES: Record<Picking, string> = {
+  foreground: 'Foreground colour',
+  background: 'Background colour',
+  text: 'Text colour',
+  shapeFill: 'Shape fill',
+  shapeStroke: 'Shape stroke',
+};
+
+/** The colour a picker starts from: the swatch it edits (a shape's missing fill or stroke starts black). */
+function pickerColour(picking: Picking, snap: EditorSnapshot): [number, number, number] {
+  if (picking === 'foreground' || picking === 'background') return snap.colors[picking];
+  const c =
+    picking === 'text'
+      ? snap.options.text.color
+      : picking === 'shapeFill'
+        ? snap.options.shape.fill
+        : snap.options.shape.stroke;
+  return c ? [c[0], c[1], c[2]] : [0, 0, 0];
+}
+
+/** One history scratch file per window, shared by its documents and by an Editor rebuilt after a GPU reset. */
+const scratchStore = new OpfsSpillStore();
 
 export function App() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [engineNotice, setEngineNotice] = useState<string | null>(null);
-  const [picking, setPicking] = useState<'foreground' | 'background' | null>(null);
-  const [imageDialog, setImageDialog] = useState<'imageSize' | 'canvasSize' | 'rotate' | null>(null);
+  const [picking, setPicking] = useState<Picking | null>(null);
+  const [imageDialog, setImageDialog] = useState<
+    'imageSize' | 'canvasSize' | 'rotate' | 'trim' | 'newGuide' | null
+  >(null);
+  /** Select › Modify › … or Select › Color Range (FR-SEL-05). */
+  const [selectDialog, setSelectDialog] = useState<ModifyKind | 'colorRange' | null>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const swatches = useSwatches();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [totalMemoryBytes, setTotalMemoryBytes] = useState(8 * 1024 ** 3);
-  const [appInfo, setAppInfo] = useState<{ version: string; autosaveSecondsOverride: number | null }>({
-    version: '0.0.0',
-    autosaveSecondsOverride: null,
-  });
+  const [appInfo, setAppInfo] = useState<{
+    version: string;
+    autosaveSecondsOverride: number | null;
+    crashReportsAvailable: boolean;
+  }>({ version: '0.0.0', autosaveSecondsOverride: null, crashReportsAvailable: false });
+  // Filter workers start while the page is idle, so the first filter does not wait for them (NFR-PERF-05).
+  useEffect(() => {
+    // The scratch worker also clears history files left by a crashed session (ADR-0005).
+    const id = window.requestIdleCallback?.(
+      () => {
+        warmUpOps();
+        scratchStore.open().catch((err: unknown) => console.warn('[scratch]', err));
+      },
+      { timeout: 5000 },
+    );
+    return () => {
+      if (id !== undefined) window.cancelIdleCallback?.(id);
+    };
+  }, []);
   useEffect(() => {
     api.app.getInfo().then(
       (info) => {
@@ -87,6 +192,9 @@ export function App() {
       const instance: Editor = new Editor(canvas, {
         onNotice: setEngineNotice,
         runOps,
+        spillStore: scratchStore,
+        renderText,
+        renderShape,
         onUnrecoverableContextLoss: () => {
           carryOver.current = instance.exportState();
           setCanvasKey((k) => k + 1);
@@ -118,6 +226,10 @@ export function App() {
   }, [engineNotice]);
 
   const prefs = useSettings(editor, totalMemoryBytes);
+  // The grid's spacing comes from the preferences; snapping uses it too.
+  const { gridSpacing, gridSubdivisions } = prefs.settings.general;
+  useEffect(() => editor?.setGrid(gridSpacing, gridSubdivisions), [editor, gridSpacing, gridSubdivisions]);
+  const updates = useUpdates();
   const autosaveMs =
     appInfo.autosaveSecondsOverride !== null
       ? appInfo.autosaveSecondsOverride * 1000
@@ -180,9 +292,10 @@ export function App() {
       closeDocument: () => void files.closeDocument(),
       copyMerged: () => void clipboard.copyMerged(),
       imageSize: () => setImageDialog('imageSize'),
+      feather: () => editor?.hasSelection && setSelectDialog('feather'),
       canvasSize: () => setImageDialog('canvasSize'),
     }),
-    [files, clipboard],
+    [files, clipboard, editor],
   );
   useShortcuts(editor, actions);
 
@@ -206,6 +319,41 @@ export function App() {
           'window.layers': () => setWorkspace(toggleVisible(workspace, 'layers')),
           'window.swatches': () => setWorkspace(toggleVisible(workspace, 'swatches')),
           'window.history': () => setWorkspace(toggleVisible(workspace, 'history')),
+          'window.properties': () => setWorkspace(toggleVisible(workspace, 'properties')),
+          'window.histogram': () => setWorkspace(toggleVisible(workspace, 'histogram')),
+          'view.rulers': () => editor?.toggleView('rulers'),
+          'view.grid': () => editor?.toggleView('grid'),
+          'window.navigator': () => setWorkspace(toggleVisible(workspace, 'navigator')),
+          'view.guides': () => editor?.toggleView('guides'),
+          'view.snap': () => editor?.toggleView('snap'),
+          'view.lockGuides': () => editor?.toggleView('guidesLocked'),
+          'view.clearGuides': () => editor?.clearGuides(),
+          'view.newGuide': () => setImageDialog('newGuide'),
+          'filter.last': () => editor?.repeatLastFilter(),
+          'filter.gaussian-blur': () => editor?.beginFilter('gaussian-blur'),
+          'filter.box-blur': () => editor?.beginFilter('box-blur'),
+          'filter.sharpen': () => editor?.beginFilter('sharpen'),
+          'filter.unsharp-mask': () => editor?.beginFilter('unsharp-mask'),
+          'filter.motion-blur': () => editor?.beginFilter('motion-blur'),
+          'filter.add-noise': () => editor?.beginFilter('add-noise'),
+          'filter.reduce-noise': () => editor?.beginFilter('reduce-noise'),
+          'filter.mosaic': () => editor?.beginFilter('mosaic'),
+          'filter.emboss': () => editor?.beginFilter('emboss'),
+          'filter.find-edges': () => editor?.beginFilter('find-edges'),
+          'filter.vignette': () => editor?.beginFilter('vignette'),
+          'image.autoTone': () => void editor?.autoAdjust('tone'),
+          'image.autoContrast': () => void editor?.autoAdjust('contrast'),
+          'image.autoColor': () => void editor?.autoAdjust('color'),
+          ...(Object.fromEntries(
+            ADJUSTMENT_KINDS.map((k) => [`layer.adjustment.${k}`, () => editor?.addAdjustmentLayer(k)]),
+          ) as Record<`layer.adjustment.${AdjustmentKind}`, () => void>),
+          ...(Object.fromEntries(
+            ADJUSTMENT_KINDS.map((k) => [
+              `image.adjust.${k}`,
+              () =>
+                k === 'invert' ? editor?.applyAdjustmentNow({ kind: 'invert' }) : editor?.beginAdjustment(k),
+            ]),
+          ) as Record<`image.adjust.${AdjustmentKind}`, () => void>),
           'window.essentials': () => setWorkspace(applyPreset(workspace, 'essentials')),
           'window.photography': () => setWorkspace(applyPreset(workspace, 'photography')),
           'window.resetWorkspace': () =>
@@ -215,6 +363,12 @@ export function App() {
           'edit.copyMerged': () => void clipboard.copyMerged(),
           'edit.pasteNewDocument': () => void clipboard.pasteAsNewDocument(),
           'edit.undo': () => editor?.undo(),
+          'edit.freeTransform': () => editor?.beginTransform(),
+          'edit.flipHorizontal': () => editor?.transformStep('flipHorizontal'),
+          'edit.flipVertical': () => editor?.transformStep('flipVertical'),
+          'edit.rotate180': () => editor?.transformStep('rotate180'),
+          'edit.rotate90cw': () => editor?.transformStep('rotate90cw'),
+          'edit.rotate90ccw': () => editor?.transformStep('rotate90ccw'),
           'edit.redo': () => editor?.redo(),
           'layer.new': () => editor?.addLayer(),
           'layer.newGroup': () => editor?.addGroup(),
@@ -225,6 +379,8 @@ export function App() {
           'layer.bringForward': () => editor?.nudgeActiveLayer(1),
           'layer.sendBackward': () => editor?.nudgeActiveLayer(-1),
           'layer.mergeDown': () => editor?.mergeDown(),
+          'layer.rasterizeType': () => editor?.rasterizeType(),
+          'layer.rasterizeShape': () => editor?.rasterizeShape(),
           'layer.mergeVisible': () => editor?.mergeVisible(),
           'layer.flatten': () => editor?.flattenImage(),
           'layer.alignLeft': () => editor?.align('left'),
@@ -233,6 +389,12 @@ export function App() {
           'layer.alignTop': () => editor?.align('top'),
           'layer.alignVCenter': () => editor?.align('vcenter'),
           'layer.alignBottom': () => editor?.align('bottom'),
+          'layer.distributeLeft': () => editor?.distribute('left'),
+          'layer.distributeHCenter': () => editor?.distribute('hcenter'),
+          'layer.distributeRight': () => editor?.distribute('right'),
+          'layer.distributeTop': () => editor?.distribute('top'),
+          'layer.distributeVCenter': () => editor?.distribute('vcenter'),
+          'layer.distributeBottom': () => editor?.distribute('bottom'),
           'image.imageSize': () => setImageDialog('imageSize'),
           'image.canvasSize': () => setImageDialog('canvasSize'),
           'image.rotate180': () => editor?.rotateCanvas(2),
@@ -246,10 +408,35 @@ export function App() {
           'view.pixelGrid': () => editor?.togglePixelGrid(),
           'view.fit': () => editor?.fitToScreen(),
           'view.actualSize': () => editor?.zoomTo(1),
+          'help.checkForUpdates': updates.check,
+          'select.all': () => editor?.selectAll(),
+          'select.deselect': () => editor?.deselect(),
+          'select.reselect': () => editor?.reselect(),
+          'select.inverse': () => editor?.invertSelection(),
+          'edit.clear': () => editor?.clearSelection(),
+          'image.cropToSelection': () => editor?.cropToSelection(),
+          'image.trim': () => setImageDialog('trim'),
+          'image.revealAll': () => editor?.revealAll(),
+          'select.colorRange': () => setSelectDialog('colorRange'),
+          'layer.clip': () => editor?.setClipped(true),
+          'layer.unclip': () => editor?.setClipped(false),
+          'layer.maskRevealAll': () => editor?.addLayerMask('reveal'),
+          'layer.maskHideAll': () => editor?.addLayerMask('hide'),
+          'layer.maskRevealSelection': () => editor?.addLayerMask('revealSelection'),
+          'layer.maskHideSelection': () => editor?.addLayerMask('hideSelection'),
+          'layer.maskDelete': () => editor?.deleteLayerMask(),
+          'layer.maskApply': () => editor?.applyLayerMask(),
+          'layer.maskToggle': () => editor?.toggleLayerMask('enabled'),
+          'layer.maskLink': () => editor?.toggleLayerMask('linked'),
+          'select.feather': () => editor?.hasSelection && setSelectDialog('feather'),
+          'select.expand': () => editor?.hasSelection && setSelectDialog('expand'),
+          'select.contract': () => editor?.hasSelection && setSelectDialog('contract'),
+          'select.border': () => editor?.hasSelection && setSelectDialog('border'),
+          'select.smooth': () => editor?.hasSelection && setSelectDialog('smooth'),
         };
         run[id]();
       }),
-    [actions, files, editor, clipboard, workspace, setWorkspace],
+    [actions, files, editor, clipboard, workspace, setWorkspace, updates.check],
   );
 
   const onDrop = async (e: DragEvent) => {
@@ -278,12 +465,23 @@ export function App() {
   const hasDoc = Boolean(snap?.doc);
   // Painting tools show the brush outline; below 4 screen px a crosshair is clearer (docs/03 §4).
   const active = snap?.activeTool ?? 'brush';
-  const brushPx = snap && isPaintTool(active) ? snap.options[active].size * snap.zoom : 0;
+  const brushPx =
+    snap && (isPaintTool(active) || active === 'clone') ? snap.options[active].size * snap.zoom : 0;
   // Preferences › Painting cursor: "precise" always shows the crosshair.
   const outline = brushPx >= 4 && prefs.settings.general.brushCursor === 'outline' ? brushPx : 0;
   const cursorClass = CURSORS[active] ?? (outline ? 'cursor-none' : 'cursor-crosshair');
   // The crop tool shows the handle under the pointer (resize arrows, move).
-  const cropCursor = active === 'crop' && snap?.crop?.hover ? HANDLE_CURSORS[snap.crop.hover] : undefined;
+  const t = snap?.transform;
+  const guideCursor = snap?.guideDrag ?? (snap?.guideHover ? { orientation: snap.guideHover } : null);
+  const cropCursor = t
+    ? transformCursor(t.box, t.params, t.hover ?? 'rotate')
+    : guideCursor
+      ? guideCursor.orientation === 'vertical'
+        ? 'col-resize'
+        : 'row-resize'
+      : active === 'crop' && snap?.crop?.hover
+        ? HANDLE_CURSORS[snap.crop.hover]
+        : undefined;
   const toast = files.error ?? prefs.error ?? files.busy ?? engineNotice ?? files.notice;
   return (
     <div className="flex h-full flex-col" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
@@ -317,7 +515,7 @@ export function App() {
           tool={snap.tool}
           options={snap.options}
           zoom={snap.zoom}
-          onOptions={(tool, patch) => editor.setToolOptions(tool, patch)}
+          onOptions={(tool, patch) => setOptions(editor, tool, patch)}
           onResetTool={(tool) => editor.resetToolOptions(tool)}
           onAlign={(edge) => editor.align(edge)}
           crop={snap.crop}
@@ -328,7 +526,15 @@ export function App() {
             reset: () => editor.resetCrop(),
           }}
           onFit={() => editor.fitToScreen()}
+          onEditTextColor={() => setPicking('text')}
+          onEditShapeColor={(which) => setPicking(which === 'fill' ? 'shapeFill' : 'shapeStroke')}
           onActualSize={() => editor.zoomTo(1)}
+          transform={snap.transform}
+          onTransform={{
+            params: (patch) => editor.setTransformParams(patch),
+            commit: () => void editor.commitTransform(),
+            cancel: () => editor.cancelTransform(),
+          }}
         />
       )}
       <div className="flex min-h-0 flex-1">
@@ -340,6 +546,8 @@ export function App() {
             onEditColor={setPicking}
             onSwap={() => editor.swapColors()}
             onReset={() => editor.resetColors()}
+            quickMask={snap.quickMask}
+            onQuickMask={() => editor.toggleQuickMask()}
           />
         )}
         <div className="flex min-w-0 flex-1 flex-col">
@@ -355,7 +563,17 @@ export function App() {
             <canvas
               key={canvasKey}
               ref={attachCanvas}
-              aria-label={snap?.doc ? `Canvas, ${snap.doc.width} by ${snap.doc.height} pixels` : 'Canvas'}
+              aria-label={
+                snap?.doc
+                  ? `Canvas, ${snap.doc.width} by ${snap.doc.height} pixels${
+                      snap.selection
+                        ? `, selection ${snap.selection.bounds.x1 - snap.selection.bounds.x0} by ${
+                            snap.selection.bounds.y1 - snap.selection.bounds.y0
+                          } at ${snap.selection.bounds.x0}, ${snap.selection.bounds.y0}`
+                        : ''
+                    }`
+                  : 'Canvas'
+              }
               role="img"
               // Absolutely positioned: the canvas's own pixel size (CSS size × DPR) must never feed back into layout.
               className={`absolute inset-0 block h-full w-full ${cursorClass}`}
@@ -363,6 +581,53 @@ export function App() {
             />
             {hasDoc && <BrushCursor host={canvasHost} diameter={outline} />}
             {snap?.crop && editor && <CropOverlay crop={snap.crop} editor={editor} />}
+            {snap?.transform && editor && <TransformOverlay transform={snap.transform} editor={editor} />}
+            {snap?.doc && editor && snap.view.grid && (
+              <GridOverlay
+                editor={editor}
+                doc={snap.doc}
+                spacing={prefs.settings.general.gridSpacing}
+                subdivisions={prefs.settings.general.gridSubdivisions}
+              />
+            )}
+            {snap?.doc && editor && (
+              <GuidesOverlay
+                editor={editor}
+                guides={snap.guides}
+                drag={snap.guideDrag}
+                shown={snap.view.guides}
+              />
+            )}
+            {snap?.doc && editor && snap.view.rulers && (
+              <Rulers
+                editor={editor}
+                doc={snap.doc}
+                units={prefs.settings.general.rulerUnits}
+                cursor={snap.cursor}
+                onUnits={(rulerUnits) => void prefs.update({ general: { rulerUnits } })}
+              />
+            )}
+            {editor &&
+              (snap?.selection ||
+                snap?.marquee ||
+                snap?.lasso ||
+                snap?.gradientLine ||
+                snap?.cloneSource ||
+                snap?.textBox ||
+                snap?.shapeOutline) && (
+                <SelectionOverlay
+                  editor={editor}
+                  // In Quick Mask the red overlay shows the selection instead of the ants.
+                  selection={snap.quickMask ? null : snap.selection}
+                  marquee={snap.marquee}
+                  lasso={snap.lasso}
+                  gradientLine={snap.gradientLine}
+                  cloneSource={snap.cloneSource}
+                  textBox={snap.textBox}
+                  shapeOutline={snap.shapeOutline}
+                />
+              )}
+            {editor && snap?.textEdit && <TextEditor editor={editor} edit={snap.textEdit} />}
             {snap?.doc && editor && (
               <Scrollbars editor={editor} docWidth={snap.doc.width} docHeight={snap.doc.height} />
             )}
@@ -387,6 +652,9 @@ export function App() {
             onChange={setWorkspace}
             panels={{
               layers: { content: editor && <LayersPanel editor={editor} snap={snap} /> },
+              properties: { content: editor && <PropertiesPanel editor={editor} snap={snap} /> },
+              histogram: { content: editor && <HistogramPanel editor={editor} snap={snap} /> },
+              navigator: { content: editor && <NavigatorPanel editor={editor} snap={snap} /> },
               swatches: {
                 content: (
                   <SwatchesPanel
@@ -469,6 +737,7 @@ export function App() {
           )}
         </div>
       )}
+      <UpdateBanner updates={updates} version={appInfo.version} />
       {files.unsaved && <UnsavedDialog name={files.unsaved.name} onChoose={files.unsaved.resolve} />}
       {files.exporting && editor && (
         <ExportDialog
@@ -480,14 +749,17 @@ export function App() {
       )}
       {picking && snap && editor && (
         <ColorPickerDialog
-          title={picking === 'foreground' ? 'Foreground colour' : 'Background colour'}
-          initial={snap.colors[picking]}
+          title={PICKER_TITLES[picking]}
+          initial={pickerColour(picking, snap)}
           recent={snap.colors.recent}
           onAddSwatch={swatches.add}
           onCancel={() => setPicking(null)}
           onOk={(c) => {
+            const rgba: [number, number, number, number] = [c[0], c[1], c[2], 1];
             if (picking === 'foreground') editor.setForeground(c);
-            else editor.setBackground(c);
+            else if (picking === 'background') editor.setBackground(c);
+            else if (picking === 'text') setOptions(editor, 'text', { color: rgba });
+            else editor.setToolOptions('shape', picking === 'shapeFill' ? { fill: rgba } : { stroke: rgba });
             setPicking(null);
           }}
         />
@@ -521,12 +793,74 @@ export function App() {
           }}
         />
       )}
+      {snap?.filtering && editor && (
+        <FilterDialog
+          filtering={snap.filtering}
+          onChange={(f) => editor.setFilter(f)}
+          onPreview={(on) => editor.setFilterPreview(on)}
+          onApply={() => void editor.commitFilter()}
+          onCancel={() => editor.cancelFilter()}
+        />
+      )}
+      {snap?.adjusting && editor && (
+        <AdjustmentDialog
+          editor={editor}
+          snap={snap}
+          adjusting={snap.adjusting}
+          onChange={(a) => editor.setAdjusting(a)}
+          onPreview={(on) => editor.setAdjustingPreview(on)}
+          onApply={() => void editor.commitAdjustment()}
+          onCancel={() => editor.cancelAdjustment()}
+        />
+      )}
+      {imageDialog === 'newGuide' && snap?.doc && editor && (
+        <NewGuideDialog
+          max={snap.doc}
+          onCancel={() => setImageDialog(null)}
+          onApply={(orientation, position) => {
+            setImageDialog(null);
+            editor.addGuide(orientation, position);
+          }}
+        />
+      )}
+      {imageDialog === 'trim' && snap?.doc && editor && (
+        <TrimDialog
+          onCancel={() => setImageDialog(null)}
+          onApply={(basis, sides) => {
+            setImageDialog(null);
+            void editor.trim(basis, sides);
+          }}
+        />
+      )}
+      {selectDialog === 'colorRange' && editor && snap && (
+        <ColorRangeDialog
+          color={snap.colors.foreground}
+          onCancel={() => setSelectDialog(null)}
+          onApply={(fuzziness, sampleAll) => {
+            setSelectDialog(null);
+            void editor.selectColorRange(fuzziness, sampleAll);
+          }}
+        />
+      )}
+      {selectDialog && selectDialog !== 'colorRange' && editor && (
+        <ModifyDialog
+          kind={selectDialog}
+          onCancel={() => setSelectDialog(null)}
+          onApply={(op) => {
+            setSelectDialog(null);
+            void editor.modifySelection(op);
+          }}
+        />
+      )}
       {preferencesOpen && (
         <PreferencesDialog
           settings={prefs.settings}
           totalMemoryBytes={totalMemoryBytes}
           onChange={(patch) => void prefs.update(patch)}
           onClose={() => setPreferencesOpen(false)}
+          updates={updates}
+          version={appInfo.version}
+          crashReportsAvailable={appInfo.crashReportsAvailable}
         />
       )}
       {newOpen && <NewDocumentDialog onCancel={() => setNewOpen(false)} {...newDocumentForm} />}

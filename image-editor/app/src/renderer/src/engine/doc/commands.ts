@@ -1,6 +1,17 @@
 import type { Tile, TileKey } from '../tiles/tile';
-import { TILE_BYTES } from '../tiles/tile';
-import { createRasterLayer, type Document, type Layer, type LayerProps } from './document';
+import { TILE_BYTES, TileGrid } from '../tiles/tile';
+import {
+  createRasterLayer,
+  hasPixels,
+  type Document,
+  type Layer,
+  type LayerMask,
+  type LayerProps,
+  type ShapeModel,
+  type TextModel,
+} from './document';
+import type { Mask } from './selection';
+import { ADJUSTMENT_LABELS, type Adjustment } from '../ops/adjust';
 
 export type DirtySet = { layerIds: string[]; tiles: TileKey[] | 'all' };
 
@@ -13,19 +24,60 @@ export interface Command {
   sizeBytes(): number;
   /** Coalescing (e.g. opacity slider drags) — return the merged command or null. */
   mergeWith?(next: Command): Command | null;
+  /**
+   * Everything holding tile references that this entry may be the only one keeping (FR-HIS-03): its own
+   * tile maps, and the grids of layers it can put back. History spills their tiles to disk and restores
+   * them before do/undo; holders that belong to the live document are never touched.
+   */
+  tileHolders?(): Iterable<TileHolder>;
 }
 
-/** Swaps tile references on one raster layer: the core of brush/eraser/fill undo (ADR-0005). */
+/** A keyed set of tile references that history may swap for spilled placeholders and back. */
+export interface TileHolder {
+  entries(): Iterable<[TileKey, Tile | undefined]>;
+  get(key: TileKey): Tile | undefined;
+  set(key: TileKey, tile: Tile | undefined): void;
+}
+
+/** The pixel and mask grids of a layer tree (groups walked). */
+export function* layerGrids(layers: readonly Layer[]): Generator<TileGrid> {
+  for (const l of layers) {
+    if (l.type === 'group') yield* layerGrids(l.children);
+    else {
+      if (hasPixels(l)) yield l.tiles;
+      if (l.mask) yield l.mask.grid;
+    }
+  }
+}
+
+/**
+ * Swaps tile references on one raster layer, or on a raster or adjustment layer's mask: the core of
+ * brush/eraser/fill undo (ADR-0005).
+ */
 export class PaintTilesCommand implements Command {
+  /** Own copies: history may swap their tiles for spilled placeholders (FR-HIS-03). */
+  private readonly before: Map<TileKey, Tile | undefined>;
+  private readonly after: Map<TileKey, Tile | undefined>;
+
   constructor(
     readonly label: string,
     private readonly layerId: string,
-    private readonly before: ReadonlyMap<TileKey, Tile | undefined>,
-    private readonly after: ReadonlyMap<TileKey, Tile | undefined>,
-  ) {}
+    before: ReadonlyMap<TileKey, Tile | undefined>,
+    after: ReadonlyMap<TileKey, Tile | undefined>,
+    /** 'mask': the layer mask's tiles (FR-LAY-04). */
+    private readonly target: 'pixels' | 'mask' = 'pixels',
+  ) {
+    this.before = new Map(before);
+    this.after = new Map(after);
+  }
+
+  tileHolders(): Iterable<TileHolder> {
+    return [this.before, this.after];
+  }
 
   private apply(doc: Document, tiles: ReadonlyMap<TileKey, Tile | undefined>): DirtySet {
-    const grid = doc.raster(this.layerId).tiles;
+    const grid =
+      this.target === 'mask' ? doc.masked(this.layerId).mask!.grid : doc.raster(this.layerId).tiles;
     for (const [key, tile] of tiles) grid.set(key, tile);
     return { layerIds: [this.layerId], tiles: [...tiles.keys()] };
   }
@@ -83,6 +135,10 @@ export class AddLayerCommand implements Command {
   sizeBytes(): number {
     return 256 + tileBytes([this.layer]);
   }
+
+  tileHolders(): Iterable<TileHolder> {
+    return layerGrids([this.layer]);
+  }
 }
 
 export class DeleteLayerCommand implements Command {
@@ -114,6 +170,10 @@ export class DeleteLayerCommand implements Command {
 
   sizeBytes(): number {
     return this.layer ? tileBytes([this.layer]) : 0;
+  }
+
+  tileHolders(): Iterable<TileHolder> {
+    return this.layer ? layerGrids([this.layer]) : [];
   }
 }
 
@@ -171,6 +231,78 @@ export class SetLayerPropsCommand implements Command {
   }
 }
 
+/**
+ * Changes an adjustment layer's settings (FR-ADJ-01, docs/04 SetAdjustmentParams). The adjustment object is
+ * replaced, never mutated; consecutive changes to one layer while a control is dragged become one step.
+ */
+export class SetAdjustmentCommand implements Command {
+  readonly label: string;
+  private before: Adjustment | null = null;
+
+  constructor(
+    private readonly layerId: string,
+    private readonly after: Adjustment,
+  ) {
+    this.label = ADJUSTMENT_LABELS[after.kind];
+  }
+
+  private layer(doc: Document) {
+    const l = doc.layer(this.layerId);
+    if (l.type !== 'adjustment') throw new Error(`${this.layerId} is not an adjustment layer`);
+    return l;
+  }
+
+  do(doc: Document): DirtySet {
+    const l = this.layer(doc);
+    this.before ??= l.adjustment;
+    l.adjustment = this.after;
+    return { layerIds: [this.layerId], tiles: 'all' };
+  }
+
+  undo(doc: Document): DirtySet {
+    this.layer(doc).adjustment = this.before!;
+    return { layerIds: [this.layerId], tiles: 'all' };
+  }
+
+  sizeBytes(): number {
+    return 1024;
+  }
+
+  mergeWith(next: Command): Command | null {
+    if (!(next instanceof SetAdjustmentCommand) || next.layerId !== this.layerId) return null;
+    const merged = new SetAdjustmentCommand(this.layerId, next.after);
+    merged.before = this.before;
+    return merged;
+  }
+}
+
+export type Guides = { horizontal: number[]; vertical: number[] };
+
+/** Adds, moves, removes or clears guides (FR-NAV-04): document px, one undo step each, as in Photoshop. */
+export class SetGuidesCommand implements Command {
+  private before: Guides | null = null;
+
+  constructor(
+    readonly label: string,
+    private readonly after: Guides,
+  ) {}
+
+  do(doc: Document): DirtySet {
+    this.before ??= doc.meta.guides;
+    doc.meta.guides = this.after;
+    return { layerIds: [], tiles: [] };
+  }
+
+  undo(doc: Document): DirtySet {
+    doc.meta.guides = this.before!;
+    return { layerIds: [], tiles: [] };
+  }
+
+  sizeBytes(): number {
+    return 64 + 8 * (this.after.horizontal.length + this.after.vertical.length);
+  }
+}
+
 export class SetActiveLayerCommand implements Command {
   readonly label = 'Select Layer';
   private previous = '';
@@ -199,7 +331,11 @@ export function cloneTree(layers: readonly Layer[]): Layer[] {
 /** Tile bytes held by the raster layers in `layers` (for history accounting). */
 export function tileBytes(layers: readonly Layer[]): number {
   let n = 0;
-  for (const l of layers) n += l.type === 'group' ? tileBytes(l.children) : l.tiles.size * TILE_BYTES;
+  for (const l of layers)
+    n +=
+      l.type === 'group'
+        ? tileBytes(l.children)
+        : ((hasPixels(l) ? l.tiles.size : 0) + (l.mask?.grid.size ?? 0)) * TILE_BYTES;
   return n;
 }
 
@@ -211,6 +347,8 @@ export type TreeEdit = {
   newTileBytes?: number;
   /** New canvas size and guides (crop, image/canvas size, rotate canvas). */
   canvas?: CanvasGeometry;
+  /** A new selection (a transformed selection); left out = unchanged, unless the canvas changes. */
+  selection?: Mask | null;
 };
 
 export type CanvasGeometry = {
@@ -225,7 +363,8 @@ export type CanvasGeometry = {
  * they are exact inverses and cost O(layers), never O(pixels).
  */
 export class TreeCommand implements Command {
-  private before: { root: Layer[]; active: string; canvas: CanvasGeometry } | null = null;
+  private before: { root: Layer[]; active: string; canvas: CanvasGeometry; selection: Mask | null } | null =
+    null;
   private after: TreeEdit | null = null;
 
   constructor(
@@ -233,7 +372,13 @@ export class TreeCommand implements Command {
     private readonly build: (doc: Document) => TreeEdit,
   ) {}
 
-  private install(doc: Document, root: Layer[], active: string, canvas?: CanvasGeometry): DirtySet {
+  private install(
+    doc: Document,
+    root: Layer[],
+    active: string,
+    canvas?: CanvasGeometry,
+    selection?: Mask | null,
+  ): DirtySet {
     doc.layers.splice(0, doc.layers.length, ...root);
     doc.activeLayerId = active;
     if (canvas) {
@@ -241,7 +386,13 @@ export class TreeCommand implements Command {
       doc.height = canvas.height;
       doc.meta.guides = canvas.guides;
     }
+    if (selection !== undefined) doc.selection = selection;
     return { layerIds: [], tiles: 'all' };
+  }
+
+  /** Whether this edit replaces the selection (a new canvas size invalidates its coordinates: dropped). */
+  private get setsSelection(): boolean {
+    return Boolean(this.after?.canvas) || this.after?.selection !== undefined;
   }
 
   do(doc: Document): DirtySet {
@@ -250,19 +401,258 @@ export class TreeCommand implements Command {
         root: [...doc.layers],
         active: doc.activeLayerId,
         canvas: { width: doc.width, height: doc.height, guides: doc.meta.guides },
+        selection: doc.selection,
       };
       this.after = this.build(doc);
       if (this.after.root.length === 0) throw new Error('A document needs at least one layer');
     }
-    return this.install(doc, this.after.root, this.after.activeLayerId, this.after.canvas);
+    const a = this.after;
+    return this.install(
+      doc,
+      a.root,
+      a.activeLayerId,
+      a.canvas,
+      this.setsSelection ? (a.selection ?? null) : undefined,
+    );
   }
 
   undo(doc: Document): DirtySet {
     const b = this.before!;
-    return this.install(doc, b.root, b.active, this.after?.canvas ? b.canvas : undefined);
+    return this.install(
+      doc,
+      b.root,
+      b.active,
+      this.after?.canvas ? b.canvas : undefined,
+      this.setsSelection ? b.selection : undefined,
+    );
   }
 
   sizeBytes(): number {
     return 512 + (this.after?.newTileBytes ?? 0);
+  }
+
+  *tileHolders(): Iterable<TileHolder> {
+    if (this.before) yield* layerGrids(this.before.root);
+    if (this.after) yield* layerGrids(this.after.root);
+  }
+}
+
+/**
+ * Replaces the selection (marquee, lasso, wand, Select All/None/Inverse, Reselect; FR-SEL-01..05). Masks are
+ * immutable, so before/after are references. Selection changes are history steps, as in Photoshop.
+ */
+export class SetSelectionCommand implements Command {
+  private before: Mask | null = null;
+
+  constructor(
+    readonly label: string,
+    private readonly after: Mask | null,
+  ) {}
+
+  do(doc: Document): DirtySet {
+    this.before = doc.selection;
+    doc.selection = this.after && !this.after.isEmpty ? this.after : null;
+    return { layerIds: [], tiles: [] };
+  }
+
+  undo(doc: Document): DirtySet {
+    doc.selection = this.before;
+    return { layerIds: [], tiles: [] };
+  }
+
+  sizeBytes(): number {
+    return 64 + (this.after?.sizeBytes() ?? 0);
+  }
+}
+
+/**
+ * Adds, replaces or removes a raster layer's mask (FR-LAY-04): Reveal All / Hide All / from the selection,
+ * Delete, Invert, Disable / Enable, Link / Unlink. The masks are whole values, so undo is exact.
+ */
+export class SetLayerMaskCommand implements Command {
+  private before: LayerMask | null = null;
+
+  constructor(
+    readonly label: string,
+    private readonly layerId: string,
+    private readonly after: LayerMask | null,
+  ) {}
+
+  do(doc: Document): DirtySet {
+    const layer = doc.masked(this.layerId);
+    this.before = layer.mask ?? null;
+    layer.mask = this.after;
+    return { layerIds: [this.layerId], tiles: 'all' };
+  }
+
+  undo(doc: Document): DirtySet {
+    doc.masked(this.layerId).mask = this.before;
+    return { layerIds: [this.layerId], tiles: 'all' };
+  }
+
+  sizeBytes(): number {
+    return 128 + (this.after ? this.after.grid.size * TILE_BYTES : 0);
+  }
+
+  tileHolders(): Iterable<TileHolder> {
+    return [this.before, this.after].flatMap((m) => (m ? [m.grid] : []));
+  }
+}
+
+/**
+ * Edits a text layer (FR-TXT-01/02): its text and style, its position and its rendering, as one step. The
+ * layer's tile grid is changed in place, like a paint command's.
+ */
+export class SetTextCommand implements Command {
+  private before: { text: TextModel; transform: number[]; tiles: Map<TileKey, Tile | undefined> } | null =
+    null;
+  private readonly afterTiles: Map<TileKey, Tile | undefined>;
+
+  constructor(
+    readonly label: string,
+    private readonly layerId: string,
+    private readonly after: { text: TextModel; transform: number[]; tiles: TileGrid },
+  ) {
+    this.afterTiles = new Map(after.tiles.entries());
+  }
+
+  private install(
+    doc: Document,
+    text: TextModel,
+    transform: number[],
+    tiles: Map<TileKey, Tile | undefined>,
+  ) {
+    const layer = doc.layer(this.layerId);
+    if (layer.type !== 'text') throw new Error(`${this.layerId} is not a text layer`);
+    layer.text = text;
+    layer.transform = transform;
+    layer.tiles.clear();
+    for (const [k, t] of tiles) layer.tiles.set(k, t);
+    return { layerIds: [this.layerId], tiles: 'all' as const };
+  }
+
+  do(doc: Document): DirtySet {
+    const layer = doc.layer(this.layerId);
+    if (layer.type !== 'text') throw new Error(`${this.layerId} is not a text layer`);
+    this.before ??= { text: layer.text, transform: layer.transform, tiles: new Map(layer.tiles.entries()) };
+    return this.install(doc, this.after.text, this.after.transform, this.afterTiles);
+  }
+
+  undo(doc: Document): DirtySet {
+    const b = this.before!;
+    return this.install(doc, b.text, b.transform, b.tiles);
+  }
+
+  sizeBytes(): number {
+    return 512 + (this.afterTiles.size + (this.before?.tiles.size ?? 0)) * TILE_BYTES;
+  }
+
+  tileHolders(): Iterable<TileHolder> {
+    return this.before ? [this.afterTiles, this.before.tiles] : [this.afterTiles];
+  }
+}
+
+/** Edits a shape layer (FR-PNT-08): its shape, position and rendering, as one step (like SetTextCommand). */
+export class SetShapeCommand implements Command {
+  private before: { shape: ShapeModel; transform: number[]; tiles: Map<TileKey, Tile | undefined> } | null =
+    null;
+  private readonly afterTiles: Map<TileKey, Tile | undefined>;
+
+  constructor(
+    readonly label: string,
+    private readonly layerId: string,
+    private readonly after: { shape: ShapeModel; transform: number[]; tiles: TileGrid },
+  ) {
+    this.afterTiles = new Map(after.tiles.entries());
+  }
+
+  private install(
+    doc: Document,
+    shape: ShapeModel,
+    transform: number[],
+    tiles: Map<TileKey, Tile | undefined>,
+  ) {
+    const layer = doc.layer(this.layerId);
+    if (layer.type !== 'shape') throw new Error(`${this.layerId} is not a shape layer`);
+    layer.shape = shape;
+    layer.transform = transform;
+    layer.tiles.clear();
+    for (const [k, t] of tiles) layer.tiles.set(k, t);
+    return { layerIds: [this.layerId], tiles: 'all' as const };
+  }
+
+  do(doc: Document): DirtySet {
+    const layer = doc.layer(this.layerId);
+    if (layer.type !== 'shape') throw new Error(`${this.layerId} is not a shape layer`);
+    this.before ??= { shape: layer.shape, transform: layer.transform, tiles: new Map(layer.tiles.entries()) };
+    return this.install(doc, this.after.shape, this.after.transform, this.afterTiles);
+  }
+
+  undo(doc: Document): DirtySet {
+    const b = this.before!;
+    return this.install(doc, b.shape, b.transform, b.tiles);
+  }
+
+  sizeBytes(): number {
+    return 512 + (this.afterTiles.size + (this.before?.tiles.size ?? 0)) * TILE_BYTES;
+  }
+
+  tileHolders(): Iterable<TileHolder> {
+    return this.before ? [this.afterTiles, this.before.tiles] : [this.afterTiles];
+  }
+
+  /** Dragging a slider in the options bar (e.g. stroke width) is one step. */
+  mergeWith(next: Command): Command | null {
+    if (!(next instanceof SetShapeCommand) || next.layerId !== this.layerId || !this.before) return null;
+    const merged = new SetShapeCommand(this.label, this.layerId, next.after);
+    merged.before = this.before;
+    return merged;
+  }
+}
+
+/** Layer › Layer Mask › Apply: the pixels with the mask baked into their alpha, and no mask (one step). */
+export class ApplyLayerMaskCommand implements Command {
+  readonly label = 'Apply Layer Mask';
+
+  private readonly before: Map<TileKey, Tile | undefined>;
+  private readonly after: Map<TileKey, Tile | undefined>;
+
+  constructor(
+    private readonly layerId: string,
+    private readonly mask: LayerMask,
+    before: ReadonlyMap<TileKey, Tile | undefined>,
+    after: ReadonlyMap<TileKey, Tile | undefined>,
+  ) {
+    this.before = new Map(before);
+    this.after = new Map(after);
+  }
+
+  tileHolders(): Iterable<TileHolder> {
+    return [this.before, this.after, this.mask.grid];
+  }
+
+  private apply(
+    doc: Document,
+    tiles: ReadonlyMap<TileKey, Tile | undefined>,
+    mask: LayerMask | null,
+  ): DirtySet {
+    const layer = doc.raster(this.layerId);
+    for (const [key, tile] of tiles) layer.tiles.set(key, tile);
+    layer.mask = mask;
+    return { layerIds: [this.layerId], tiles: 'all' };
+  }
+
+  do(doc: Document): DirtySet {
+    return this.apply(doc, this.after, null);
+  }
+
+  undo(doc: Document): DirtySet {
+    return this.apply(doc, this.before, this.mask);
+  }
+
+  sizeBytes(): number {
+    let n = 128;
+    for (const t of this.after.values()) if (t) n += TILE_BYTES;
+    return n;
   }
 }

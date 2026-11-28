@@ -107,6 +107,11 @@
 - The Properties panel shows the controls: Levels histogram with black/grey/white input sliders and output
   sliders, and a Curves editor (click to add points, drag off to remove, per-channel tabs, preset dropdown).
   "Auto" button. The eye toggles before/after.
+- *As built (M2 slice 4a):* Properties is a dock panel below Layers, in both presets. Each adjustment
+  has its sliders with number fields and a Reset button. Levels and Curves have a channel menu (no
+  histogram, Auto or presets yet; those come in 4c). Curves is an SVG graph: click to add a point
+  (up to 16), drag to move it, drag it off the graph or double-click it to remove it. The layer's eye in
+  Layers is the before/after toggle. Painting on an adjustment layer always paints its mask.
 
 ### 5.3 Filters
 
@@ -129,6 +134,10 @@
 - Click for point text, drag for a paragraph box. Editing happens in place. The options bar has font
   (searchable list with live previews), style, size, colour, alignment and letter spacing. Esc or clicking
   outside commits. Double-clicking the layer thumbnail selects all its text.
+- *As built (M3 slice 3a):* clicking a text layer with the Type tool opens it with all its text selected.
+  The font field is a searchable list of the installed families, each in its own face (slice 3b).
+  Colour, weight and size apply to the selected characters while typing, otherwise to the whole layer;
+  the other styles are the layer's.
 
 ### 5.7 AI tools
 

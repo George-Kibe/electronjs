@@ -1,5 +1,8 @@
 import { tileRange } from '@shared/iep-schema';
 import {
+  accumulateDabs,
+  applyMaskStroke,
+  applySelectionStroke,
   applyStroke,
   DabGenerator,
   DEFAULT_BRUSH,
@@ -8,24 +11,73 @@ import {
   type BrushSettings,
   type Dab,
 } from './brush/brush';
+import { cloneTile, type CloneSource } from './brush/clone';
 import {
   AddLayerCommand,
   DeleteLayerCommand,
   PaintTilesCommand,
   SetActiveLayerCommand,
   SetLayerPropsCommand,
+  ApplyLayerMaskCommand,
+  SetAdjustmentCommand,
+  SetGuidesCommand,
+  SetLayerMaskCommand,
+  SetSelectionCommand,
+  SetShapeCommand,
+  SetTextCommand,
+  TreeCommand,
+  cloneTree,
   type Command,
 } from './doc/commands';
 import {
+  DEFAULT_TEXT_STYLE,
+  emptyRendering,
+  sameModel,
+  styleOf,
+  linesText,
+  modelFromRuns,
+  runsOf,
+  textLayerName,
+  type RunPatch,
+  type TextRenderer,
+  type TextStyle,
+} from './text/text';
+import {
+  DEFAULT_SHAPE_STYLE,
+  emptyShape,
+  reshaped,
+  SHAPE_KINDS,
+  SHAPE_LABELS,
+  shapeModel,
+  shapePath,
+  styleOfShape,
+  type ShapeRenderer,
+  type ShapeStyle,
+} from './shape/shape';
+import {
+  createAdjustmentLayer,
   createGroupLayer,
   createRasterLayer,
+  createShapeLayer,
+  createTextLayer,
+  hasPixels,
+  isVector,
+  rasterize,
+  textOrigin,
+  translation,
+  walkLayers,
   Document,
+  type RasterLayer as RasterLayerOf,
+  type TextLayer,
+  type ShapeModel,
+  type TextModel,
+  type VectorLayer,
   type BlendMode,
   type Layer,
   type LayerLocks,
   type LayerProps,
 } from './doc/document';
-import { compositePixel, liveLayers, flattenPreview } from './doc/flatten';
+import { compositePixel, compositeTile, liveLayers, flattenPreview } from './doc/flatten';
 import {
   duplicateLayer,
   flattenImage,
@@ -39,15 +91,37 @@ import {
 } from './doc/layer-ops';
 import { sampleColor, type RGB, type SampleSize, type SampleSource } from './doc/sample';
 import {
+  ellipseMask,
+  Mask,
+  maskTile,
+  polygonMask,
+  rectMask,
+  type Bounds,
+  type MaskTile as MaskTileOf,
+  type Point,
+  type SelectionOp,
+} from './doc/selection';
+import { selectionOutline } from './doc/selection-outline';
+import {
   alignOffset,
   layerAt,
   moveBlocker,
   movedRasters,
   translateGrid,
   translateLayer,
+  translateMoves,
   type AlignEdge,
 } from './doc/translate';
-import { fromSnapshot, toSnapshot, type DocSnapshot } from './io/snapshot';
+import { alignLayers, deleteLayers, distributeLayers, groupLayers, topSelected } from './doc/multi';
+import {
+  floatingPreview,
+  gridToSelection,
+  liftedId,
+  selectionToGrid,
+  splitBySelection,
+  type Floating,
+} from './doc/float';
+import { fromSnapshot, layerToSnapshot, toSnapshot, type DocSnapshot } from './io/snapshot';
 import { Compositor } from './gpu/compositor';
 import { StrokeBuffer } from './gpu/stroke-buffer';
 import {
@@ -56,12 +130,26 @@ import {
   replacePixels,
   resizeCanvas,
   rotateCanvas,
+  replaceLayers,
   type Anchor,
   type CropRect,
 } from './doc/geometry';
 import { History, type HistoryEntry } from './history/history';
 import { captureState, collectTileIds, restoreState, type DocState } from './history/snapshots';
-import { clipGrid, type Turns } from './ops/canvas';
+import { TileVault, type SpillStore } from './history/spill';
+import { clipGrid, contentBounds, type Turns } from './ops/canvas';
+import { invert, isIdentity, snapExact, type Affine } from './ops/affine';
+import {
+  dragTransform,
+  hitTransform,
+  NO_TRANSFORM,
+  transformedHandles,
+  transformMatrix,
+  type Box,
+  type TransformHandle,
+  type TransformHit,
+  type TransformParams,
+} from './tools/transform';
 import {
   dragHandle,
   fitRatio,
@@ -73,12 +161,69 @@ import {
   type CropRatio,
   type Handle,
 } from './tools/crop';
+import {
+  DEFAULT_MARQUEE,
+  dragMode,
+  marqueeLabel,
+  marqueeRect,
+  type MarqueeOptions,
+  type MarqueeShape,
+} from './tools/marquee';
+import {
+  addPoint,
+  closesPolygon,
+  DEFAULT_LASSO,
+  lassoLabel,
+  lassoOutline,
+  type LassoKind,
+  type LassoOptions,
+} from './tools/lasso';
 import { fromGrid, runOpsJob, toGrid, type LayerTiles, type OpsJob } from './ops/jobs';
+import type { WandOptions } from './ops/wand';
+import { presetStops, type GradientPreset, type GradientType } from './ops/gradient';
+import {
+  ADJUSTMENT_LABELS,
+  defaultAdjustment,
+  isNeutral,
+  type Adjustment,
+  type AdjustmentKind,
+  type AdjustmentOf,
+} from './ops/adjust';
+import { autoLevels, unpackHistogram, type Histogram } from './ops/histogram';
+import { defaultFilter, FILTER_LABELS, hasSettings, type Filter, type FilterKind } from './ops/filters';
+import { snapOffset, snapTargets, type SnapTargets } from './tools/snap';
+import type { ModifyOp } from './ops/modify';
+import type { TrimBasis } from './ops/trim';
 import { inscribedSize, rotatedCanvasSize, type ResampleFilter } from './ops/resample';
 import { nextZoomStep, Viewport } from './render/viewport';
-import { parseTileKey, TILE_BYTES, TileGrid, type Tile, type TileKey } from './tiles/tile';
+import {
+  createTile,
+  parseTileKey,
+  TILE_BYTES,
+  TILE_SIZE,
+  TileGrid,
+  tileKeysInRect,
+  type Tile,
+  type TileKey,
+} from './tiles/tile';
 
-export type Tool = 'move' | 'crop' | 'brush' | 'pencil' | 'eraser' | 'eyedropper' | 'hand' | 'zoom';
+export type Tool =
+  | 'move'
+  | 'marquee'
+  | 'lasso'
+  | 'wand'
+  | 'crop'
+  | 'brush'
+  | 'pencil'
+  | 'eraser'
+  | 'eyedropper'
+  | 'bucket'
+  | 'gradient'
+  | 'clone'
+  | 'text'
+  | 'shape'
+  | 'hand'
+  | 'zoom';
 export type PaintTool = 'brush' | 'pencil' | 'eraser';
 export const isPaintTool = (t: Tool): t is PaintTool => t === 'brush' || t === 'pencil' || t === 'eraser';
 
@@ -94,6 +239,7 @@ export type BrushOptions = Pick<
   | 'pressureSize'
   | 'pressureOpacity'
   | 'tip'
+  | 'blendMode'
 >;
 
 export type ToolOptions = {
@@ -105,6 +251,32 @@ export type ToolOptions = {
   move: { autoSelect: boolean; autoSelectMode: 'layer' | 'group' };
   /** Crop tool (FR-TRF-01): ratio preset, "Delete cropped pixels", and Straighten (draw a line) mode. */
   crop: { ratio: CropRatio; deletePixels: boolean; straighten: boolean };
+  /** Rectangular / Elliptical Marquee (FR-SEL-01/04). */
+  marquee: MarqueeOptions;
+  /** Lasso / Polygonal Lasso (FR-SEL-02). */
+  lasso: LassoOptions;
+  /** Magic Wand (FR-SEL-03): tolerance, contiguous, anti-alias, and sampling the active layer or all. */
+  wand: WandOptions & { mode: SelectionOp; sampleAll: boolean };
+  /** Paint Bucket (FR-PNT-03): the Magic Wand's options, for the region it fills. */
+  bucket: WandOptions & { sampleAll: boolean };
+  /**
+   * Clone Stamp (FR-PNT-05): a brush, plus Aligned (the offset to the source stays between strokes) and
+   * sampling the active layer or all layers.
+   */
+  clone: BrushOptions & { aligned: boolean; sampleAll: boolean };
+  /** Type tool (FR-TXT-01/02): the style of new text, and of the text being edited. */
+  text: TextStyle;
+  /** Shape tool (FR-PNT-08): what to draw, and the look of new shapes and of a selected shape layer. */
+  shape: ShapeStyle;
+  /** Gradient (FR-PNT-04): geometry, colours (a preset of the current colours), opacity, mode, dither. */
+  gradient: {
+    type: GradientType;
+    preset: GradientPreset;
+    opacity: number;
+    mode: BlendMode;
+    dither: boolean;
+    reverse: boolean;
+  };
 };
 
 const brushDefaults = (o: Partial<BrushOptions> = {}): BrushOptions => ({
@@ -117,6 +289,7 @@ const brushDefaults = (o: Partial<BrushOptions> = {}): BrushOptions => ({
   pressureSize: DEFAULT_BRUSH.pressureSize,
   pressureOpacity: DEFAULT_BRUSH.pressureOpacity,
   tip: DEFAULT_BRUSH.tip,
+  blendMode: DEFAULT_BRUSH.blendMode,
   ...o,
 });
 
@@ -127,12 +300,37 @@ export const DEFAULT_TOOL_OPTIONS: ToolOptions = {
   eyedropper: { size: 1, source: 'all' },
   move: { autoSelect: false, autoSelectMode: 'layer' },
   crop: { ratio: 'free', deletePixels: true, straighten: false },
+  marquee: DEFAULT_MARQUEE,
+  lasso: DEFAULT_LASSO,
+  wand: { tolerance: 32, contiguous: true, antiAlias: true, sampleAll: false, mode: 'replace' },
+  bucket: { tolerance: 32, contiguous: true, antiAlias: true, sampleAll: false },
+  gradient: { type: 'linear', preset: 'fg-bg', opacity: 1, mode: 'normal', dither: true, reverse: false },
+  clone: { ...brushDefaults(), aligned: true, sampleAll: false },
+  text: DEFAULT_TEXT_STYLE,
+  shape: DEFAULT_SHAPE_STYLE,
 };
 
 /** Foreground/background colours (FR-PNT-07) and recently painted colours, newest first. */
 export type Colors = { foreground: RGB; background: RGB; recent: RGB[] };
 export const DEFAULT_COLORS: Colors = { foreground: [0, 0, 0], background: [255, 255, 255], recent: [] };
 const MAX_RECENT = 10;
+
+/** Text being typed in place: a new layer (layerId null) or an existing one. */
+export type TextEditState = {
+  layerId: string | null;
+  origin: { x: number; y: number };
+  mode: TextModel['mode'];
+  box?: { w: number; h: number };
+  /** The text so far as lines of runs: per-character colour, weight and size over `style` (FR-TXT-02). */
+  lines: RunPatch[][];
+  style: TextStyle;
+};
+
+/** Tools that change pixels refuse text and shape layers: their pixels are a rendering (FR-TXT-01, FR-PNT-08). */
+const rasterizeFirst = (l: Layer) =>
+  l.type === 'shape'
+    ? 'This is a shape layer. To change its pixels, rasterize it first (Layer › Rasterize Shape).'
+    : 'This is a text layer. To change its pixels, rasterize it first (Layer › Rasterize Type).';
 
 /** Smoothing 100 % is a 60 screen-px string (scaled to document px by the zoom at stroke start). */
 const SMOOTHING_SCREEN_PX = 60;
@@ -156,6 +354,8 @@ export type EditorSnapshot = {
     height: number;
     name: string;
     sourceProfile: string | null;
+    /** Pixels per inch (rulers in inches and centimetres). */
+    ppi: number;
   } | null;
   /** Save state (FR-DOC-04/11). */
   file: {
@@ -185,7 +385,8 @@ export type EditorSnapshot = {
     maxSteps: number;
   };
   /** Memory meter (FR-NAV-06): pixels held by the document, snapshots and history, against the budget. */
-  memory: { usedBytes: number; budgetBytes: number };
+  /** diskBytes: history in the scratch file (FR-HIS-03); spilling: being written there now. */
+  memory: { usedBytes: number; budgetBytes: number; diskBytes: number; spilling: boolean };
   /** Pixel grid at ≥ 800 % (View › Pixel Grid). */
   pixelGrid: boolean;
   zoom: number;
@@ -202,18 +403,71 @@ export type EditorSnapshot = {
     /** Handle under the pointer, for the cursor. */
     hover: Handle | null;
   } | null;
+  /** The selection's outline for the marching ants (doc px SVG path) and its bounds; null = none. */
+  selection: { outline: string; bounds: Bounds } | null;
+  /** A marquee being dragged: the shape it will add (doc px), before it becomes a selection. */
+  marquee: { shape: MarqueeShape; rect: Bounds } | null;
+  /** The Gradient tool's line being dragged, in document px. */
+  gradientLine: { start: { x: number; y: number }; end: { x: number; y: number } } | null;
+  /** The Clone Stamp's source (Alt-click), or where it samples during a stroke, in document px. */
+  cloneSource: { x: number; y: number } | null;
+  /** Text being typed in place (FR-TXT-01): where, how, and what so far. */
+  textEdit: TextEditState | null;
+  /** A text box being dragged out with the Type tool, in document px. */
+  textBox: Bounds | null;
+  /** The outline of the shape being dragged out (SVG path data from `origin`, document px). */
+  shapeOutline: { origin: { x: number; y: number }; d: string } | null;
+  /** A lasso outline being drawn (doc px), and for the polygonal lasso the pointer's position. */
+  lasso: { kind: LassoKind; points: Point[]; hover: Point | null } | null;
+  /** Select › Reselect has something to bring back. */
+  canReselect: boolean;
+  /** Painting tools edit the active layer's mask, not its pixels (FR-LAY-04). */
+  editingMask: boolean;
+  /** Quick Mask mode (Q, FR-SEL-06): the selection shows as red and painting tools edit it. */
+  quickMask: boolean;
+  /** Layers selected in the Layers panel (FR-LAY-08), including the active one. */
+  selectedLayerIds: string[];
+  /** The active layer's adjustment, when it is an adjustment layer (the Properties panel, FR-ADJ-01). */
+  activeAdjustment: { id: string; adjustment: Adjustment } | null;
+  /** Filter › … open for the active layer (FR-FLT-01); `updating` while its preview is computed. */
+  filtering: { layerId: string; filter: Filter; preview: boolean; updating: boolean } | null;
+  /** Filter › Last Filter (Ctrl+Alt+F) has something to repeat. */
+  canRepeatFilter: boolean;
+  /** View › Rulers / Guides / Lock Guides / Snap (FR-NAV-04). */
+  view: { rulers: boolean; guides: boolean; guidesLocked: boolean; snap: boolean; grid: boolean };
+  /** Guides, document px (FR-NAV-04). */
+  guides: { horizontal: number[]; vertical: number[] };
+  /** A guide being dragged (a new one, or a moved one), document px. */
+  guideDrag: { orientation: GuideOrientation; position: number; index: number | null } | null;
+  /** The Move tool is over a guide (the cursor shows it can be dragged). */
+  guideHover: GuideOrientation | null;
+  /** Changes with every document change (the Histogram panel recomputes when it does). */
+  docVersion: number;
+  /** Image › Adjustments open for the active layer (destructive, FR-ADJ-01): its settings and preview. */
+  adjusting: { layerId: string; adjustment: Adjustment; preview: boolean } | null;
+  /** Free Transform (Ctrl+T, FR-TRF-04): where the box's handles are (document px) and its parameters. */
+  transform: {
+    box: Box;
+    params: TransformParams;
+    handles: Record<TransformHandle, [number, number]>;
+    hover: TransformHit | null;
+    dragging: boolean;
+  } | null;
   options: ToolOptions;
   colors: Colors;
   /** Document pixel under the pointer and the composite colour there (#RRGGBB, null if transparent). */
   cursor: { x: number; y: number; color: string | null } | null;
   /** A pixel job running in the ops worker (Image Size, rotation); editing waits until it ends. */
-  job: { label: string; progress: number } | null;
+  /** A long operation; progress null = unknown (reading history back from disk). */
+  job: { label: string; progress: number | null } | null;
   gpu: string;
 };
 
 export type LayerRow = {
   id: string;
-  type: 'raster' | 'group';
+  type: Layer['type'];
+  /** An adjustment layer's kind (FR-ADJ-01), for its icon and the Properties panel. */
+  adjustment: AdjustmentKind | null;
   name: string;
   visible: boolean;
   opacity: number;
@@ -226,6 +480,10 @@ export type LayerRow = {
   parentId: string | null;
   /** Changes whenever the layer's pixels change; key for thumbnails (FR-LAY-06). */
   contentKey: string;
+  /** Clipped to the layer below (FR-LAY-05). */
+  clipped: boolean;
+  /** The layer mask (FR-LAY-04): its state and a key that changes with its contents (for its thumbnail). */
+  mask: { enabled: boolean; linked: boolean; key: string } | null;
 };
 
 type ActiveStroke = {
@@ -237,16 +495,67 @@ type ActiveStroke = {
   /** Last pointer position, for the catch-up at the end of a smoothed stroke. */
   last: BrushPoint;
   pointerId: number;
+  /** Painting the layer mask toward `value` (0..255) instead of the pixels (FR-LAY-04). */
+  mask: { value: number } | null;
+  /** Quick Mask: painting the selection toward `value` (0..255; FR-SEL-06). */
+  quick: { value: number } | null;
 };
 
 type ActiveMove = {
   layerId: string;
+  /** Every selected layer that moves (FR-LAY-08); `layerId` is the active one. */
+  layerIds: string[];
   rasterIds: ReadonlySet<string>;
   start: { x: number; y: number };
   dx: number;
   dy: number;
   pointerId: number;
 };
+
+/** What Free Transform acts on (Ctrl+T, FR-TRF-04). */
+type TransformTarget = {
+  /** The layers being transformed (groups cover their children). */
+  layerIds: string[];
+  /** Their raster layers. */
+  rasterIds: ReadonlySet<string>;
+  /** The content bounds the handles start on, document px. */
+  box: Box;
+  /**
+   * Transforming a selection: each layer's selected pixels (lifted) and the rest, the selection itself, and
+   * a preview document that draws the lifted parts (`liftedIds`) through the matrix.
+   */
+  floating: {
+    parts: ReadonlyMap<string, Floating>;
+    selection: Mask;
+    preview: Document;
+    liftedIds: ReadonlySet<string>;
+  } | null;
+};
+
+/** Free Transform in progress. */
+type ActiveTransform = TransformTarget & {
+  params: TransformParams;
+  drag: { pointerId: number; hit: TransformHit; start: TransformParams; from: [number, number] } | null;
+  hover: TransformHit | null;
+};
+
+/** What the canvas draws for a transform: these layers through the matrix, in `doc` if not the document. */
+type TransformShown = { layerIds: ReadonlySet<string>; matrix: Affine; doc: Document | null };
+
+/** The id of the selection in a transform job's layers (the app's layer ids never start with '#'). */
+const SELECTION_JOB_ID = '#selection';
+
+export type GuideOrientation = 'horizontal' | 'vertical';
+
+/** How close (screen px) things snap, and a press must be to grab a guide (FR-NAV-04). */
+const SNAP_PX = 8;
+const GUIDE_GRAB_PX = 4;
+
+/** What a histogram measures (FR-ADJ-03): the image as shown, the active layer, or what is below a layer. */
+export type HistogramSource = 'image' | 'layer' | { below: string };
+
+/** How close (screen px) a press must be to grab a Free Transform handle. */
+const TRANSFORM_HANDLE_SLOP = 8;
 
 /** Everything needed to continue editing on a fresh canvas (CPU state only; GPU state is rebuilt). */
 export type EditorState = {
@@ -303,6 +612,15 @@ export type EditorOptions = {
   onNotice?: (message: string) => void;
   /** Runs heavy pixel jobs (resampling) off the UI thread; defaults to running them in-thread. */
   runOps?: (job: OpsJob, onProgress: (p: number) => void) => Promise<LayerTiles[]>;
+  /**
+   * The window's history scratch file (FR-HIS-03): history beyond the memory budget spills there. Without
+   * one, the oldest steps are dropped instead.
+   */
+  spillStore?: SpillStore;
+  /** Lays out and draws text layers (FR-TXT-01..03; the page's text engine). Without one, text draws nothing. */
+  renderText?: TextRenderer;
+  /** Draws shape layers (FR-PNT-08; canvas paths in the page). Without one, shapes draw nothing. */
+  renderShape?: ShapeRenderer;
 };
 
 /**
@@ -330,12 +648,59 @@ export class Editor {
   private colors: Colors = structuredClone(DEFAULT_COLORS);
   private stroke: ActiveStroke | null = null;
   private moving: ActiveMove | null = null;
+  private transform: ActiveTransform | null = null;
+  /** Image › Adjustments in progress: the dialog's settings and the selection as a mask, built once. */
+  private adjusting: {
+    layerId: string;
+    adjustment: Adjustment;
+    preview: boolean;
+    mask: RasterLayerOf['mask'];
+  } | null = null;
+  /** Drawn instead of the document while a destructive adjustment is previewed or being applied. */
+  private adjustPreview: Document | null = null;
+  /** Filter › … in progress (FR-FLT-01): the dialog's settings, and the preview of the tiles in view. */
+  private filtering: {
+    layerId: string;
+    filter: Filter;
+    preview: boolean;
+    /** Bumped by every change; a preview computed for an older one is dropped. */
+    seq: number;
+    running: boolean;
+    timer: number;
+  } | null = null;
+  private filterPreview: Document | null = null;
+  /** Filter › Last Filter (Ctrl+Alt+F) repeats this. */
+  private lastFilter: Filter | null = null;
+  /** View › Rulers, Guides, Lock Guides, Snap (FR-NAV-04); view state, not undo steps. */
+  private viewFlags = { rulers: false, guides: true, guidesLocked: false, snap: true, grid: false };
+  /** The grid's spacing and subdivisions (px), from the preferences; snapping uses its lines when shown. */
+  private grid = { spacing: 100, subdivisions: 4 };
+  /**
+   * A guide being dragged: a new one from a ruler (index null) or an existing one with the Move tool. The
+   * position is in document px, snapped; NaN while the pointer is still over the ruler.
+   */
+  private guideDrag: {
+    orientation: GuideOrientation;
+    index: number | null;
+    position: number;
+    pointerId: number | null;
+    targets: SnapTargets | null;
+  } | null = null;
+  /** The guide under the pointer (Move tool), for the cursor. */
+  private guideHover: GuideOrientation | null = null;
+  /** Snapping for the current Move-tool drag: the moved content's bounds and what it can snap to. */
+  private moveSnap: { bounds: Bounds; targets: SnapTargets } | null = null;
+  /** A committed transform, still drawn until its job replaces the pixels. */
+  private transformPreview: TransformShown | null = null;
   private sampling: { pointerId: number; target: 'foreground' | 'background' } | null = null;
   private pan: { x: number; y: number; pointerId: number } | null = null;
   private spaceHeld = false;
   private modifiers = { alt: false, ctrl: false };
   private lastNudge = 0;
   private job: { label: string; progress: number } | null = null;
+  private readonly vault: TileVault | null;
+  /** History has been reading spilled tiles back for over 100 ms: the status bar says so. */
+  private historyLoadingShown = false;
   private cropRect: CropRect | null = null;
   private cropDrag:
     | {
@@ -348,6 +713,77 @@ export class Editor {
     | { kind: 'line'; line: { x0: number; y0: number; x1: number; y1: number }; pointerId: number }
     | null = null;
   private cropHover: Handle | null = null;
+  private gradientDrag: {
+    pointerId: number;
+    start: { x: number; y: number };
+    end: { x: number; y: number };
+  } | null = null;
+  private lastFillTool: 'bucket' | 'gradient' = 'bucket';
+  /** Clone Stamp (FR-PNT-05): the Alt-clicked source, and the offset kept between strokes when aligned. */
+  private cloneFrom: { x: number; y: number } | null = null;
+  private cloneOffset: { dx: number; dy: number } | null = null;
+  private cloneStroke: {
+    pointerId: number;
+    layerId: string;
+    settings: BrushSettings;
+    generator: DabGenerator;
+    smoother: PulledString;
+    offset: { dx: number; dy: number };
+    source: CloneSource;
+    preserveAlpha: boolean;
+    coverage: Map<TileKey, Float32Array>;
+    /** The layer's tiles as the stroke began, and the stroke's result so far. */
+    before: Map<TileKey, Tile | undefined>;
+    after: Map<TileKey, Tile | undefined>;
+    last: { x: number; y: number };
+  } | null = null;
+  /** The document with the clone stroke so far (shown instead of the document while painting). */
+  private clonePreview: Document | null = null;
+  private textEdit: TextEditState | null = null;
+  private textDrag: {
+    pointerId: number;
+    start: { x: number; y: number };
+    current: { x: number; y: number };
+  } | null = null;
+  /** A text edit is being committed (its own command must not commit it again). */
+  private committingText = false;
+  private shapeDrag: {
+    pointerId: number;
+    start: { x: number; y: number };
+    current: { x: number; y: number };
+    shift: boolean;
+    alt: boolean;
+  } | null = null;
+  private marqueeDrag: {
+    pointerId: number;
+    start: { x: number; y: number };
+    current: { x: number; y: number };
+    op: SelectionOp;
+    shape: MarqueeShape;
+    /** Shift/Alt held at mouse-down choose the mode; pressed again later they constrain / centre. */
+    shiftFree: boolean;
+    altFree: boolean;
+    constrain: boolean;
+    fromCentre: boolean;
+  } | null = null;
+  private lassoDraw: {
+    kind: LassoKind;
+    op: SelectionOp;
+    points: Point[];
+    hover: Point | null;
+    /** Freehand: the drawing pointer (released = done). Polygon: null between clicks. */
+    pointerId: number | null;
+  } | null = null;
+  /** Outline of the current selection, recomputed only when the mask changes. */
+  private outline: { mask: Mask; path: string } | null = null;
+  /** Painting goes to the active layer's mask (its thumbnail was clicked; FR-LAY-04). */
+  private editingMask = false;
+  /** Quick Mask mode (FR-SEL-06). */
+  private quickMask = false;
+  /** Other layers selected with the active one, per document (FR-LAY-08). */
+  private readonly layerSelection = new WeakMap<Document, Set<string>>();
+  /** The last selection removed by Deselect, per document (Select › Reselect). */
+  private readonly lastSelection = new WeakMap<Document, Mask>();
   /** Canvas size the view was last fitted to (refit when a command changes it). */
   private shownSize = { width: 0, height: 0 };
   private snapshots: DocSnapshotEntry[] = [];
@@ -364,6 +800,8 @@ export class Editor {
   private cursor: EditorSnapshot['cursor'] = null;
   private frame = 0;
   private pendingInputTimes: number[] = [];
+  /** Adjustment changes waiting for their frame (NFR-PERF-04: 'adjust-latency'). */
+  private pendingAdjustTimes: number[] = [];
   private listeners = new Set<() => void>();
   private snapshot: EditorSnapshot;
   private readonly resizeObserver: ResizeObserver;
@@ -375,6 +813,7 @@ export class Editor {
     private readonly canvas: HTMLCanvasElement,
     private readonly options: EditorOptions = {},
   ) {
+    this.vault = options.spillStore ? new TileVault(options.spillStore) : null;
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, premultipliedAlpha: true });
     if (!gl) throw new Error('WebGL2 is not available on this system.');
     this.gl = gl;
@@ -386,6 +825,10 @@ export class Editor {
     canvas.addEventListener('pointerup', (e) => this.onPointerUp(e), { signal });
     canvas.addEventListener('pointercancel', (e) => this.onPointerUp(e), { signal });
     canvas.addEventListener('pointerleave', () => this.setCursor(null), { signal });
+    // A double-click closes a polygonal lasso (its second click added a duplicate vertex, dropped on close).
+    canvas.addEventListener('dblclick', () => this.lassoDraw?.kind === 'polygon' && this.finishLasso(), {
+      signal,
+    });
     canvas.addEventListener('wheel', (e) => this.onWheel(e), { signal, passive: false });
     canvas.addEventListener(
       'webglcontextlost',
@@ -568,9 +1011,17 @@ export class Editor {
 
   /** Shows a background session; transient tool state never crosses documents. */
   private show(s: Session): void {
+    this.settleText(); // typed text belongs to the document it was typed in
+    this.dropToolDrags();
     this.background.delete(s.id);
     this.stroke = null;
     this.moving = null;
+    this.transform = null;
+    this.adjusting = null;
+    this.adjustPreview = null;
+    if (this.filtering) window.clearTimeout(this.filtering.timer);
+    this.filtering = null;
+    this.filterPreview = null;
     this.sampling = null;
     this.cropDrag = null;
     this.strokeBuffer.clear();
@@ -607,6 +1058,7 @@ export class Editor {
 
   /** Closes a tab without asking (the host confirms unsaved changes first). */
   closeDocument(id: string = this.docId): void {
+    if (id === this.docId) this.settleText();
     if (this.busy) return;
     const index = this.tabOrder.indexOf(id);
     if (index < 0) return;
@@ -675,7 +1127,7 @@ export class Editor {
     this.doc = state.doc;
     this.history = state.history;
     this.file = state.file;
-    if (this.history) this.history.onChange = () => this.onHistoryChange();
+    if (this.history) this.bindHistory(this.history);
     Object.assign(this.viewport, { zoom: state.view.zoom, panX: state.view.panX, panY: state.view.panY });
     this.autoFit = state.view.autoFit;
     this.tool = state.tool;
@@ -685,7 +1137,7 @@ export class Editor {
     this.docId = state.docId;
     this.background.clear();
     for (const s of state.background) {
-      s.history.onChange = () => this.onHistoryChange();
+      this.bindHistory(s.history);
       this.background.set(s.id, s);
     }
     this.tabOrder = [...state.tabOrder];
@@ -702,6 +1154,8 @@ export class Editor {
     id: string = crypto.randomUUID(),
     replace = false,
   ): void {
+    this.settleText();
+    this.dropToolDrags();
     const at = this.tabOrder.indexOf(this.docId);
     if (replace && at >= 0) this.tabOrder.splice(at, 1, id);
     else {
@@ -712,16 +1166,35 @@ export class Editor {
     this.docId = id;
     this.stroke = null;
     this.moving = null;
+    this.transform = null;
+    this.adjusting = null;
+    this.adjustPreview = null;
+    if (this.filtering) window.clearTimeout(this.filtering.timer);
+    this.filtering = null;
+    this.filterPreview = null;
     this.strokeBuffer.clear();
     this.doc = doc;
-    this.history = new History(doc, { maxSteps: this.historySteps, maxBytes: this.historyBytes }, () =>
-      this.onHistoryChange(),
+    this.history = new History(
+      doc,
+      { maxSteps: this.historySteps, maxBytes: this.historyBytes },
+      () => this.onHistoryChange(),
+      this.vault && { vault: this.vault },
     );
+    this.bindHistory(this.history);
     // The document as opened is always reachable, however many steps are dropped (FR-HIS-02).
     this.snapshots = [{ id: `S${++this.snapshotSeq}`, name: doc.meta.name, state: captureState(doc) }];
     this.file = { ...file, savedTop: null };
     this.version++;
     this.fitToScreen();
+  }
+
+  /** Points a history's callbacks at this Editor (new documents, and adopted ones after a GPU reset). */
+  private bindHistory(history: History): void {
+    history.onChange = () => this.onHistoryChange();
+    // A spill changes memory, not pixels: refresh the panels without a new document version (which would
+    // make a running job drop its result as stale).
+    history.onStatus = () => this.changed();
+    history.onError = (m) => this.notice(m);
   }
 
   private onHistoryChange(): void {
@@ -754,6 +1227,7 @@ export class Editor {
             height: doc.height,
             name: doc.meta.name,
             sourceProfile: doc.meta.sourceProfile,
+            ppi: doc.meta.ppi,
           }
         : null,
       file: {
@@ -787,16 +1261,78 @@ export class Editor {
         snapshots: this.snapshots.map(({ id, name }) => ({ id, name })),
         maxSteps: this.history?.limits.maxSteps ?? DEFAULT_HISTORY_STEPS,
       },
-      memory: { usedBytes: this.memoryUsed(), budgetBytes: this.historyBytes },
+      memory: {
+        usedBytes: this.memoryUsed(),
+        budgetBytes: this.historyBytes,
+        diskBytes: this.options.spillStore?.bytesOnDisk ?? 0,
+        spilling: this.history?.spillRunning ?? false,
+      },
       pixelGrid: this.pixelGrid,
       zoom: this.viewport.zoom,
       tool: this.tool,
       activeTool: this.effectiveTool(this.modifiers),
       crop: this.cropState(),
-      options: this.toolOptions,
+      // While selected pixels float, the box shows where they go instead of the marching ants.
+      selection: this.transformShown()?.doc ? null : this.selectionState(),
+      marquee: this.marqueeState(),
+      gradientLine: this.gradientDrag && { start: this.gradientDrag.start, end: this.gradientDrag.end },
+      cloneSource: this.cloneSourceShown(),
+      textEdit: this.textEdit,
+      shapeOutline: this.shapeDraft(),
+      textBox: this.textDrag && {
+        x0: Math.min(this.textDrag.start.x, this.textDrag.current.x),
+        y0: Math.min(this.textDrag.start.y, this.textDrag.current.y),
+        x1: Math.max(this.textDrag.start.x, this.textDrag.current.x),
+        y1: Math.max(this.textDrag.start.y, this.textDrag.current.y),
+      },
+      lasso: this.lassoDraw
+        ? { kind: this.lassoDraw.kind, points: [...this.lassoDraw.points], hover: this.lassoDraw.hover }
+        : null,
+      canReselect: doc !== null && !doc.selection && this.lastSelection.has(doc),
+      editingMask:
+        doc !== null &&
+        doc.activeLayer.type !== 'group' &&
+        Boolean(doc.activeLayer.mask) &&
+        (this.editingMask || doc.activeLayer.type === 'adjustment'),
+      quickMask: this.quickMask && doc !== null,
+      selectedLayerIds: doc ? this.selectedIds() : [],
+      activeAdjustment: this.activeAdjustment,
+      docVersion: this.version,
+      view: { ...this.viewFlags },
+      guides: doc ? doc.meta.guides : { horizontal: [], vertical: [] },
+      guideDrag: this.guideDrag && {
+        orientation: this.guideDrag.orientation,
+        position: this.guideDrag.position,
+        index: this.guideDrag.index,
+      },
+      guideHover: this.guideHover,
+      filtering: this.filtering && {
+        layerId: this.filtering.layerId,
+        filter: this.filtering.filter,
+        preview: this.filtering.preview,
+        updating: this.filtering.running || this.filtering.timer !== 0,
+      },
+      canRepeatFilter: this.lastFilter !== null,
+      adjusting: this.adjusting && {
+        layerId: this.adjusting.layerId,
+        adjustment: this.adjusting.adjustment,
+        preview: this.adjusting.preview,
+      },
+      transform: this.transform && {
+        box: this.transform.box,
+        params: this.transform.params,
+        handles: transformedHandles(this.transform.box, this.transform.params),
+        hover: this.transform.hover,
+        dragging: this.transform.drag !== null,
+      },
+      options: this.optionsShown(),
       colors: this.colors,
       cursor: this.cursor,
-      job: this.job,
+      job:
+        this.job ??
+        (this.history?.loading && this.historyLoadingShown
+          ? { label: 'Reading history back', progress: null }
+          : null),
       gpu: this.gl.isContextLost()
         ? 'Graphics context lost — restoring…'
         : `${debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2'} · strokes ${this.strokeBuffer.format.toUpperCase()}`,
@@ -813,22 +1349,64 @@ export class Editor {
 
   /** A pointer gesture or a pixel job is changing the document (undo and other commands wait). */
   private get busy(): boolean {
-    return this.stroke !== null || this.moving !== null || this.job !== null;
+    return (
+      this.stroke !== null ||
+      this.moving !== null ||
+      this.transform !== null ||
+      this.adjusting !== null ||
+      this.filtering !== null ||
+      this.job !== null ||
+      this.history?.loading === true ||
+      this.marqueeDrag !== null ||
+      this.gradientDrag !== null ||
+      this.cloneStroke !== null ||
+      this.textDrag !== null ||
+      this.shapeDrag !== null ||
+      this.lassoDraw?.pointerId != null
+    );
   }
 
   undo(): void {
+    this.settleText();
+    // Undo during Free Transform leaves it without changes (the layers are untouched until it is applied).
+    if (this.transform && !this.transform.drag) return this.cancelTransform();
+    if (this.adjusting) return this.cancelAdjustment();
+    if (this.filtering) return this.cancelFilter();
     if (!this.busy) this.history?.undo();
+    this.whileHistoryLoads();
   }
 
   redo(): void {
+    this.settleText();
     if (!this.busy) this.history?.redo();
+    this.whileHistoryLoads();
   }
 
   goToHistory(index: number): void {
+    this.settleText();
     if (!this.busy) this.history?.goTo(index);
+    this.whileHistoryLoads();
+  }
+
+  /** An undo or redo is reading spilled tiles back: say so in the status bar if it takes over 100 ms. */
+  private whileHistoryLoads(): void {
+    const history = this.history;
+    if (!history?.loading) return;
+    const timer = window.setTimeout(() => {
+      if (!history.loading) return;
+      this.historyLoadingShown = true;
+      this.changed();
+    }, 100);
+    void history.idle().then(() => {
+      window.clearTimeout(timer);
+      if (!this.historyLoadingShown) return;
+      this.historyLoadingShown = false;
+      this.changed();
+    });
   }
 
   private exec(cmd: Parameters<History['execute']>[0] | null, opts?: { coalesce?: boolean }): void {
+    if (cmd) this.settleText();
     if (cmd && this.history && !this.busy) this.history.execute(cmd, opts);
   }
 
@@ -905,6 +1483,13 @@ export class Editor {
   deleteLayer(id = this.doc?.activeLayerId): void {
     const doc = this.doc;
     if (!doc || !id) return;
+    // Several selected: delete them all (FR-LAY-08).
+    if (id === doc.activeLayerId && this.selectedIds().length > 1) {
+      const cmd = deleteLayers(doc, this.selectedIds());
+      if (!cmd) return this.notice('A document needs at least one layer.');
+      this.layerSelection.delete(doc);
+      return this.exec(cmd);
+    }
     if (doc.layer(id).locks.all) return this.notice('This layer is locked.');
     if (doc.layers.length <= 1 && doc.locate(id).parent === null)
       return this.notice('A document needs at least one layer.');
@@ -921,7 +1506,11 @@ export class Editor {
   }
 
   groupActiveLayer(): void {
-    if (this.doc) this.exec(groupLayer(this.doc, this.doc.activeLayerId));
+    const doc = this.doc;
+    if (!doc) return;
+    const ids = this.selectedIds();
+    this.exec(ids.length > 1 ? groupLayers(doc, ids) : groupLayer(doc, doc.activeLayerId));
+    this.layerSelection.delete(doc);
   }
 
   ungroupActiveLayer(): void {
@@ -1029,9 +1618,51 @@ export class Editor {
       opacity: 1,
       fillOpacity: 1,
       blendMode: 'normal',
+      // The pixel thumbnail shows the pixels themselves; the mask has its own thumbnail.
+      ...(hasPixels(layer) ? { mask: null } : {}),
     } as Layer;
     if (plain.type === 'group') plain.passThrough = false;
     const thumb = flattenPreview(liveLayers([plain]), doc.width, doc.height, maxSide);
+    if (this.thumbs.size > 500) this.thumbs.clear();
+    this.thumbs.set(key, thumb);
+    return thumb;
+  }
+
+  /** The layer mask as a grey thumbnail: white shows, black hides (FR-LAY-04, FR-LAY-06). */
+  maskThumbnail(
+    id: string,
+    maxSide: number,
+  ): { width: number; height: number; rgba: Uint8ClampedArray } | null {
+    const doc = this.doc;
+    if (!doc || !doc.has(id)) return null;
+    const layer = doc.layer(id);
+    if (layer.type === 'group' || !layer.mask) return null;
+    const mask = layer.mask;
+    const key = `mask|${id}|${maskKey(mask)}|${maxSide}`;
+    const cached = this.thumbs.get(key);
+    if (cached) return cached;
+    const grey = (v: (i: number) => number) => {
+      const data = new Uint8ClampedArray(TILE_BYTES);
+      for (let i = 0; i < TILE_SIZE * TILE_SIZE; i++) {
+        const g = v(i);
+        data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = g;
+        data[i * 4 + 3] = 255;
+      }
+      return data;
+    };
+    const background = grey(() => mask.background);
+    const flat = {
+      kind: 'raster' as const,
+      visible: true,
+      opacity: 1,
+      fillOpacity: 1,
+      blendMode: 'normal' as const,
+      tile: (k: TileKey) => {
+        const t = mask.grid.get(k);
+        return t ? grey((i) => t.data[i * 4 + 3]!) : background;
+      },
+    };
+    const thumb = flattenPreview([flat], doc.width, doc.height, maxSide);
     if (this.thumbs.size > 500) this.thumbs.clear();
     this.thumbs.set(key, thumb);
     return thumb;
@@ -1048,27 +1679,101 @@ export class Editor {
   /** Layer selection is UI state, not an undo step (matches common editors). */
   setActiveLayer(id: string): void {
     if (!this.doc) return;
+    if (id !== this.doc.activeLayerId) this.editingMask = false; // painting goes back to pixels
+    this.layerSelection.delete(this.doc); // a plain click selects just this layer
     new SetActiveLayerCommand(id).do(this.doc);
     this.changed();
   }
 
+  /** The selected layers (FR-LAY-08): the active one plus any Ctrl/Shift-clicked, that still exist. */
+  selectedIds(): string[] {
+    const doc = this.doc;
+    if (!doc) return [];
+    const extra = this.layerSelection.get(doc);
+    const ids = new Set([...(extra ?? [])].filter((id) => doc.has(id)));
+    ids.add(doc.activeLayerId);
+    return [...ids];
+  }
+
+  /**
+   * Ctrl/⌘-click toggles a layer in the selection; Shift-click selects every row between the active layer
+   * and this one (FR-LAY-08). The clicked layer becomes active (unless it was toggled off).
+   */
+  selectLayer(id: string, mode: 'toggle' | 'range'): void {
+    const doc = this.doc;
+    if (!doc || !doc.has(id)) return;
+    const current = new Set(this.selectedIds());
+    if (mode === 'toggle') {
+      if (current.has(id) && current.size > 1) {
+        current.delete(id);
+        if (doc.activeLayerId === id) new SetActiveLayerCommand([...current].at(-1)!).do(doc);
+      } else {
+        current.add(id);
+        new SetActiveLayerCommand(id).do(doc);
+      }
+    } else {
+      const rows = layerRows(doc.layers).map((r) => r.id);
+      const a = rows.indexOf(doc.activeLayerId);
+      const b = rows.indexOf(id);
+      const [lo, hi] = a < b ? [a, b] : [b, a];
+      for (const rid of rows.slice(lo, hi + 1)) current.add(rid);
+      new SetActiveLayerCommand(id).do(doc);
+    }
+    this.editingMask = false;
+    this.layerSelection.set(doc, current);
+    this.changed();
+  }
+
   setTool(tool: Tool): void {
+    if (tool !== 'text') this.settleText();
+    // Choosing another tool applies an open Free Transform (Photoshop asks; applying loses nothing: undo).
+    if (this.transform) void this.commitTransform();
     if (tool === 'crop' && this.tool !== 'crop') this.resetCrop(false);
+    if (tool !== 'lasso') this.lassoDraw = null; // an unfinished polygon is abandoned
     this.tool = tool;
     if (tool === 'brush' || tool === 'pencil') this.lastBrushTool = tool;
+    if (tool === 'bucket' || tool === 'gradient') this.lastFillTool = tool;
     this.changed();
   }
 
   /** B: the brush or pencil, whichever was used last; Shift+B switches between them (docs/03 §4). */
+  /** G: the Paint Bucket or the Gradient, whichever was used last; Shift+G switches (docs/03 §4). */
+  selectFillTool(cycle = false): void {
+    if (this.tool !== 'bucket' && this.tool !== 'gradient') this.setTool(this.lastFillTool);
+    else if (cycle) this.setTool(this.tool === 'bucket' ? 'gradient' : 'bucket');
+  }
+
   selectBrushTool(cycle = false): void {
     if (this.tool !== 'brush' && this.tool !== 'pencil') this.setTool(this.lastBrushTool);
     else if (cycle) this.setTool(this.tool === 'brush' ? 'pencil' : 'brush');
+  }
+
+  /** L: the lasso of the last kind; Shift+L switches between freehand and polygonal (docs/03 §4). */
+  selectLassoTool(cycle = false): void {
+    if (this.tool === 'lasso' && cycle) {
+      this.lassoDraw = null;
+      this.setToolOptions('lasso', {
+        kind: this.toolOptions.lasso.kind === 'freehand' ? 'polygon' : 'freehand',
+      });
+    } else this.setTool('lasso');
+  }
+
+  /** M: the marquee with its last shape; Shift+M switches between rectangle and ellipse (docs/03 §4). */
+  selectMarqueeTool(cycle = false): void {
+    if (this.tool === 'marquee' && cycle) {
+      const shape = this.toolOptions.marquee.shape === 'rect' ? 'ellipse' : 'rect';
+      this.setToolOptions('marquee', { shape });
+    } else this.setTool('marquee');
   }
 
   setToolOptions<T extends keyof ToolOptions>(tool: T, patch: Partial<ToolOptions[T]>): void {
     const next = { ...this.toolOptions[tool], ...patch };
     if ('size' in next) next.size = Math.min(2500, Math.max(1, Math.round(next.size)));
     this.toolOptions = { ...this.toolOptions, [tool]: next };
+    // The Type tool's options restyle the text being edited (the whole layer in this version).
+    if (tool === 'text' && this.textEdit) this.textEdit = { ...this.textEdit, style: next as TextStyle };
+    // The Shape tool's look applies to a selected shape layer too (FR-PNT-08: shapes stay editable).
+    if (tool === 'shape' && this.tool === 'shape') this.restyleActiveShape(next as ShapeStyle, patch);
     this.changed();
   }
 
@@ -1084,12 +1789,13 @@ export class Editor {
   }
 
   /** Changes the options of the current paint tool (or the last brush tool). */
+  /** The brush keys ([ ], Shift+[ ], 1…0) change the active painting tool's brush, the Clone Stamp's too. */
   setBrush(patch: Partial<BrushOptions>): void {
-    this.setToolOptions(this.paintTool, patch);
+    this.setToolOptions(this.tool === 'clone' ? 'clone' : this.paintTool, patch);
   }
 
   get brushOptions(): BrushOptions {
-    return this.toolOptions[this.paintTool];
+    return this.toolOptions[this.tool === 'clone' ? 'clone' : this.paintTool];
   }
 
   // ---- colours (FR-PNT-07) ----------------------------------------------------------------------
@@ -1130,23 +1836,49 @@ export class Editor {
   /** Arrow keys with the Move tool: moves the active layer; nudges in quick succession are one undo step. */
   nudge(dx: number, dy: number): void {
     const doc = this.doc;
+    // With Free Transform open, the arrows move its box.
+    if (this.transform)
+      return this.setTransformParams({
+        tx: this.transform.params.tx + dx,
+        ty: this.transform.params.ty + dy,
+      });
     if (!doc || this.busy) return;
-    const blocker = moveBlocker(doc, doc.activeLayerId);
+    const ids = topSelected(doc, this.selectedIds());
+    const blocker = ids.map((id) => moveBlocker(doc, id)).find(Boolean);
     if (blocker) return this.notice(blocker);
     const now = performance.now();
     if (now - this.lastNudge > NUDGE_COALESCE_MS) this.history?.endCoalesce();
     this.lastNudge = now;
-    this.exec(translateLayer(doc, doc.activeLayerId, dx, dy, 'Nudge'), { coalesce: true });
+    this.exec(
+      translateMoves(
+        doc,
+        ids.map((id) => ({ id, dx, dy })),
+        'Nudge',
+      ),
+      { coalesce: true },
+    );
   }
 
   /** Aligns the active layer's content with the canvas (Layer › Align). */
   align(edge: AlignEdge): void {
     const doc = this.doc;
     if (!doc) return;
+    // Several selected: align them to each other (FR-LAY-08); one: to the canvas.
+    if (topSelected(doc, this.selectedIds()).length > 1)
+      return this.exec(alignLayers(doc, this.selectedIds(), edge));
     const blocker = moveBlocker(doc, doc.activeLayerId);
     if (blocker) return this.notice(blocker);
     const [dx, dy] = alignOffset(doc, doc.activeLayerId, edge);
     this.exec(translateLayer(doc, doc.activeLayerId, dx, dy, 'Align'));
+  }
+
+  /** Layer › Distribute (three or more selected layers; FR-LAY-08). */
+  distribute(edge: AlignEdge): void {
+    const doc = this.doc;
+    if (!doc) return;
+    const cmd = distributeLayers(doc, this.selectedIds(), edge);
+    if (!cmd) return this.notice('Select three or more layers to distribute.');
+    this.exec(cmd);
   }
 
   setSpaceHeld(held: boolean): void {
@@ -1160,12 +1892,1797 @@ export class Editor {
     this.changed();
   }
 
-  /** Alt turns the brush and pencil into the eyedropper; Ctrl/⌘ turns painting tools into Move (docs/03 §4). */
+  /**
+   * Alt turns the brush, pencil and paint bucket into the eyedropper; Ctrl/⌘ turns painting tools into Move
+   * (docs/03 §4).
+   */
   private effectiveTool(mods: { alt: boolean; ctrl: boolean }): Tool {
     const t = this.tool;
-    if (mods.ctrl && (isPaintTool(t) || t === 'eyedropper')) return 'move';
-    if (mods.alt && (t === 'brush' || t === 'pencil')) return 'eyedropper';
+    if (
+      mods.ctrl &&
+      (isPaintTool(t) ||
+        ['eyedropper', 'marquee', 'lasso', 'wand', 'bucket', 'gradient', 'clone'].includes(t))
+    )
+      return 'move';
+    if (mods.alt && (t === 'brush' || t === 'pencil' || t === 'bucket')) return 'eyedropper';
     return t;
+  }
+
+  // ---- Quick Mask (FR-SEL-06) -------------------------------------------------------------------
+
+  /** Q: Quick Mask on or off. The selection stays as it is: painting changed it stroke by stroke. */
+  toggleQuickMask(): void {
+    if (!this.doc || this.busy) return;
+    this.quickMask = !this.quickMask;
+    this.changed();
+  }
+
+  private beginQuickMaskStroke(e: PointerEvent, tool: PaintTool, layerId: string): void {
+    const settings = this.strokeSettings(tool, false);
+    const generator = new DabGenerator(settings);
+    const smoother = new PulledString((settings.smoothing * SMOOTHING_SCREEN_PX) / this.viewport.zoom);
+    const start = this.docPoint(e);
+    this.stroke = {
+      layerId,
+      tool,
+      settings,
+      generator,
+      smoother,
+      last: start,
+      pointerId: e.pointerId,
+      mask: null,
+      quick: { value: this.maskPaintValue(tool) },
+    };
+    this.strokeBuffer.clear();
+    this.strokeBuffer.hardness = settings.hardness;
+    this.strokeBuffer.aliased = settings.aliased;
+    this.addDabs(generator.begin(smoother.begin(start)), e.timeStamp);
+  }
+
+  /** A Quick Mask stroke becomes one selection change (white selects, black deselects). */
+  private commitQuickMaskStroke(stroke: ActiveStroke, doc: Document): void {
+    const base = doc.selection ?? Mask.all(doc.width, doc.height);
+    const updates = new Map<TileKey, MaskTileOf | undefined>();
+    for (const key of this.strokeBuffer.keys()) {
+      const [tx, ty] = parseTileKey(key);
+      if (tx < 0 || ty < 0 || tx * TILE_SIZE >= doc.width || ty * TILE_SIZE >= doc.height) continue;
+      const old = base.tile(key);
+      const data = applySelectionStroke(
+        old && !old.full ? old.data : null,
+        old ? 255 : 0,
+        this.strokeBuffer.readCoverage(key),
+        stroke.quick!.value,
+        stroke.settings,
+      );
+      updates.set(key, maskTile(data));
+    }
+    this.strokeBuffer.clear();
+    if (updates.size) this.setSelection(base.withTiles(updates), 'Quick Mask');
+    else this.requestRender();
+  }
+
+  // ---- layer masks (FR-LAY-04) ------------------------------------------------------------------
+
+  /** Mask painting: the brush and pencil paint the foreground colour's grey, the eraser the background's. */
+  private maskPaintValue(tool: PaintTool): number {
+    const [r, g, b] = tool === 'eraser' ? this.colors.background : this.colors.foreground;
+    return Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+  }
+
+  /** The active layer if it can have a mask (raster or adjustment), else null with a notice. */
+  private activeMasked(): RasterLayerOf | VectorLayer | Extract<Layer, { type: 'adjustment' }> | null {
+    const layer = this.doc?.activeLayer;
+    if (!layer || layer.type === 'group') {
+      this.notice('Select a layer (groups get masks in a later version).');
+      return null;
+    }
+    return layer;
+  }
+
+  private activeRaster(): RasterLayerOf | null {
+    const layer = this.doc?.activeLayer;
+    if (!layer || layer.type !== 'raster') {
+      this.notice('Select a layer (groups get masks in a later version).');
+      return null;
+    }
+    return layer;
+  }
+
+  /** Layer › Layer Mask › Reveal All / Hide All / Reveal Selection / Hide Selection. Painting then edits it. */
+  addLayerMask(kind: 'reveal' | 'hide' | 'revealSelection' | 'hideSelection'): void {
+    const doc = this.doc;
+    const layer = this.activeMasked();
+    if (!doc || !layer || this.busy) return;
+    if (layer.mask) return this.notice('This layer already has a mask.');
+    if (layer.locks.all) return this.notice('This layer is locked.');
+    const sel = doc.selection;
+    const fromSelection = kind === 'revealSelection' || kind === 'hideSelection';
+    if (fromSelection && !sel) return this.notice('Make a selection first.');
+    let grid = new TileGrid();
+    let background: 0 | 255 = kind === 'hide' ? 0 : 255;
+    if (sel && fromSelection) {
+      background = kind === 'revealSelection' ? 0 : 255;
+      grid = maskGridOf(kind === 'revealSelection' ? sel : sel.invert(), doc, background);
+    }
+    const label = {
+      reveal: 'Reveal All',
+      hide: 'Hide All',
+      revealSelection: 'Reveal Selection',
+      hideSelection: 'Hide Selection',
+    }[kind];
+    this.exec(new SetLayerMaskCommand(label, layer.id, { grid, background, enabled: true, linked: true }));
+    this.editingMask = true;
+    this.changed();
+  }
+
+  // ---- adjustment layers (FR-ADJ-01) ------------------------------------------------------------
+
+  /**
+   * Layer › New Adjustment Layer: above the active layer, with Photoshop's defaults. Its mask reveals
+   * everything, or only the selection when there is one (docs/03 §5.2).
+   */
+  addAdjustmentLayer(kind: AdjustmentKind): void {
+    const doc = this.doc;
+    if (!doc || this.busy) return;
+    const { parentId, index } = this.insertionPoint();
+    const sel = doc.selection;
+    const mask = sel
+      ? { grid: maskGridOf(sel, doc, 0), background: 0 as const, enabled: true, linked: true }
+      : { grid: new TileGrid(), background: 255 as const, enabled: true, linked: true };
+    const layer = createAdjustmentLayer(this.nextName(ADJUSTMENT_LABELS[kind]), defaultAdjustment(kind), {
+      mask,
+    });
+    this.exec(new AddLayerCommand(layer, index, parentId, `New ${ADJUSTMENT_LABELS[kind]} Layer`));
+  }
+
+  /** Properties panel: new settings for an adjustment layer; `coalesce` while a control is dragged. */
+  setAdjustment(id: string, adjustment: Adjustment, { coalesce = false } = {}): void {
+    const doc = this.doc;
+    if (!doc?.has(id) || doc.layer(id).type !== 'adjustment') return;
+    if (doc.layer(id).locks.all) return this.notice('This layer is locked.');
+    this.pendingAdjustTimes.push(performance.now());
+    this.exec(new SetAdjustmentCommand(id, adjustment), { coalesce });
+  }
+
+  /** The end of a drag on an adjustment control: the next change is a new undo step. */
+  endAdjustmentEdit(): void {
+    this.history?.endCoalesce();
+  }
+
+  /** The active layer's adjustment (for the Properties panel), if it is an adjustment layer. */
+  get activeAdjustment(): { id: string; adjustment: Adjustment } | null {
+    const l = this.doc?.activeLayer;
+    return l?.type === 'adjustment' ? { id: l.id, adjustment: l.adjustment } : null;
+  }
+
+  // ---- destructive adjustments (Image › Adjustments, FR-ADJ-01) ---------------------------------
+
+  /** Why the active layer cannot be adjusted directly, or null. */
+  private adjustBlocker(): string | null {
+    const layer = this.doc!.activeLayer;
+    if (layer.type === 'group') return 'Select a layer to adjust (groups have no pixels).';
+    if (layer.type === 'adjustment') return 'This is an adjustment layer: change it in the Properties panel.';
+    if (this.editingMask && layer.mask)
+      return 'Adjusting a mask is not supported yet. Click the layer’s thumbnail.';
+    if (isVector(layer)) return rasterizeFirst(layer);
+    if (layer.locks.all || layer.locks.pixels) return 'This layer is locked.';
+    if (!layer.visible) return 'This layer is hidden. Show it to adjust it.';
+    return null;
+  }
+
+  /**
+   * Image › Adjustments › …: opens `kind` for the active layer with its defaults, previewed live within the
+   * selection. The dialog then calls setAdjusting, and commitAdjustment or cancelAdjustment.
+   */
+  beginAdjustment(kind: AdjustmentKind): void {
+    const doc = this.doc;
+    if (!doc || this.adjusting) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const blocker = this.adjustBlocker();
+    if (blocker) return this.notice(blocker);
+    const sel = doc.selection;
+    this.adjusting = {
+      layerId: doc.activeLayerId,
+      adjustment: defaultAdjustment(kind),
+      preview: true,
+      mask: sel ? { grid: maskGridOf(sel, doc, 0), background: 0, enabled: true, linked: true } : null,
+    };
+    this.refreshAdjustPreview();
+    this.changed();
+  }
+
+  /** The dialog's settings changed. */
+  setAdjusting(adjustment: Adjustment): void {
+    if (!this.adjusting || this.adjusting.adjustment.kind !== adjustment.kind) return;
+    this.adjusting = { ...this.adjusting, adjustment };
+    this.pendingAdjustTimes.push(performance.now());
+    this.refreshAdjustPreview();
+    this.changed();
+  }
+
+  /** The dialog's Preview checkbox: off shows the layer as it is. */
+  setAdjustingPreview(preview: boolean): void {
+    if (!this.adjusting) return;
+    this.adjusting = { ...this.adjusting, preview };
+    this.refreshAdjustPreview();
+    this.changed();
+  }
+
+  cancelAdjustment(): void {
+    if (!this.adjusting) return;
+    this.adjusting = null;
+    this.adjustPreview = null;
+    this.changed();
+  }
+
+  /** OK: the adjusted pixels replace the layer's, in the ops worker, as one undo step. */
+  async commitAdjustment(): Promise<void> {
+    const a = this.adjusting;
+    if (!a) return;
+    this.adjusting = null;
+    await this.applyAdjustment(a.layerId, a.adjustment, a.mask);
+  }
+
+  /** Applies an adjustment without a dialog (Image › Adjustments › Invert, Ctrl+I). */
+  applyAdjustmentNow(adjustment: Adjustment): void {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const blocker = this.adjustBlocker();
+    if (blocker) return this.notice(blocker);
+    const sel = doc.selection;
+    const mask = sel
+      ? { grid: maskGridOf(sel, doc, 0), background: 0 as const, enabled: true, linked: true }
+      : null;
+    void this.applyAdjustment(doc.activeLayerId, adjustment, mask);
+  }
+
+  private async applyAdjustment(
+    layerId: string,
+    adjustment: Adjustment,
+    mask: RasterLayerOf['mask'],
+    label = ADJUSTMENT_LABELS[adjustment.kind],
+  ): Promise<void> {
+    const doc = this.doc;
+    if (!doc || !doc.has(layerId) || isNeutral(adjustment)) {
+      this.adjustPreview = null;
+      return this.changed();
+    }
+    // The preview stays on the canvas until the job's pixels replace it.
+    this.adjustPreview = this.adjustedDocument(doc, layerId, adjustment, mask);
+    const selection = doc.selection
+      ? [...doc.selection.entries()].map(([k, t]): [TileKey, Uint8Array] => [
+          k,
+          new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength),
+        ])
+      : null;
+    const job: OpsJob = {
+      op: 'adjust',
+      layer: fromGrid(layerId, doc.raster(layerId).tiles),
+      adjustment,
+      selection,
+    };
+    try {
+      await this.runJob(label, job, (grids) => replaceLayers(label, grids));
+    } finally {
+      this.adjustPreview = null;
+      this.changed();
+    }
+  }
+
+  private refreshAdjustPreview(): void {
+    const a = this.adjusting;
+    const doc = this.doc;
+    this.adjustPreview =
+      a && doc && a.preview ? this.adjustedDocument(doc, a.layerId, a.adjustment, a.mask) : null;
+  }
+
+  /**
+   * The document with `layerId` adjusted, for the preview only: the layer becomes an isolated group of
+   * itself and an adjustment layer masked by the selection, carrying its blend mode and opacity. An
+   * adjustment keeps alpha, so this shows exactly what adjusting the pixels gives.
+   */
+  private adjustedDocument(
+    doc: Document,
+    layerId: string,
+    adjustment: Adjustment,
+    mask: RasterLayerOf['mask'],
+  ): Document {
+    const adj = createAdjustmentLayer('preview', adjustment, { id: '#adjust-preview', mask });
+    const swap = (list: readonly Layer[]): Layer[] =>
+      list.map((l): Layer => {
+        if (l.type === 'group') return { ...l, children: swap(l.children) };
+        if (l.id !== layerId) return l;
+        return createGroupLayer(
+          l.name,
+          [{ ...l, blendMode: 'normal', opacity: 1, clipped: false } as Layer, adj],
+          {
+            id: `${l.id}#adjust`,
+            visible: l.visible,
+            opacity: l.opacity,
+            blendMode: l.blendMode,
+            passThrough: false,
+          },
+        );
+      });
+    const preview = new Document(doc.width, doc.height, swap(doc.layers));
+    preview.selection = doc.selection;
+    return preview;
+  }
+
+  // ---- rulers, guides and snapping (FR-NAV-04) -----------------------------------------------------
+
+  /** View › Rulers (Ctrl+R), Guides (Ctrl+;), Lock Guides (Ctrl+Alt+;), Snap (Ctrl+Shift+;). */
+  toggleView(flag: 'rulers' | 'guides' | 'guidesLocked' | 'snap' | 'grid'): void {
+    this.viewFlags = { ...this.viewFlags, [flag]: !this.viewFlags[flag] };
+    this.changed();
+  }
+
+  /** Preferences › grid spacing and subdivisions. */
+  setGrid(spacing: number, subdivisions: number): void {
+    this.grid = { spacing: Math.max(2, spacing), subdivisions: Math.max(1, subdivisions) };
+  }
+
+  /** What drags snap to: guides, canvas, layer edges, and the grid's lines when it is shown. */
+  private snapTargetsFor(exclude?: ReadonlySet<string>): SnapTargets {
+    const doc = this.doc!;
+    const t = snapTargets(doc, exclude);
+    if (!this.viewFlags.grid) return t;
+    const step = this.grid.spacing / this.grid.subdivisions;
+    for (let x = step; x < doc.width; x += step) t.x.push(Math.round(x));
+    for (let y = step; y < doc.height; y += step) t.y.push(Math.round(y));
+    return t;
+  }
+
+  /**
+   * The composite as a small image (the Navigator, FR-NAV-05), cached until the document changes.
+   */
+  documentThumbnail(maxSide: number): { width: number; height: number; rgba: Uint8ClampedArray } | null {
+    const doc = this.doc;
+    if (!doc) return null;
+    const key = `doc|${this.docId}|${this.version}|${maxSide}`;
+    const cached = this.thumbs.get(key);
+    if (cached) return cached;
+    const thumb = flattenPreview(liveLayers(doc.layers), doc.width, doc.height, maxSide);
+    if (this.thumbs.size > 500) this.thumbs.clear();
+    this.thumbs.set(key, thumb);
+    return thumb;
+  }
+
+  private setGuides(label: string, guides: { horizontal: number[]; vertical: number[] }): void {
+    this.exec(new SetGuidesCommand(label, guides));
+  }
+
+  /** View › New Guide…: at `position` document px (one undo step). */
+  addGuide(orientation: GuideOrientation, position: number): void {
+    const doc = this.doc;
+    if (!doc || !Number.isFinite(position)) return;
+    const g = doc.meta.guides;
+    this.setGuides('New Guide', { ...g, [orientation]: [...g[orientation], Math.round(position)] });
+  }
+
+  /** View › Clear Guides. */
+  clearGuides(): void {
+    const g = this.doc?.meta.guides;
+    if (!g || g.horizontal.length + g.vertical.length === 0) return;
+    this.setGuides('Clear Guides', { horizontal: [], vertical: [] });
+  }
+
+  /** The guide within reach of a document point, for the Move tool (shown and unlocked guides only). */
+  private guideAt(p: { x: number; y: number }): { orientation: GuideOrientation; index: number } | null {
+    const doc = this.doc;
+    if (!doc || !this.viewFlags.guides || this.viewFlags.guidesLocked) return null;
+    const reach = GUIDE_GRAB_PX / this.viewport.zoom;
+    const v = doc.meta.guides.vertical.findIndex((x) => Math.abs(x - p.x) <= reach);
+    if (v >= 0) return { orientation: 'vertical', index: v };
+    const h = doc.meta.guides.horizontal.findIndex((y) => Math.abs(y - p.y) <= reach);
+    return h >= 0 ? { orientation: 'horizontal', index: h } : null;
+  }
+
+  /** Guides snap to the canvas edges and centre and to layer edges (not to other guides). */
+  private guideSnapTargets(): SnapTargets | null {
+    const doc = this.doc;
+    if (!doc || !this.viewFlags.snap) return null;
+    const t = this.snapTargetsFor();
+    const g = doc.meta.guides;
+    return {
+      x: t.x.filter((x) => !g.vertical.includes(x)),
+      y: t.y.filter((y) => !g.horizontal.includes(y)),
+    };
+  }
+
+  /** A ruler was pressed: a new guide follows the pointer until it is released (dragGuideTo / endGuideDrag). */
+  beginGuideFromRuler(orientation: GuideOrientation): void {
+    if (!this.doc || this.busy) return;
+    if (this.viewFlags.guidesLocked) return this.notice('Guides are locked (View › Lock Guides).');
+    if (!this.viewFlags.guides) this.viewFlags = { ...this.viewFlags, guides: true };
+    this.guideDrag = {
+      orientation,
+      index: null,
+      position: Number.NaN,
+      pointerId: null,
+      targets: this.guideSnapTargets(),
+    };
+    this.changed();
+  }
+
+  /** The dragged guide follows the pointer (client px), snapped to whole pixels and nearby targets. */
+  dragGuideTo(clientX: number, clientY: number): void {
+    const d = this.guideDrag;
+    if (!d) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const [x, y] = this.viewport.screenToDoc(clientX - rect.left, clientY - rect.top);
+    let position = d.orientation === 'vertical' ? x : y;
+    if (d.targets) {
+      const targets = d.orientation === 'vertical' ? d.targets.x : d.targets.y;
+      position += snapOffset([position], targets, SNAP_PX / this.viewport.zoom).offset;
+    }
+    const inside = d.orientation === 'vertical' ? clientY >= rect.top : clientX >= rect.left;
+    this.guideDrag = { ...d, position: inside ? Math.round(position) : Number.NaN };
+    this.changed();
+  }
+
+  /**
+   * The drag ends: a new guide is added where it was released over the canvas; a moved one goes there, or is
+   * removed when dropped outside the canvas (back on a ruler), as in Photoshop.
+   */
+  endGuideDrag(): void {
+    const d = this.guideDrag;
+    const doc = this.doc;
+    this.guideDrag = null;
+    if (!d || !doc) return this.changed();
+    const size = d.orientation === 'vertical' ? doc.width : doc.height;
+    const onCanvas = Number.isFinite(d.position) && d.position >= 0 && d.position <= size;
+    const g = doc.meta.guides;
+    const list = [...g[d.orientation]];
+    if (d.index === null) {
+      if (onCanvas) this.setGuides('New Guide', { ...g, [d.orientation]: [...list, d.position] });
+      else this.changed();
+      return;
+    }
+    if (!onCanvas) {
+      list.splice(d.index, 1);
+      this.setGuides('Delete Guide', { ...g, [d.orientation]: list });
+    } else if (list[d.index] !== d.position) {
+      list[d.index] = d.position;
+      this.setGuides('Move Guide', { ...g, [d.orientation]: list });
+    } else this.changed();
+  }
+
+  // ---- filters (FR-FLT-01) -------------------------------------------------------------------------
+
+  /**
+   * Filter › …: opens `kind` with its defaults for the active layer (within the selection), previewed on
+   * the tiles in view. Filters without settings (Sharpen) apply at once.
+   */
+  beginFilter(kind: FilterKind): void {
+    const doc = this.doc;
+    if (!doc || this.filtering) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const blocker = this.adjustBlocker();
+    if (blocker) return this.notice(blocker);
+    if (!hasSettings(kind)) return void this.applyFilterNow(defaultFilter(kind));
+    this.filtering = {
+      layerId: doc.activeLayerId,
+      filter: defaultFilter(kind),
+      preview: true,
+      seq: 0,
+      running: false,
+      timer: 0,
+    };
+    this.scheduleFilterPreview();
+  }
+
+  /** The dialog's settings changed. */
+  setFilter(filter: Filter): void {
+    const f = this.filtering;
+    if (!f || f.filter.kind !== filter.kind) return;
+    f.filter = filter;
+    f.seq++;
+    this.scheduleFilterPreview();
+  }
+
+  /** The dialog's Preview checkbox. */
+  setFilterPreview(preview: boolean): void {
+    const f = this.filtering;
+    if (!f) return;
+    f.preview = preview;
+    f.seq++;
+    if (preview) return this.scheduleFilterPreview();
+    this.filterPreview = null;
+    this.changed();
+  }
+
+  cancelFilter(): void {
+    if (!this.filtering) return;
+    window.clearTimeout(this.filtering.timer);
+    this.filtering = null;
+    this.filterPreview = null;
+    this.changed();
+  }
+
+  /** OK: the whole layer (within the selection) in the ops worker, as one undo step. */
+  async commitFilter(): Promise<void> {
+    const f = this.filtering;
+    if (!f) return;
+    window.clearTimeout(f.timer);
+    this.filtering = null;
+    await this.runFilterJob(f.layerId, f.filter);
+  }
+
+  /** Applies a filter without a dialog (Sharpen; Filter › Last Filter). */
+  async applyFilterNow(filter: Filter): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const blocker = this.adjustBlocker();
+    if (blocker) return this.notice(blocker);
+    await this.runFilterJob(doc.activeLayerId, filter);
+  }
+
+  /** Filter › Last Filter (Ctrl+Alt+F): the last filter again, with the same settings. */
+  repeatLastFilter(): void {
+    if (this.lastFilter) void this.applyFilterNow(this.lastFilter);
+  }
+
+  private filterJob(layerId: string, filter: Filter, keys: TileKey[] | null): OpsJob {
+    const layer = this.doc!.raster(layerId);
+    return {
+      op: 'filter',
+      layer: fromGrid(layerId, layer.tiles),
+      filter,
+      size: this.size(),
+      selection: this.selectionTiles(),
+      keys,
+      preserveAlpha: layer.locks.transparency,
+    };
+  }
+
+  /** The layer's grid with a filter job's result applied (empty tiles = now transparent). */
+  private filtered(layerId: string, result: LayerTiles[]): TileGrid {
+    const grid = new TileGrid();
+    for (const [k, t] of this.doc!.raster(layerId).tiles.entries()) grid.set(k, t);
+    for (const [k, bytes] of result[0]?.tiles ?? []) {
+      if (bytes.length === 0) grid.set(k, undefined);
+      else grid.set(k, createTile(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength)));
+    }
+    return grid;
+  }
+
+  private async runFilterJob(layerId: string, filter: Filter): Promise<void> {
+    const doc = this.doc!;
+    const label = FILTER_LABELS[filter.kind];
+    this.lastFilter = filter;
+    try {
+      await this.runJobFor(label, this.filterJob(layerId, filter, null), (result) => {
+        this.exec(replaceLayers(label, new Map([[layerId, this.filtered(layerId, result)]])));
+      });
+    } finally {
+      if (this.doc === doc) this.filterPreview = null;
+      this.changed();
+    }
+  }
+
+  /** Recomputes the preview shortly after the last change, one job at a time, for the tiles in view. */
+  private scheduleFilterPreview(): void {
+    const f = this.filtering;
+    if (!f) return;
+    window.clearTimeout(f.timer);
+    f.timer = window.setTimeout(() => {
+      f.timer = 0;
+      void this.runFilterPreview();
+    }, 120);
+    this.changed();
+  }
+
+  private async runFilterPreview(): Promise<void> {
+    const f = this.filtering;
+    const doc = this.doc;
+    if (!f || !doc || !f.preview) return;
+    if (f.running) return; // the running job starts the next one when it ends
+    f.running = true;
+    const seq = f.seq;
+    const { width, height } = this.cssSize();
+    const view = this.viewport.visibleDocRect(width, height);
+    const keys = tileKeysInRect(
+      Math.max(0, Math.floor(view.x0)),
+      Math.max(0, Math.floor(view.y0)),
+      Math.min(doc.width, Math.ceil(view.x1)),
+      Math.min(doc.height, Math.ceil(view.y1)),
+    );
+    const run = this.options.runOps ?? ((j: OpsJob) => Promise.resolve(runOpsJob(j)));
+    try {
+      const result = await run(this.filterJob(f.layerId, f.filter, keys), () => undefined);
+      if (this.filtering === f && this.doc === doc && f.seq === seq && f.preview)
+        this.filterPreview = withLayerTiles(doc, f.layerId, this.filtered(f.layerId, result));
+    } catch (err) {
+      this.notice(err instanceof Error ? err.message : 'The preview failed.');
+    } finally {
+      f.running = false;
+      if (this.filtering === f && f.seq !== seq) void this.runFilterPreview();
+      this.changed();
+    }
+  }
+
+  // ---- histograms and Auto (FR-ADJ-02/03) -----------------------------------------------------------
+
+  /** The selection as one-byte tiles for a job, or null. */
+  private selectionTiles(): Array<[TileKey, Uint8Array]> | null {
+    const sel = this.doc?.selection;
+    return sel
+      ? [...sel.entries()].map(([k, t]): [TileKey, Uint8Array] => [
+          k,
+          new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength),
+        ])
+      : null;
+  }
+
+  /** What a histogram measures: the image as shown, the active layer alone, or what is below a layer. */
+  private histogramLayers(source: HistogramSource): DocSnapshot['layers'] | null {
+    const doc = this.doc!;
+    if (source === 'image') return toSnapshot(doc).layers;
+    if (source === 'layer') {
+      const active = doc.activeLayer;
+      // An adjustment layer has no pixels of its own: measure what it adjusts.
+      if (active.type === 'adjustment') return this.histogramLayers({ below: active.id });
+      const plain = {
+        ...layerToSnapshot(active),
+        visible: true,
+        opacity: 1,
+        fillOpacity: 1,
+        blendMode: 'normal' as const,
+      };
+      return [plain.type === 'group' ? { ...plain, passThrough: false } : plain];
+    }
+    const below = (list: readonly Layer[]): Layer[] | null => {
+      for (let i = 0; i < list.length; i++) {
+        const l = list[i]!;
+        if (l.id === source.below) return list.slice(0, i);
+        if (l.type === 'group') {
+          const inner = below(l.children);
+          if (inner) return [...list.slice(0, i), { ...l, children: inner }];
+        }
+      }
+      return null;
+    };
+    const kept = below(doc.layers);
+    return kept ? kept.map(layerToSnapshot) : null;
+  }
+
+  /**
+   * The Histogram panel's and Levels' data (FR-ADJ-03), within the selection, computed in the ops worker
+   * without blocking editing. Null when there is no document or it changed meanwhile.
+   */
+  async histogram(source: HistogramSource): Promise<Histogram | null> {
+    const doc = this.doc;
+    if (!doc) return null;
+    const version = this.version;
+    const layers = this.histogramLayers(source);
+    if (!layers) return null;
+    const run = this.options.runOps ?? ((j: OpsJob) => Promise.resolve(runOpsJob(j)));
+    try {
+      const [result] = await run(
+        { op: 'histogram', layers, size: this.size(), selection: this.selectionTiles() },
+        () => undefined,
+      );
+      if (this.doc !== doc || this.version !== version || !result?.tiles[0]) return null;
+      return unpackHistogram(result.tiles[0][1]);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Image › Auto Tone / Auto Contrast / Auto Color (FR-ADJ-02): Levels computed from the active layer's
+   * histogram (within the selection) and applied to its pixels, as one step.
+   */
+  async autoAdjust(mode: 'tone' | 'contrast' | 'color'): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const blocker = this.adjustBlocker();
+    if (blocker) return this.notice(blocker);
+    const label = { tone: 'Auto Tone', contrast: 'Auto Contrast', color: 'Auto Color' }[mode];
+    const id = doc.activeLayerId;
+    const h = await this.histogram('layer');
+    if (!h || this.doc !== doc || doc.activeLayerId !== id) return;
+    if (h.count === 0) return this.notice('There are no pixels to adjust.');
+    const sel = doc.selection;
+    const mask = sel
+      ? { grid: maskGridOf(sel, doc, 0), background: 0 as const, enabled: true, linked: true }
+      : null;
+    await this.applyAdjustment(id, autoLevels(h, mode), mask, label);
+  }
+
+  /** Levels' Auto button: per-channel levels for what an adjustment layer or the open dialog adjusts. */
+  async autoLevels(): Promise<AdjustmentOf<'levels'> | null> {
+    const h = await this.histogram('layer');
+    return h && h.count > 0 ? autoLevels(h, 'tone') : null;
+  }
+
+  /** Layer › Layer Mask › Delete. */
+  deleteLayerMask(): void {
+    const layer = this.activeMasked();
+    if (!layer?.mask || this.busy) return;
+    this.exec(new SetLayerMaskCommand('Delete Layer Mask', layer.id, null));
+    this.editingMask = false;
+  }
+
+  /** Layer › Layer Mask › Apply: the mask is baked into the pixels' alpha, then removed (one step). */
+  applyLayerMask(): void {
+    if (this.doc && isVector(this.doc.activeLayer)) return this.notice(rasterizeFirst(this.doc.activeLayer));
+    const layer = this.activeRaster();
+    const mask = layer?.mask;
+    if (!layer || !mask || this.busy) return;
+    if (layer.locks.all || layer.locks.pixels) return this.notice('This layer is locked.');
+    const before = new Map<TileKey, Tile | undefined>();
+    const after = new Map<TileKey, Tile | undefined>();
+    for (const [key, tile] of layer.tiles.entries()) {
+      const m = mask.grid.get(key);
+      if (!m && mask.background === 255) continue;
+      const data = new Uint8ClampedArray(tile.data);
+      for (let p = 3; p < data.length; p += 4)
+        data[p] = Math.round((data[p]! * (m ? m.data[p]! : mask.background)) / 255);
+      before.set(key, tile);
+      after.set(key, data.some((v, i) => i % 4 === 3 && v !== 0) ? createTile(data) : undefined);
+    }
+    this.exec(new ApplyLayerMaskCommand(layer.id, mask, before, after));
+    this.editingMask = false;
+  }
+
+  /** Layer › Layer Mask › Disable / Enable (Shift-click the mask thumbnail). */
+  setLayerMaskEnabled(enabled: boolean): void {
+    const layer = this.activeMasked();
+    if (!layer?.mask || layer.mask.enabled === enabled) return;
+    const label = enabled ? 'Enable Layer Mask' : 'Disable Layer Mask';
+    this.exec(new SetLayerMaskCommand(label, layer.id, { ...layer.mask, enabled }));
+  }
+
+  /** The chain between the thumbnails: a linked mask moves with the layer. */
+  setLayerMaskLinked(linked: boolean): void {
+    const layer = this.activeMasked();
+    if (!layer?.mask || layer.mask.linked === linked) return;
+    const label = linked ? 'Link Layer Mask' : 'Unlink Layer Mask';
+    this.exec(new SetLayerMaskCommand(label, layer.id, { ...layer.mask, linked }));
+  }
+
+  /**
+   * Layer › Create / Release Clipping Mask (Ctrl+Alt+G; FR-LAY-05): the active layer shows only where the
+   * layer below it has pixels. The bottom layer of a group or of the document has nothing to clip to.
+   */
+  setClipped(clipped: boolean): void {
+    const doc = this.doc;
+    const layer = doc?.activeLayer;
+    if (!doc || !layer || this.busy) return;
+    if (layer.type === 'group') return this.notice('Groups cannot be clipped yet.');
+    if (layer.clipped === clipped) return;
+    if (clipped && doc.locate(layer.id).index === 0)
+      return this.notice('There is no layer below to clip to.');
+    this.exec(new SetLayerPropsCommand(layer.id, { clipped }));
+  }
+
+  /** Ctrl+Alt+G toggles the clipping mask. */
+  toggleClipped(): void {
+    const layer = this.doc?.activeLayer;
+    if (layer) this.setClipped(!layer.clipped);
+  }
+
+  /** Layer › Layer Mask › Disable / Enable, Unlink / Link: flips the active layer's mask flag. */
+  toggleLayerMask(flag: 'enabled' | 'linked'): void {
+    const active = this.doc?.activeLayer;
+    const mask = active && active.type !== 'group' ? active.mask : null;
+    if (!mask) return this.notice('This layer has no mask.');
+    if (flag === 'enabled') this.setLayerMaskEnabled(!mask.enabled);
+    else this.setLayerMaskLinked(!mask.linked);
+  }
+
+  /** Invert on a mask (Ctrl+I while the mask is edited). */
+  invertLayerMask(): void {
+    const layer = this.activeMasked();
+    const mask = layer?.mask;
+    if (!layer || !mask || this.busy) return;
+    const grid = new TileGrid();
+    for (const [key, t] of mask.grid.entries()) {
+      const data = new Uint8ClampedArray(TILE_BYTES);
+      for (let p = 3; p < data.length; p += 4) data[p] = 255 - t.data[p]!;
+      grid.set(key, createTile(data));
+    }
+    const background = mask.background === 255 ? 0 : 255;
+    this.exec(new SetLayerMaskCommand('Invert Layer Mask', layer.id, { ...mask, grid, background }));
+  }
+
+  /** Clicking a layer's mask or pixel thumbnail chooses what painting edits. */
+  editLayerMask(onMask: boolean): void {
+    const layer = this.doc?.activeLayer;
+    this.editingMask = onMask && layer !== undefined && hasPixels(layer) && Boolean(layer.mask);
+    this.changed();
+  }
+
+  // ---- selection (FR-SEL-01..06) ---------------------------------------------------------------
+
+  private selectionState(): EditorSnapshot['selection'] {
+    const mask = this.doc?.selection;
+    if (!mask) return null;
+    if (this.outline?.mask !== mask) this.outline = { mask, path: selectionOutline(mask) };
+    return { outline: this.outline.path, bounds: mask.bounds()! };
+  }
+
+  private marqueeState(): EditorSnapshot['marquee'] {
+    const d = this.marqueeDrag;
+    if (!d) return null;
+    return { shape: d.shape, rect: marqueeRect(d, this.toolOptions.marquee) };
+  }
+
+  /** True when something is selected (Delete, Copy and painting then act on it only). */
+  get hasSelection(): boolean {
+    return Boolean(this.doc?.selection);
+  }
+
+  /** The selection mask, for workers and the clipboard (null = everything). */
+  get selectionMask(): Mask | null {
+    return this.doc?.selection ?? null;
+  }
+
+  private setSelection(mask: Mask | null, label: string): void {
+    const doc = this.doc;
+    if (!doc || this.busy) return;
+    const next = mask && !mask.isEmpty ? mask : null;
+    if (next === doc.selection) return;
+    if (doc.selection && !next) this.lastSelection.set(doc, doc.selection);
+    this.exec(new SetSelectionCommand(label, next));
+  }
+
+  /** Select › All (Ctrl+A). */
+  selectAll(): void {
+    if (this.doc) this.setSelection(Mask.all(this.doc.width, this.doc.height), 'Select All');
+  }
+
+  /** Select › Deselect (Ctrl+D). */
+  deselect(): void {
+    if (this.doc?.selection) this.setSelection(null, 'Deselect');
+  }
+
+  /** Select › Reselect (Ctrl+Shift+D): the selection the last Deselect removed. */
+  reselect(): void {
+    const doc = this.doc;
+    const last = doc && this.lastSelection.get(doc);
+    if (!doc || !last || doc.selection) return;
+    // A canvas change since then makes the old mask meaningless.
+    if (last.width !== doc.width || last.height !== doc.height) {
+      this.lastSelection.delete(doc);
+      return;
+    }
+    this.setSelection(last, 'Reselect');
+  }
+
+  /** Image › Crop: the canvas becomes the selection's bounds (and the selection is dropped, FR-TRF-01). */
+  cropToSelection(): void {
+    const b = this.doc?.selection?.bounds();
+    if (!this.doc || !b) return this.notice('Make a selection to crop to.');
+    this.crop(
+      { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0 },
+      this.toolOptions.crop.deletePixels,
+    );
+  }
+
+  /** Select › Inverse (Ctrl+Shift+I). With no selection, everything becomes selected. */
+  invertSelection(): void {
+    const doc = this.doc;
+    if (!doc) return;
+    const current = doc.selection ?? Mask.empty(doc.width, doc.height);
+    this.setSelection(current.invert(), 'Inverse');
+  }
+
+  /**
+   * Edit › Clear (Delete / Backspace): removes the selected pixels from the active layer, in proportion to
+   * their coverage. Without a selection nothing happens (Photoshop deletes the layer's content only from a
+   * selection too).
+   */
+  clearSelection(): void {
+    const doc = this.doc;
+    const mask = doc?.selection;
+    if (!doc || !mask || this.busy) return;
+    const layer = doc.activeLayer;
+    if (isVector(layer)) return this.notice(rasterizeFirst(layer));
+    if (layer.type !== 'raster')
+      return this.notice(
+        `Select a layer to clear (${layer.type === 'group' ? 'groups' : 'adjustment layers'} have no pixels).`,
+      );
+    if (layer.locks.all || layer.locks.pixels) return this.notice('This layer is locked.');
+    if (layer.locks.transparency) return this.notice('This layer’s transparency is locked.');
+    const before = new Map<TileKey, Tile | undefined>();
+    const after = new Map<TileKey, Tile | undefined>();
+    for (const [key, m] of mask.entries()) {
+      const old = layer.tiles.get(key);
+      if (!old) continue;
+      let next: Tile | undefined;
+      if (m.full) next = undefined;
+      else {
+        const data = new Uint8ClampedArray(old.data);
+        let any = false;
+        for (let i = 0; i < TILE_SIZE * TILE_SIZE; i++) {
+          const k = m.data[i]!;
+          if (k === 0) continue;
+          const a = i * 4 + 3;
+          data[a] = Math.round((data[a]! * (255 - k)) / 255);
+          any = true;
+        }
+        if (!any) continue;
+        next = data.some((v, i) => i % 4 === 3 && v !== 0) ? createTile(data) : undefined;
+      }
+      before.set(key, old);
+      after.set(key, next);
+    }
+    if (after.size) this.exec(new PaintTilesCommand('Clear', layer.id, before, after));
+  }
+
+  /**
+   * Magic Wand click (FR-SEL-03): runs in the ops worker on the active layer (or the composite of all layers)
+   * and applies the region in the mode chosen at the click (Shift add, Alt subtract, both intersect).
+   */
+  private async magicWand(e: PointerEvent): Promise<void> {
+    const doc = this.doc;
+    if (!doc || this.busy) return;
+    const p = this.docPoint(e);
+    const o = this.toolOptions.wand;
+    const op = dragMode(o.mode, e.shiftKey, e.altKey);
+    const active = doc.activeLayer;
+    if (!o.sampleAll && !hasPixels(active))
+      return this.notice('Select a layer to sample, or turn on "Sample all layers".');
+    // The active layer alone counts as itself (opaque, Normal, visible); all layers as the canvas shows them.
+    const layers = o.sampleAll
+      ? toSnapshot(doc).layers
+      : [
+          {
+            ...layerToSnapshot(active),
+            visible: true,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal' as const,
+          },
+        ];
+    const { tolerance, contiguous, antiAlias } = o;
+    await this.runSelectionJob(
+      'Magic Wand',
+      {
+        op: 'wand',
+        layers,
+        size: { width: doc.width, height: doc.height },
+        seed: { x: p.x, y: p.y },
+        options: { tolerance, contiguous, antiAlias },
+      },
+      op,
+    );
+  }
+
+  /**
+   * Paint Bucket click (G; FR-PNT-03): the foreground colour poured into the region the Magic Wand would
+   * select there (in the ops worker), within the selection, as one history step. A click outside the
+   * selection fills nothing, as in Photoshop.
+   */
+  private async paintBucket(e: PointerEvent): Promise<void> {
+    const doc = this.doc;
+    if (!doc || this.busy) return;
+    const blocker = this.fillBlocker('Paint Bucket');
+    if (blocker) return this.notice(blocker);
+    const layer = doc.raster(doc.activeLayerId);
+    const p = this.docPoint(e);
+    const [x, y] = [Math.floor(p.x), Math.floor(p.y)];
+    if (x < 0 || y < 0 || x >= doc.width || y >= doc.height) return;
+    if (doc.selection && doc.selection.value(x, y) === 0) return;
+    const o = this.toolOptions.bucket;
+    const sample = o.sampleAll
+      ? toSnapshot(doc).layers
+      : [
+          {
+            ...layerToSnapshot(layer),
+            visible: true,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal' as const,
+          },
+        ];
+    const selection = doc.selection
+      ? [...doc.selection.entries()].map(([k, t]): [TileKey, Uint8Array] => [
+          k,
+          new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength),
+        ])
+      : null;
+    const color = this.colors.foreground;
+    await this.runJobFor(
+      'Paint Bucket',
+      {
+        op: 'fill',
+        layer: fromGrid(layer.id, layer.tiles),
+        sample,
+        size: { width: doc.width, height: doc.height },
+        seed: { x, y },
+        options: { tolerance: o.tolerance, contiguous: o.contiguous, antiAlias: o.antiAlias },
+        color: [color[0], color[1], color[2]],
+        selection,
+        preserveAlpha: layer.locks.transparency,
+      },
+      ([result]) => {
+        if (result?.tiles.length) this.addRecent(color);
+        this.commitPaintedTiles('Paint Bucket', layer.id, result?.tiles ?? []);
+      },
+    );
+  }
+
+  /** Why the active layer cannot take paint from the bucket or the gradient, or null. */
+  private fillBlocker(tool: string): string | null {
+    const layer = this.doc!.activeLayer;
+    if (isVector(layer)) return rasterizeFirst(layer);
+    if (layer.type !== 'raster')
+      return `Select a layer to paint on (${layer.type === 'group' ? 'groups' : 'adjustment layers'} have no pixels).`;
+    if (this.editingMask) return `The ${tool} paints pixels. Click the layer thumbnail to edit them.`;
+    if (layer.locks.all || layer.locks.pixels) return 'This layer is locked.';
+    return null;
+  }
+
+  /** Gradient (G; FR-PNT-04): drag from where it starts to where it ends; Shift keeps 45° steps. */
+  private beginGradient(e: PointerEvent): void {
+    const doc = this.doc;
+    if (!doc || this.busy) return;
+    const blocker = this.fillBlocker('Gradient');
+    if (blocker) return this.notice(blocker);
+    const p = this.docPoint(e);
+    this.gradientDrag = { pointerId: e.pointerId, start: { x: p.x, y: p.y }, end: { x: p.x, y: p.y } };
+    this.changed();
+  }
+
+  private moveGradient(e: PointerEvent): void {
+    const d = this.gradientDrag!;
+    const p = this.docPoint(e);
+    let { x, y } = p;
+    if (e.shiftKey) {
+      const dx = x - d.start.x;
+      const dy = y - d.start.y;
+      const step = Math.PI / 4;
+      const a = Math.round(Math.atan2(dy, dx) / step) * step;
+      const len = Math.hypot(dx, dy);
+      x = d.start.x + Math.cos(a) * len;
+      y = d.start.y + Math.sin(a) * len;
+    }
+    this.gradientDrag = { ...d, end: { x, y } };
+    this.changed();
+  }
+
+  /** Draws the gradient (in the ops worker) onto the active layer, within the selection: one history step. */
+  private async endGradient(): Promise<void> {
+    const d = this.gradientDrag;
+    const doc = this.doc;
+    this.gradientDrag = null;
+    this.changed();
+    if (!d || !doc || Math.hypot(d.end.x - d.start.x, d.end.y - d.start.y) < 1) return;
+    const blocker = this.fillBlocker('Gradient');
+    if (blocker) return this.notice(blocker);
+    const layer = doc.raster(doc.activeLayerId);
+    const o = this.toolOptions.gradient;
+    const { foreground: fg, background: bg } = this.colors;
+    const selection = doc.selection
+      ? [...doc.selection.entries()].map(([k, t]): [TileKey, Uint8Array] => [
+          k,
+          new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength),
+        ])
+      : null;
+    await this.runJobFor(
+      'Gradient',
+      {
+        op: 'gradient',
+        layer: fromGrid(layer.id, layer.tiles),
+        size: { width: doc.width, height: doc.height },
+        fill: {
+          gradient: {
+            type: o.type,
+            stops: presetStops(o.preset, fg, bg),
+            start: d.start,
+            end: d.end,
+            reverse: o.reverse,
+          },
+          opacity: o.opacity,
+          mode: o.mode,
+          dither: o.dither,
+        },
+        selection,
+        preserveAlpha: layer.locks.transparency,
+        keys: null,
+      },
+      ([result]) => this.commitPaintedTiles('Gradient', layer.id, result?.tiles ?? []),
+    );
+  }
+
+  // ---- Type tool (T; FR-TXT-01/02) ----------------------------------------------------------------
+
+  /** Click: point text there; drag: a text box; click on a text layer: edit it. A click while editing commits. */
+  private textPointerDown(e: PointerEvent): void {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.textEdit) return this.commitText(); // clicking outside the text commits it (docs/03 §5.6)
+    if (this.busy) return;
+    const p = this.docPoint(e);
+    const hit = this.textLayerAt(p.x, p.y);
+    if (hit) {
+      e.preventDefault(); // the mousedown that follows would focus the canvas, away from the text editor
+      return this.editText(hit);
+    }
+    this.textDrag = { pointerId: e.pointerId, start: { x: p.x, y: p.y }, current: { x: p.x, y: p.y } };
+    this.changed();
+  }
+
+  private endTextDrag(): void {
+    const d = this.textDrag;
+    this.textDrag = null;
+    if (!d) return this.changed();
+    const w = Math.abs(d.current.x - d.start.x);
+    const h = Math.abs(d.current.y - d.start.y);
+    const origin = {
+      x: Math.round(Math.min(d.start.x, d.current.x)),
+      y: Math.round(Math.min(d.start.y, d.current.y)),
+    };
+    // A drag under 4 screen px is a click.
+    const box =
+      Math.max(w, h) * this.viewport.zoom >= 4
+        ? { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) }
+        : undefined;
+    this.textEdit = {
+      layerId: null,
+      origin: box ? origin : { x: Math.round(d.start.x), y: Math.round(d.start.y) },
+      mode: box ? 'box' : 'point',
+      ...(box ? { box } : {}),
+      lines: [],
+      style: this.toolOptions.text,
+    };
+    this.changed();
+  }
+
+  /** The topmost visible text layer whose text is under (x, y). */
+  private textLayerAt(x: number, y: number): TextLayer | null {
+    const doc = this.doc!;
+    let found: TextLayer | null = null;
+    for (const { layer } of walkLayers(doc.layers)) {
+      if (layer.type !== 'text' || !layer.visible) continue;
+      const o = textOrigin(layer);
+      const b =
+        layer.text.mode === 'box' && layer.text.box
+          ? { x0: o.x, y0: o.y, x1: o.x + layer.text.box.w, y1: o.y + layer.text.box.h }
+          : contentBounds([layer.tiles]);
+      if (b && x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1) found = layer; // later = higher up
+    }
+    return found;
+  }
+
+  /** Double-clicking a text layer's thumbnail (docs/03 §5.6): its text, all selected, in place. */
+  editTextLayer(id: string): void {
+    const layer = this.doc?.has(id) ? this.doc.layer(id) : null;
+    if (layer?.type === 'text' && !this.busy) this.editText(layer);
+  }
+
+  /** Opens a text layer for editing in place (also from the Layers panel). */
+  private editText(layer: TextLayer): void {
+    if (this.textEdit) this.commitText();
+    const style = styleOf(layer.text);
+    this.toolOptions = { ...this.toolOptions, text: style };
+    this.textEdit = {
+      layerId: layer.id,
+      origin: textOrigin(layer),
+      mode: layer.text.mode,
+      ...(layer.text.box ? { box: layer.text.box } : {}),
+      lines: runsOf(layer.text, style),
+      style,
+    };
+    if (this.tool !== 'text') this.tool = 'text';
+    this.changed();
+  }
+
+  /** The text typed so far (from the in-place editor). */
+  setTextRuns(lines: RunPatch[][]): void {
+    if (!this.textEdit) return;
+    this.textEdit = { ...this.textEdit, lines };
+    this.changed();
+  }
+
+  /** Esc or a click outside: the text becomes a new layer, or the edited one changes (one step). */
+  commitText(): void {
+    const e = this.textEdit;
+    const doc = this.doc;
+    this.textEdit = null;
+    this.changed();
+    if (!e || !doc) return;
+    this.committingText = true;
+    try {
+      const model = modelFromRuns(e.lines, e.style, e.mode, e.box);
+      const text = linesText(e.lines);
+      const empty = text.trim() === '';
+      if (e.layerId === null) {
+        if (empty) return;
+        const { tiles } = this.renderTextModel(model, e.origin);
+        const layer = createTextLayer(textLayerName(text), model, e.origin, tiles);
+        const { parentId, index } = this.insertionPoint();
+        this.exec(new AddLayerCommand(layer, index, parentId, 'Type Layer'));
+        return;
+      }
+      if (!doc.has(e.layerId)) return;
+      const layer = doc.layer(e.layerId);
+      if (layer.type !== 'text') return;
+      // Emptied: the layer goes (unless it is the only one).
+      if (empty) return doc.allLayers().length > 1 ? this.exec(new DeleteLayerCommand(layer.id)) : undefined;
+      const o = textOrigin(layer);
+      if (sameModel(model, layer.text) && o.x === e.origin.x && o.y === e.origin.y) return;
+      const { tiles } = this.renderTextModel(model, e.origin);
+      this.exec(
+        new SetTextCommand('Edit Type Layer', layer.id, {
+          text: model,
+          transform: translation(e.origin.x, e.origin.y),
+          tiles,
+        }),
+      );
+    } finally {
+      this.committingText = false;
+    }
+  }
+
+  /** Esc in the editor, keeping nothing typed. */
+  cancelText(): void {
+    this.textEdit = null;
+    this.changed();
+  }
+
+  /** Gestures of the M3 tools never cross documents. */
+  private dropToolDrags(): void {
+    this.gradientDrag = null;
+    this.cloneStroke = null;
+    this.clonePreview = null;
+    this.textDrag = null;
+    this.shapeDrag = null;
+  }
+
+  /** A pending text edit is committed before anything else changes the document. */
+  private settleText(): void {
+    if (this.textEdit && !this.committingText) this.commitText();
+  }
+
+  private renderTextModel(model: TextModel, origin: { x: number; y: number }) {
+    const r = this.options.renderText ? this.options.renderText(model, origin) : emptyRendering();
+    this.withinRange(r.tiles);
+    return r;
+  }
+
+  /** While a layer's text is edited in place, the canvas shows the layer without it (the editor shows it). */
+  private textEditPreview(): Document | null {
+    const e = this.textEdit;
+    const doc = this.doc;
+    if (!e?.layerId || !doc?.has(e.layerId)) return null;
+    const swap = (list: readonly Layer[]): Layer[] =>
+      list.map((l): Layer => {
+        if (l.type === 'group') return { ...l, children: swap(l.children) };
+        return l.id === e.layerId ? { ...l, visible: false } : l;
+      });
+    const preview = new Document(doc.width, doc.height, swap(doc.layers));
+    preview.selection = doc.selection;
+    return preview;
+  }
+
+  /** Layer › Rasterize Type: the text layer becomes a raster layer of what it shows (one step). */
+  rasterizeType(): void {
+    this.rasterizeVector('text');
+  }
+
+  /** Layer › Rasterize Shape: the shape layer becomes a raster layer of what it shows (one step). */
+  rasterizeShape(): void {
+    this.rasterizeVector('shape');
+  }
+
+  private rasterizeVector(type: 'text' | 'shape'): void {
+    const doc = this.doc;
+    if (!doc || this.busy) return;
+    this.settleText();
+    const layer = doc.activeLayer;
+    if (layer.type !== type) return this.notice(`Select a ${type} layer to rasterize.`);
+    const id = layer.id;
+    this.exec(
+      new TreeCommand(type === 'text' ? 'Rasterize Type' : 'Rasterize Shape', (d) => {
+        const swap = (list: Layer[]): Layer[] =>
+          list.map((l) => {
+            if (l.type === 'group') {
+              l.children = swap(l.children);
+              return l;
+            }
+            return l.id === id && isVector(l) ? rasterize(l) : l;
+          });
+        return { root: swap(cloneTree(d.layers)), activeLayerId: id };
+      }),
+    );
+  }
+
+  // ---- Shape tool (U; FR-PNT-08) -----------------------------------------------------------------
+
+  /** Drag out a shape: Shift keeps it square, round or at 45°; Alt draws from the centre. */
+  private beginShape(e: PointerEvent): void {
+    if (!this.doc || this.busy) return;
+    const p = this.docPoint(e);
+    this.shapeDrag = {
+      pointerId: e.pointerId,
+      start: { x: p.x, y: p.y },
+      current: { x: p.x, y: p.y },
+      shift: e.shiftKey,
+      alt: e.altKey,
+    };
+    this.changed();
+  }
+
+  /** The shape being dragged: its origin and model (null while not dragging or too small). */
+  private draggedShape(): { origin: { x: number; y: number }; model: ShapeModel } | null {
+    const d = this.shapeDrag;
+    if (!d) return null;
+    const style = this.toolOptions.shape;
+    let dx = d.current.x - d.start.x;
+    let dy = d.current.y - d.start.y;
+    if (style.kind === 'line') {
+      if (d.shift) {
+        const step = Math.PI / 4;
+        const a = Math.round(Math.atan2(dy, dx) / step) * step;
+        const len = Math.hypot(dx, dy);
+        dx = Math.cos(a) * len;
+        dy = Math.sin(a) * len;
+      }
+      if (Math.hypot(dx, dy) < 1) return null;
+      return {
+        origin: { x: Math.round(d.start.x), y: Math.round(d.start.y) },
+        model: shapeModel(style, Math.round(dx), Math.round(dy)),
+      };
+    }
+    if (d.shift) {
+      const side = Math.max(Math.abs(dx), Math.abs(dy));
+      dx = Math.sign(dx || 1) * side;
+      dy = Math.sign(dy || 1) * side;
+    }
+    const x0 = d.alt ? d.start.x - Math.abs(dx) : Math.min(d.start.x, d.start.x + dx);
+    const y0 = d.alt ? d.start.y - Math.abs(dy) : Math.min(d.start.y, d.start.y + dy);
+    const w = Math.round(d.alt ? Math.abs(dx) * 2 : Math.abs(dx));
+    const h = Math.round(d.alt ? Math.abs(dy) * 2 : Math.abs(dy));
+    if (w < 1 || h < 1) return null;
+    return { origin: { x: Math.round(x0), y: Math.round(y0) }, model: shapeModel(style, w, h) };
+  }
+
+  private shapeDraft(): EditorSnapshot['shapeOutline'] {
+    const s = this.draggedShape();
+    return s && { origin: s.origin, d: shapePath(s.model) };
+  }
+
+  /** The drag becomes a new shape layer above the active one (one step). */
+  private endShape(): void {
+    const shape = this.draggedShape();
+    this.shapeDrag = null;
+    this.changed();
+    if (!shape || !this.doc) return;
+    const label = SHAPE_LABELS[shape.model.kind];
+    const tiles = this.renderShapeModel(shape.model, shape.origin);
+    const layer = createShapeLayer(this.nextName(label), shape.model, shape.origin, tiles);
+    const { parentId, index } = this.insertionPoint();
+    this.exec(new AddLayerCommand(layer, index, parentId, label));
+  }
+
+  /** U picks the Shape tool; again (or Shift+U) it cycles the kind of shape to draw (docs/03 §4). */
+  cycleShapeKind(): void {
+    if (this.tool !== 'shape') return this.setTool('shape');
+    const i = SHAPE_KINDS.indexOf(this.toolOptions.shape.kind);
+    this.toolOptions = {
+      ...this.toolOptions,
+      shape: { ...this.toolOptions.shape, kind: SHAPE_KINDS[(i + 1) % SHAPE_KINDS.length]! },
+    };
+    this.changed();
+  }
+
+  /** With the Shape tool, a selected shape layer's look is what the options bar shows. */
+  private optionsShown(): ToolOptions {
+    const active = this.doc?.has(this.doc.activeLayerId) ? this.doc.activeLayer : null;
+    if (this.tool !== 'shape' || active?.type !== 'shape') return this.toolOptions;
+    return { ...this.toolOptions, shape: styleOfShape(active.shape, this.toolOptions.shape) };
+  }
+
+  /** The options bar changed the look: a selected shape layer takes it (coalesced into one step). */
+  private restyleActiveShape(next: ShapeStyle, patch: Partial<ShapeStyle>): void {
+    const doc = this.doc;
+    const layer = doc?.has(doc.activeLayerId) ? doc.activeLayer : null;
+    if (!layer || layer.type !== 'shape' || this.busy) return;
+    if (Object.keys(patch).every((k) => k === 'kind')) return; // the kind is for the next shape
+    const style = { ...styleOfShape(layer.shape, next), ...patch };
+    const shape = reshaped(layer.shape, style);
+    if (JSON.stringify(shape) === JSON.stringify(layer.shape)) return;
+    this.exec(
+      new SetShapeCommand('Edit Shape', layer.id, {
+        shape,
+        transform: layer.transform,
+        tiles: this.renderShapeModel(shape, textOrigin(layer)),
+      }),
+      { coalesce: true },
+    );
+  }
+
+  private renderShapeModel(shape: ShapeModel, origin: { x: number; y: number }): TileGrid {
+    const tiles = this.options.renderShape ? this.options.renderShape(shape, origin) : emptyShape();
+    return this.withinRange(tiles);
+  }
+
+  /** Pixels farther off the canvas than a layer may hold are dropped, as the Move tool does. */
+  private withinRange(tiles: TileGrid): TileGrid {
+    const doc = this.doc!;
+    const range = tileRange(doc.width, doc.height, TILE_SIZE);
+    for (const key of [...tiles.keys()]) {
+      const [tx, ty] = parseTileKey(key);
+      if (tx < range.tx0 || tx >= range.tx1 || ty < range.ty0 || ty >= range.ty1) tiles.set(key, undefined);
+    }
+    return tiles;
+  }
+
+  // ---- Clone Stamp (S; FR-PNT-05) --------------------------------------------------------------
+
+  /** Where the crosshair goes: the source, or during a stroke the pixel being sampled. */
+  private cloneSourceShown(): { x: number; y: number } | null {
+    const c = this.cloneStroke;
+    if (c) return { x: c.last.x + c.offset.dx, y: c.last.y + c.offset.dy };
+    return this.tool === 'clone' ? this.cloneFrom : null;
+  }
+
+  /** Alt-click sets the source; a plain drag paints with the image from there. */
+  private beginClone(e: PointerEvent): void {
+    const doc = this.doc;
+    if (!doc || this.busy) return;
+    const p = this.docPoint(e);
+    if (e.altKey) {
+      this.cloneFrom = { x: Math.floor(p.x) + 0.5, y: Math.floor(p.y) + 0.5 };
+      this.cloneOffset = null;
+      return this.changed();
+    }
+    const blocker = this.fillBlocker('Clone Stamp');
+    if (blocker) return this.notice(blocker);
+    if (!this.cloneFrom) return this.notice('Alt-click where to clone from first.');
+    const layer = doc.raster(doc.activeLayerId);
+    const o = this.toolOptions.clone;
+    // Aligned: the first stroke after Alt-click fixes the offset. Otherwise every stroke starts at the source.
+    const offset = (o.aligned && this.cloneOffset) || {
+      dx: Math.round(this.cloneFrom.x - p.x),
+      dy: Math.round(this.cloneFrom.y - p.y),
+    };
+    if (o.aligned) this.cloneOffset = offset;
+    // The image as the stroke begins (tiles are immutable, so this costs references only).
+    let source: CloneSource;
+    if (o.sampleAll) {
+      const layers = liveLayers(doc.layers);
+      const cache = new Map<TileKey, Uint8ClampedArray>();
+      source = (key) => {
+        let t = cache.get(key);
+        if (!t) cache.set(key, (t = compositeTile(layers, key)));
+        return t;
+      };
+    } else {
+      const tiles = new Map([...layer.tiles.entries()].map(([k, t]) => [k, t.data]));
+      source = (key) => tiles.get(key);
+    }
+    // The colour is unused: the source pixels are the paint.
+    const settings: BrushSettings = { ...o, aliased: false, mode: 'paint', color: [0, 0, 0] };
+    const generator = new DabGenerator(settings);
+    this.cloneStroke = {
+      pointerId: e.pointerId,
+      layerId: layer.id,
+      settings,
+      generator,
+      smoother: new PulledString((settings.smoothing * SMOOTHING_SCREEN_PX) / this.viewport.zoom),
+      offset,
+      source,
+      preserveAlpha: layer.locks.transparency,
+      coverage: new Map(),
+      before: new Map(),
+      after: new Map(),
+      last: { x: p.x, y: p.y },
+    };
+    this.cloneDabs(generator.begin(p));
+  }
+
+  private moveClone(e: PointerEvent): void {
+    const c = this.cloneStroke!;
+    const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+    const dabs: Dab[] = [];
+    for (const ev of events.length ? events : [e]) {
+      const point = this.docPoint(ev);
+      c.last = { x: point.x, y: point.y };
+      const q = c.smoother.move(point);
+      if (q) dabs.push(...c.generator.moveTo(q));
+    }
+    this.cloneDabs(dabs);
+  }
+
+  /** Adds dabs to the coverage and recomputes the tiles they touch (CPU; within the selection). */
+  private cloneDabs(dabs: Dab[]): void {
+    const c = this.cloneStroke;
+    const doc = this.doc;
+    if (!c || !doc || dabs.length === 0) return this.changed();
+    const layer = doc.raster(c.layerId);
+    const touched = new Set<TileKey>();
+    for (const d of dabs)
+      for (const key of tileKeysInRect(
+        Math.max(0, d.x - d.radius),
+        Math.max(0, d.y - d.radius),
+        Math.min(doc.width, d.x + d.radius),
+        Math.min(doc.height, d.y + d.radius),
+      ))
+        touched.add(key);
+    for (const key of touched) {
+      const [tileX, tileY] = parseTileKey(key);
+      let coverage = c.coverage.get(key);
+      if (!coverage) c.coverage.set(key, (coverage = new Float32Array(TILE_SIZE * TILE_SIZE)));
+      accumulateDabs(coverage, tileX, tileY, dabs, c.settings.hardness);
+      // Painting only reaches selected pixels, in proportion to their coverage (FR-SEL-06).
+      const mask = doc.selection?.tile(key);
+      if (doc.selection && !mask) continue;
+      const k = mask && !mask.full ? coverage.map((v, i) => (v * mask.data[i]!) / 255) : coverage;
+      if (!c.before.has(key)) c.before.set(key, layer.tiles.get(key));
+      const before = c.before.get(key);
+      c.after.set(
+        key,
+        cloneTile(
+          before,
+          k,
+          c.source,
+          c.offset,
+          c.settings,
+          { tileX, tileY, docWidth: doc.width, docHeight: doc.height },
+          c.preserveAlpha,
+        ),
+      );
+    }
+    const grid = new TileGrid();
+    for (const [k, t] of layer.tiles.entries()) grid.set(k, t);
+    for (const [k, t] of c.after) grid.set(k, t);
+    this.clonePreview = withLayerTiles(doc, c.layerId, grid);
+    this.changed();
+  }
+
+  /** The stroke so far becomes one history step. */
+  private endClone(): void {
+    const c = this.cloneStroke;
+    this.cloneStroke = null;
+    this.clonePreview = null;
+    if (!c || !this.doc) return this.changed();
+    const before = new Map<TileKey, Tile | undefined>();
+    const after = new Map<TileKey, Tile | undefined>();
+    for (const [key, next] of c.after)
+      if (next !== c.before.get(key)) {
+        before.set(key, c.before.get(key));
+        after.set(key, next);
+      }
+    if (after.size) this.exec(new PaintTilesCommand('Clone Stamp', c.layerId, before, after));
+    else this.changed();
+  }
+
+  /** Painted tiles from an ops job as one history step (only the tiles that changed come back). */
+  private commitPaintedTiles(label: string, layerId: string, tiles: Array<[TileKey, Uint8Array]>): void {
+    const grid = this.doc!.raster(layerId).tiles;
+    const before = new Map<TileKey, Tile | undefined>();
+    const after = new Map<TileKey, Tile | undefined>();
+    for (const [key, bytes] of tiles) {
+      before.set(key, grid.get(key));
+      after.set(key, createTile(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength)));
+    }
+    if (after.size) this.exec(new PaintTilesCommand(label, layerId, before, after));
+  }
+
+  /** Runs a selection job in the ops worker and applies its mask in `op` (one history step). */
+  private async runSelectionJob(label: string, job: OpsJob, op: SelectionOp): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const version = this.version;
+    this.job = { label, progress: 0 };
+    this.changed();
+    const run =
+      this.options.runOps ?? ((j: OpsJob, f: (v: number) => void) => Promise.resolve(runOpsJob(j, f)));
+    try {
+      const [result] = await run(job, () => undefined);
+      this.job = null;
+      if (this.doc !== doc || this.version !== version)
+        return this.notice(`${label} was cancelled because the document changed.`);
+      const tiles = new Map<TileKey, NonNullable<ReturnType<typeof maskTile>>>();
+      for (const [key, bytes] of result?.tiles ?? []) {
+        const t = maskTile(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+        if (t) tiles.set(key, t);
+      }
+      const shape = Mask.fromTiles(tiles, doc.width, doc.height);
+      const base = doc.selection ?? Mask.empty(doc.width, doc.height);
+      this.setSelection(base.combine(op, shape), label);
+    } catch (err) {
+      this.job = null;
+      this.notice(err instanceof Error ? err.message : `${label} failed.`);
+    } finally {
+      this.changed();
+    }
+  }
+
+  /** Select › Modify › Feather / Expand / Contract / Border / Smooth (FR-SEL-05). */
+  modifySelection(modify: ModifyOp): Promise<void> {
+    const doc = this.doc;
+    const clip = doc?.selection?.toClip();
+    if (!doc || !clip) return Promise.resolve(this.notice('Make a selection first.'));
+    const label = {
+      feather: 'Feather',
+      expand: 'Expand',
+      contract: 'Contract',
+      border: 'Border',
+      smooth: 'Smooth',
+    }[modify.kind];
+    const job: OpsJob = {
+      op: 'modify',
+      tiles: clip.tiles,
+      bounds: clip.bounds,
+      size: { width: doc.width, height: doc.height },
+      modify,
+    };
+    return this.runSelectionJob(label, job, 'replace');
+  }
+
+  /** Select › Color Range: pixels close to the foreground colour, on the active layer or all layers. */
+  selectColorRange(fuzziness: number, sampleAll: boolean): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return Promise.resolve();
+    const active = doc.activeLayer;
+    if (!sampleAll && !hasPixels(active))
+      return Promise.resolve(this.notice('Select a layer to sample, or sample all layers.'));
+    const layers = sampleAll
+      ? toSnapshot(doc).layers
+      : [
+          {
+            ...layerToSnapshot(active),
+            visible: true,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal' as const,
+          },
+        ];
+    const job: OpsJob = {
+      op: 'colorRange',
+      layers,
+      size: { width: doc.width, height: doc.height },
+      color: [...this.colors.foreground],
+      fuzziness,
+    };
+    return this.runSelectionJob('Color Range', job, 'replace');
+  }
+
+  /** A polygon is being drawn: Enter closes it, Esc cancels, Backspace removes the last vertex. */
+  get lassoActive(): boolean {
+    return this.lassoDraw !== null;
+  }
+
+  private lassoDown(e: PointerEvent): void {
+    const p = this.docPoint(e);
+    const point: Point = [p.x, p.y];
+    const kind = this.toolOptions.lasso.kind;
+    const d = this.lassoDraw;
+    if (kind === 'freehand' || !d) {
+      this.lassoDraw = {
+        kind,
+        op: dragMode(this.toolOptions.lasso.mode, e.shiftKey, e.altKey),
+        points: [point],
+        hover: null,
+        pointerId: kind === 'freehand' ? e.pointerId : null,
+      };
+      return this.changed();
+    }
+    // Polygon: a click near the first vertex closes it (a double-click too: see the dblclick listener).
+    if (closesPolygon(d.points, point, this.viewport.zoom)) return this.finishLasso();
+    d.points.push(point);
+    this.changed();
+  }
+
+  private lassoMove(e: PointerEvent): void {
+    const d = this.lassoDraw!;
+    const p = this.docPoint(e);
+    if (d.kind === 'freehand') {
+      if (e.pointerId !== d.pointerId) return;
+      for (const ev of typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e]) {
+        const q = this.docPoint(ev);
+        addPoint(d.points, [q.x, q.y]);
+      }
+    } else d.hover = [p.x, p.y];
+    this.changed();
+  }
+
+  /** Closes the lasso outline and applies it in the mode chosen at its first point. */
+  finishLasso(): void {
+    const d = this.lassoDraw;
+    const doc = this.doc;
+    this.lassoDraw = null;
+    if (!d || !doc) return this.changed();
+    const outline = lassoOutline(d.points);
+    if (outline.length < 3) {
+      // A click without drawing deselects, as with the marquee.
+      if (d.op === 'replace' && d.kind === 'freehand') this.deselect();
+      return this.changed();
+    }
+    const shape = polygonMask(outline, doc.width, doc.height, this.toolOptions.lasso.antiAlias);
+    const base = doc.selection ?? Mask.empty(doc.width, doc.height);
+    this.setSelection(base.combine(d.op, shape), lassoLabel(d.kind));
+    this.changed();
+  }
+
+  cancelLasso(): void {
+    if (!this.lassoDraw) return;
+    this.lassoDraw = null;
+    this.changed();
+  }
+
+  /** Backspace while drawing a polygon: remove the last vertex (the whole outline when it is the only one). */
+  removeLassoPoint(): void {
+    const d = this.lassoDraw;
+    if (!d || d.kind !== 'polygon') return;
+    d.points.pop();
+    if (d.points.length === 0) this.lassoDraw = null;
+    this.changed();
+  }
+
+  private beginMarquee(e: PointerEvent): void {
+    const p = this.docPoint(e);
+    const o = this.toolOptions.marquee;
+    const op = dragMode(o.mode, e.shiftKey, e.altKey);
+    this.marqueeDrag = {
+      pointerId: e.pointerId,
+      start: { x: p.x, y: p.y },
+      current: { x: p.x, y: p.y },
+      op,
+      shape: o.shape,
+      shiftFree: !e.shiftKey,
+      altFree: !e.altKey,
+      constrain: false,
+      fromCentre: false,
+    };
+    this.changed();
+  }
+
+  private moveMarquee(e: PointerEvent): void {
+    const d = this.marqueeDrag!;
+    const p = this.docPoint(e);
+    // A modifier held since mouse-down only chose the mode; released and pressed again, it shapes the box.
+    const shiftFree = d.shiftFree || !e.shiftKey;
+    const altFree = d.altFree || !e.altKey;
+    // The dragged corner snaps to guides, the canvas and layer edges (FR-NAV-04).
+    if (this.viewFlags.snap && this.doc) {
+      const targets = this.snapTargetsFor();
+      const t = SNAP_PX / this.viewport.zoom;
+      p.x += snapOffset([p.x], targets.x, t).offset;
+      p.y += snapOffset([p.y], targets.y, t).offset;
+    }
+    this.marqueeDrag = {
+      ...d,
+      current: { x: p.x, y: p.y },
+      shiftFree,
+      altFree,
+      constrain: shiftFree && e.shiftKey,
+      fromCentre: altFree && e.altKey,
+    };
+    this.changed();
+  }
+
+  private endMarquee(): void {
+    const d = this.marqueeDrag;
+    const doc = this.doc;
+    this.marqueeDrag = null;
+    if (!d || !doc) return this.changed();
+    const o = this.toolOptions.marquee;
+    const rect = marqueeRect(d, o);
+    const empty = rect.x1 - rect.x0 < 1 || rect.y1 - rect.y0 < 1;
+    if (empty && o.style !== 'size') {
+      // A click without a drag deselects (Photoshop), unless it was meant to add to or cut the selection.
+      if (d.op === 'replace') this.deselect();
+      return this.changed();
+    }
+    const shape =
+      d.shape === 'rect'
+        ? rectMask(rect, doc.width, doc.height)
+        : ellipseMask(rect, doc.width, doc.height, o.antiAlias);
+    const base = doc.selection ?? Mask.empty(doc.width, doc.height);
+    this.setSelection(base.combine(d.op, shape), marqueeLabel(d.shape));
+    this.changed();
   }
 
   // ---- crop tool (FR-TRF-01) ---------------------------------------------------------------------
@@ -1367,8 +3884,13 @@ export class Editor {
   }
 
   /** Every raster layer's tiles as plain bytes for the ops worker (structured-cloned, never mutated). */
+  /** Every raster layer's tiles for a pixel job, and its mask under `<id>#mask` (resampled the same way). */
   private layerTiles(): LayerTiles[] {
-    return this.doc!.allLayers().flatMap((l) => (l.type === 'raster' ? [fromGrid(l.id, l.tiles)] : []));
+    return this.doc!.allLayers().flatMap((l) => [
+      ...(hasPixels(l) ? [fromGrid(l.id, l.tiles)] : []),
+      // Adjustment layers have only their mask.
+      ...(l.type !== 'group' && l.mask ? [fromGrid(`${l.id}#mask`, l.mask.grid)] : []),
+    ]);
   }
 
   /**
@@ -1378,12 +3900,27 @@ export class Editor {
   private async runJob(
     label: string,
     job: OpsJob,
-    command: (grids: Map<string, TileGrid>) => Command,
+    command: (grids: Map<string, TileGrid>) => Command | null,
+  ): Promise<void> {
+    await this.runJobFor(label, job, (result) => {
+      this.exec(command(new Map(result.map((l) => [l.id, toGrid(l.tiles)]))));
+    });
+  }
+
+  /**
+   * Runs a pixel job and hands its result to `onResult` while the document is still the one it was computed for
+   * (if it changed meanwhile, the result is dropped). Editing is blocked until it ends.
+   */
+  private async runJobFor(
+    label: string,
+    job: OpsJob,
+    onResult: (result: LayerTiles[]) => void,
   ): Promise<void> {
     if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
     const doc = this.doc;
     const version = this.version;
     this.job = { label, progress: 0 };
+    const started = performance.now();
     this.changed();
     const run =
       this.options.runOps ?? ((j: OpsJob, p: (v: number) => void) => Promise.resolve(runOpsJob(j, p)));
@@ -1393,15 +3930,60 @@ export class Editor {
         this.changed();
       });
       this.job = null;
+      // How long pixel jobs take (NFR-PERF-05 reads 'job:Gaussian Blur').
+      performance.measure(`job:${label}`, { start: started, end: performance.now() });
       if (this.doc !== doc || this.version !== version)
         return this.notice(`${label} was cancelled because the document changed.`);
-      this.exec(command(new Map(result.map((l) => [l.id, toGrid(l.tiles)]))));
+      onResult(result);
     } catch (err) {
       this.job = null;
       this.notice(err instanceof Error ? err.message : `${label} failed.`);
     } finally {
       this.changed();
     }
+  }
+
+  /**
+   * Image › Trim (FR-TRF-06): crops away the edges that are transparent, or the colour of the top-left or
+   * bottom-right pixel, on the chosen sides. Pixels outside the new canvas are deleted.
+   */
+  trim(
+    basis: TrimBasis,
+    sides: { top: boolean; bottom: boolean; left: boolean; right: boolean },
+  ): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return Promise.resolve();
+    const job: OpsJob = { op: 'trim', layers: toSnapshot(doc).layers, size: this.size(), basis };
+    return this.runJobFor('Trim', job, ([result]) => {
+      const tiles = new Map<TileKey, NonNullable<ReturnType<typeof maskTile>>>();
+      for (const [key, bytes] of result?.tiles ?? []) {
+        const t = maskTile(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+        if (t) tiles.set(key, t);
+      }
+      const b = Mask.fromTiles(tiles, doc.width, doc.height).bounds();
+      if (!b) return this.notice('Nothing to trim: the whole image would be removed.');
+      const x0 = sides.left ? b.x0 : 0;
+      const y0 = sides.top ? b.y0 : 0;
+      const x1 = sides.right ? b.x1 : doc.width;
+      const y1 = sides.bottom ? b.y1 : doc.height;
+      if (x0 === 0 && y0 === 0 && x1 === doc.width && y1 === doc.height)
+        return this.notice('Nothing to trim.');
+      this.exec(cropDocument(doc, { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, true, 'Trim'));
+    });
+  }
+
+  /** Image › Reveal All (FR-TRF-06): grows the canvas to show every layer's pixels outside it. */
+  revealAll(): void {
+    const doc = this.doc;
+    if (!doc || this.busy) return;
+    const b = contentBounds(doc.allLayers().flatMap((l) => (hasPixels(l) ? [l.tiles] : [])));
+    const x0 = Math.min(0, b?.x0 ?? 0);
+    const y0 = Math.min(0, b?.y0 ?? 0);
+    const x1 = Math.max(doc.width, b?.x1 ?? 0);
+    const y1 = Math.max(doc.height, b?.y1 ?? 0);
+    if (x0 === 0 && y0 === 0 && x1 === doc.width && y1 === doc.height)
+      return this.notice('Every pixel is already on the canvas.');
+    this.exec(cropDocument(doc, { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, false, 'Reveal All'));
   }
 
   // ---- view ------------------------------------------------------------------------------------
@@ -1530,6 +4112,7 @@ export class Editor {
       return;
     }
     if (e.button !== 0) return;
+    if (this.transform) return this.transformDown(e);
     const ctrl = e.ctrlKey || e.metaKey;
     const tool = this.effectiveTool({ alt: e.altKey, ctrl });
     if (tool === 'zoom') {
@@ -1543,6 +4126,14 @@ export class Editor {
     }
     if (tool === 'move') return this.beginMove(e, this.tool === 'move' && ctrl);
     if (tool === 'crop') return this.beginCrop(e);
+    if (tool === 'marquee') return this.beginMarquee(e);
+    if (tool === 'lasso') return this.lassoDown(e);
+    if (tool === 'wand') return void this.magicWand(e);
+    if (tool === 'bucket') return void this.paintBucket(e);
+    if (tool === 'gradient') return this.beginGradient(e);
+    if (tool === 'clone') return this.beginClone(e);
+    if (tool === 'text') return this.textPointerDown(e);
+    if (tool === 'shape') return this.beginShape(e);
     if (tool === 'eyedropper') {
       this.sampling = {
         pointerId: e.pointerId,
@@ -1554,10 +4145,18 @@ export class Editor {
     if (!isPaintTool(tool)) return;
     const layer = this.doc.activeLayer;
     if (this.gl.isContextLost()) return; // no GPU: nothing to paint with
-    if (layer.type !== 'raster') return this.notice('Select a layer to paint on (groups have no pixels).');
+    if (this.quickMask) return this.beginQuickMaskStroke(e, tool, layer.id);
+    if (layer.type === 'group') return this.notice('Select a layer to paint on (groups have no pixels).');
     if (!layer.visible) return this.notice('This layer is hidden. Show it to paint on it.');
-    if (layer.locks.all || layer.locks.pixels) return this.notice('This layer is locked.');
-    const settings = this.strokeSettings(tool, layer.locks.transparency);
+    // An adjustment layer has no pixels: painting always edits its mask (docs/03 §5.2).
+    if (layer.type === 'adjustment' && !layer.mask)
+      return this.notice('This adjustment layer has no mask to paint. Add one with Layer › Layer Mask.');
+    const onMask =
+      (this.editingMask || layer.type === 'adjustment') && layer.mask ? this.maskPaintValue(tool) : null;
+    if (layer.locks.all || (onMask === null && layer.locks.pixels))
+      return this.notice('This layer is locked.');
+    if (onMask === null && isVector(layer)) return this.notice(rasterizeFirst(layer));
+    const settings = this.strokeSettings(tool, onMask === null ? layer.locks.transparency : false);
     const generator = new DabGenerator(settings);
     const smoother = new PulledString((settings.smoothing * SMOOTHING_SCREEN_PX) / this.viewport.zoom);
     const start = this.docPoint(e);
@@ -1569,6 +4168,8 @@ export class Editor {
       smoother,
       last: start,
       pointerId: e.pointerId,
+      mask: onMask === null ? null : { value: onMask },
+      quick: null,
     };
     this.strokeBuffer.clear();
     this.strokeBuffer.hardness = settings.hardness;
@@ -1590,6 +4191,7 @@ export class Editor {
         aliased: pencil,
         mode: transparencyLocked ? 'paint' : 'erase',
         color: transparencyLocked ? background : foreground,
+        blendMode: 'normal', // the eraser has no mode
       };
     }
     return { ...o[tool], aliased: tool === 'pencil', mode: 'paint', color: foreground };
@@ -1598,22 +4200,228 @@ export class Editor {
   private beginMove(e: PointerEvent, toggleAutoSelect: boolean): void {
     const doc = this.doc!;
     const p = this.docPoint(e);
+    // A guide under the pointer is dragged instead (FR-NAV-04).
+    const guide = this.guideAt(p);
+    if (guide) {
+      const position = doc.meta.guides[guide.orientation][guide.index]!;
+      this.guideDrag = { ...guide, position, pointerId: e.pointerId, targets: this.guideSnapTargets() };
+      return this.changed();
+    }
     const { autoSelect, autoSelectMode } = this.toolOptions.move;
     if (autoSelect !== toggleAutoSelect) {
       const hit = layerAt(doc, p.x, p.y, autoSelectMode);
       if (hit && hit !== doc.activeLayerId) this.setActiveLayer(hit);
     }
     const id = doc.activeLayerId;
-    const blocker = moveBlocker(doc, id);
+    // The active layer, or all selected ones when it is part of the selection (FR-LAY-08).
+    const ids = topSelected(doc, this.selectedIds());
+    const blocker = ids.map((x) => moveBlocker(doc, x)).find(Boolean);
     if (blocker) return this.notice(blocker);
+    const rasterIds = new Set(ids.flatMap((x) => movedRasters(doc, x).map((l) => l.id)));
+    const moved = contentBounds(ids.flatMap((x) => movedRasters(doc, x).map((l) => l.tiles)));
+    this.moveSnap =
+      this.viewFlags.snap && moved ? { bounds: moved, targets: this.snapTargetsFor(rasterIds) } : null;
     this.moving = {
       layerId: id,
-      rasterIds: new Set(movedRasters(doc, id).map((l) => l.id)),
+      layerIds: ids,
+      rasterIds,
       start: { x: p.x, y: p.y },
       dx: 0,
       dy: 0,
       pointerId: e.pointerId,
     };
+  }
+
+  // ---- Free Transform (Ctrl+T, FR-TRF-04) -------------------------------------------------------
+
+  /** The layers a transform acts on (the active one, or every selected one) and their content box. */
+  /**
+   * The layers a transform acts on (the active one, or every selected one) and their content box. With a
+   * selection, only the selected pixels move: they are lifted off their layers.
+   */
+  private transformTarget(): TransformTarget | string {
+    const doc = this.doc;
+    if (!doc) return 'No document.';
+    const layerIds = topSelected(doc, this.selectedIds());
+    const blocker = layerIds.map((id) => moveBlocker(doc, id)).find(Boolean);
+    if (blocker) return blocker;
+    const rasters = layerIds.flatMap((id) => movedRasters(doc, id));
+    if (rasters.some((l) => l.locks.pixels)) return 'This layer’s pixels are locked.';
+    const vector = rasters.find(isVector);
+    if (vector)
+      return vector.type === 'text'
+        ? 'Free Transform does not keep text editable yet. Rasterize the text layer first (Layer › Rasterize Type).'
+        : 'Free Transform does not keep shapes editable yet. Rasterize the shape layer first (Layer › Rasterize Shape).';
+    const rasterIds = new Set(rasters.map((l) => l.id));
+    const selection = doc.selection;
+    if (!selection) {
+      const box = contentBounds(rasters.map((l) => l.tiles));
+      if (!box) return 'Nothing to transform: the layer is empty.';
+      return { layerIds, rasterIds, box, floating: null };
+    }
+    const parts = new Map(rasters.map((l) => [l.id, splitBySelection(l.tiles, selection)] as const));
+    const box = contentBounds([...parts.values()].map((p) => p.lifted));
+    if (!box) return 'Nothing to transform: the selected area is empty.';
+    const floating = {
+      parts,
+      selection,
+      preview: floatingPreview(doc, parts),
+      liftedIds: new Set([...parts.keys()].map(liftedId)),
+    };
+    return { layerIds, rasterIds, box, floating };
+  }
+
+  /** What the canvas shows for the open (or just applied) transform. */
+  private transformShown(): TransformShown | null {
+    const t = this.transform;
+    if (!t) return this.transformPreview;
+    const matrix = transformMatrix(t.box, t.params);
+    return t.floating
+      ? { layerIds: t.floating.liftedIds, matrix, doc: t.floating.preview }
+      : { layerIds: t.rasterIds, matrix, doc: null };
+  }
+
+  /** Edit › Free Transform: shows the box and handles; nothing changes until it is applied. */
+  beginTransform(): void {
+    if (!this.doc || this.transform) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const target = this.transformTarget();
+    if (typeof target === 'string') return this.notice(target);
+    this.transform = { ...target, params: NO_TRANSFORM, drag: null, hover: null };
+    this.changed();
+  }
+
+  get transforming(): boolean {
+    return this.transform !== null;
+  }
+
+  /** Options bar fields (and Edit › Transform while the box is open). */
+  setTransformParams(patch: Partial<TransformParams>): void {
+    const t = this.transform;
+    if (!t || t.drag) return;
+    const next = { ...t.params, ...patch };
+    if (!Object.values(next).every(Number.isFinite) || next.sx === 0 || next.sy === 0) return;
+    this.transform = { ...t, params: next };
+    this.changed();
+  }
+
+  /** Esc: closes the box without changing anything. */
+  cancelTransform(): void {
+    if (!this.transform) return;
+    this.transform = null;
+    this.changed();
+  }
+
+  /** Enter: re-rasterizes the layers (and their linked masks) in the ops worker, as one undo step. */
+  async commitTransform(): Promise<void> {
+    const t = this.transform;
+    if (!t || t.drag) return;
+    this.transform = null;
+    await this.applyTransform('Free Transform', t, transformMatrix(t.box, t.params));
+  }
+
+  /**
+   * Edit › Transform › Flip / Rotate: changes the open box, or applies at once to the active (or selected)
+   * layers about their centre.
+   */
+  transformStep(step: 'flipHorizontal' | 'flipVertical' | 'rotate180' | 'rotate90cw' | 'rotate90ccw'): void {
+    const turn = { rotate180: Math.PI, rotate90cw: Math.PI / 2, rotate90ccw: -Math.PI / 2 } as const;
+    const change = (p: TransformParams): TransformParams =>
+      step === 'flipHorizontal'
+        ? { ...p, sx: -p.sx }
+        : step === 'flipVertical'
+          ? { ...p, sy: -p.sy }
+          : { ...p, angle: p.angle + turn[step] };
+    if (this.transform) return this.setTransformParams(change(this.transform.params));
+    if (!this.doc) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    const target = this.transformTarget();
+    if (typeof target === 'string') return this.notice(target);
+    const labels = {
+      flipHorizontal: 'Flip Horizontal',
+      flipVertical: 'Flip Vertical',
+      rotate180: 'Rotate 180°',
+      rotate90cw: 'Rotate 90° Clockwise',
+      rotate90ccw: 'Rotate 90° Counter Clockwise',
+    } as const;
+    void this.applyTransform(labels[step], target, transformMatrix(target.box, change(NO_TRANSFORM)));
+  }
+
+  private async applyTransform(label: string, target: TransformTarget, m: Affine): Promise<void> {
+    const doc = this.doc;
+    const matrix = snapExact(m);
+    if (!doc || isIdentity(matrix)) return this.changed();
+    try {
+      invert(matrix);
+    } catch {
+      this.notice('The transform has no area. Nothing was changed.');
+      return this.changed();
+    }
+    const layers: LayerTiles[] = [];
+    const inverted: string[] = [];
+    const beneath: LayerTiles[] = [];
+    const floating = target.floating;
+    if (floating) {
+      // The selected pixels move and go back over the rest; the selection moves with them. Masks stay.
+      for (const [id, part] of floating.parts) {
+        layers.push(fromGrid(id, part.lifted));
+        beneath.push(fromGrid(id, part.rest));
+      }
+      layers.push(fromGrid(SELECTION_JOB_ID, selectionToGrid(floating.selection)));
+    } else
+      for (const id of target.rasterIds) {
+        const l = doc.raster(id);
+        layers.push(fromGrid(id, l.tiles));
+        // A linked mask transforms with its layer; a reveal-all one transforms inverted (see invertAlpha).
+        if (l.mask?.linked) {
+          layers.push(fromGrid(`${id}#mask`, l.mask.grid));
+          if (l.mask.background === 255) inverted.push(`${id}#mask`);
+        }
+      }
+    // Keep showing the result until the job's pixels replace it.
+    this.transformPreview = floating
+      ? { layerIds: floating.liftedIds, matrix, doc: floating.preview }
+      : { layerIds: target.rasterIds, matrix, doc: null };
+    const job: OpsJob = { op: 'affine', layers, size: this.size(), matrix, inverted, beneath };
+    try {
+      await this.runJob(label, job, (grids) => {
+        if (!floating) return replaceLayers(label, grids);
+        const moved = grids.get(SELECTION_JOB_ID);
+        grids.delete(SELECTION_JOB_ID);
+        return replaceLayers(label, grids, moved ? gridToSelection(moved, doc.width, doc.height) : null);
+      });
+    } finally {
+      this.transformPreview = null;
+      this.changed(); // the selection's ants come back
+    }
+  }
+
+  private transformDown(e: PointerEvent): void {
+    const t = this.transform!;
+    const p = this.docPoint(e);
+    const from: [number, number] = [p.x, p.y];
+    const hit = hitTransform(t.box, t.params, from, TRANSFORM_HANDLE_SLOP / this.viewport.zoom);
+    this.transform = { ...t, drag: { pointerId: e.pointerId, hit, start: t.params, from }, hover: hit };
+    this.changed();
+  }
+
+  private transformMove(e: PointerEvent): void {
+    const t = this.transform!;
+    const p = this.docPoint(e);
+    const at: [number, number] = [p.x, p.y];
+    if (t.drag && e.pointerId === t.drag.pointerId) {
+      const mods = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey };
+      const params = dragTransform(t.box, t.drag.start, t.drag.hit, t.drag.from, at, mods);
+      this.transform = { ...t, params };
+      this.changed();
+      return;
+    }
+    if (t.drag) return;
+    const hover = hitTransform(t.box, t.params, at, TRANSFORM_HANDLE_SLOP / this.viewport.zoom);
+    if (hover !== t.hover) {
+      this.transform = { ...t, hover };
+      this.changed();
+    }
   }
 
   private sample(e: PointerEvent): void {
@@ -1644,13 +4452,51 @@ export class Editor {
         if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
         else dx = 0;
       }
+      // Snapping: the moved content's edges or centre onto guides, the canvas and other layers.
+      const snap = this.moveSnap;
+      if (snap) {
+        const t = SNAP_PX / this.viewport.zoom;
+        const b = snap.bounds;
+        if (!e.shiftKey || dx !== 0)
+          dx += Math.round(
+            snapOffset([b.x0 + dx, b.x1 + dx, (b.x0 + b.x1) / 2 + dx], snap.targets.x, t).offset,
+          );
+        if (!e.shiftKey || dy !== 0)
+          dy += Math.round(
+            snapOffset([b.y0 + dy, b.y1 + dy, (b.y0 + b.y1) / 2 + dy], snap.targets.y, t).offset,
+          );
+      }
       if (dx !== this.moving.dx || dy !== this.moving.dy) {
         this.moving = { ...this.moving, dx, dy };
         this.requestRender(e.timeStamp);
       }
       return;
     }
+    if (this.transform) return this.transformMove(e);
+    if (this.guideDrag && e.pointerId === this.guideDrag.pointerId)
+      return this.dragGuideTo(e.clientX, e.clientY);
+    if (!e.buttons && this.doc && this.effectiveTool(this.modifiers) === 'move') {
+      const hover = this.guideAt(this.docPoint(e))?.orientation ?? null;
+      if (hover !== this.guideHover) {
+        this.guideHover = hover;
+        this.changed();
+      }
+    }
     if (this.sampling && e.pointerId === this.sampling.pointerId) return this.sample(e);
+    if (this.marqueeDrag && e.pointerId === this.marqueeDrag.pointerId) return this.moveMarquee(e);
+    if (this.gradientDrag && e.pointerId === this.gradientDrag.pointerId) return this.moveGradient(e);
+    if (this.cloneStroke && e.pointerId === this.cloneStroke.pointerId) return this.moveClone(e);
+    if (this.shapeDrag && e.pointerId === this.shapeDrag.pointerId) {
+      const p = this.docPoint(e);
+      this.shapeDrag = { ...this.shapeDrag, current: { x: p.x, y: p.y }, shift: e.shiftKey, alt: e.altKey };
+      return this.changed();
+    }
+    if (this.textDrag && e.pointerId === this.textDrag.pointerId) {
+      const p = this.docPoint(e);
+      this.textDrag = { ...this.textDrag, current: { x: p.x, y: p.y } };
+      return this.changed();
+    }
+    if (this.lassoDraw) return this.lassoMove(e);
     if (this.tool === 'crop') return this.moveCrop(e);
     const stroke = this.stroke;
     if (!stroke || e.pointerId !== stroke.pointerId) return;
@@ -1670,11 +4516,29 @@ export class Editor {
       this.changed();
     }
     if (this.sampling && e.pointerId === this.sampling.pointerId) this.sampling = null;
+    if (this.transform?.drag && e.pointerId === this.transform.drag.pointerId) {
+      this.transform = { ...this.transform, drag: null };
+      this.changed();
+    }
     if (this.cropDrag && e.pointerId === this.cropDrag.pointerId) this.endCrop();
+    if (this.marqueeDrag && e.pointerId === this.marqueeDrag.pointerId) this.endMarquee();
+    if (this.gradientDrag && e.pointerId === this.gradientDrag.pointerId) void this.endGradient();
+    if (this.cloneStroke && e.pointerId === this.cloneStroke.pointerId) this.endClone();
+    if (this.textDrag && e.pointerId === this.textDrag.pointerId) this.endTextDrag();
+    if (this.shapeDrag && e.pointerId === this.shapeDrag.pointerId) this.endShape();
+    if (this.lassoDraw?.kind === 'freehand' && e.pointerId === this.lassoDraw.pointerId) this.finishLasso();
+    if (this.guideDrag && e.pointerId === this.guideDrag.pointerId) this.endGuideDrag();
     if (this.moving && e.pointerId === this.moving.pointerId) {
-      const { layerId, dx, dy } = this.moving;
+      const { layerIds, dx, dy } = this.moving;
       this.moving = null;
-      if (this.doc && (dx !== 0 || dy !== 0)) this.exec(translateLayer(this.doc, layerId, dx, dy));
+      this.moveSnap = null;
+      if (this.doc && (dx !== 0 || dy !== 0))
+        this.exec(
+          translateMoves(
+            this.doc,
+            layerIds.map((id) => ({ id, dx, dy })),
+          ),
+        );
       else this.requestRender();
     }
     if (this.stroke && e.pointerId === this.stroke.pointerId) {
@@ -1737,16 +4601,39 @@ export class Editor {
       return;
     }
     const start = performance.now();
-    const layer = doc.raster(stroke.layerId);
+    if (stroke.quick) return this.commitQuickMaskStroke(stroke, doc);
+    const layer = doc.masked(stroke.layerId);
     const preserveAlpha = layer.locks.transparency;
     const before = new Map<TileKey, Tile | undefined>();
     const after = new Map<TileKey, Tile | undefined>();
+    const selection = doc.selection;
+    const layerMask = stroke.mask ? layer.mask : null;
     for (const key of this.strokeBuffer.keys()) {
       const [tileX, tileY] = parseTileKey(key);
-      const old = layer.tiles.get(key);
+      const old = hasPixels(layer) ? layer.tiles.get(key) : undefined;
+      // Painting only reaches selected pixels, in proportion to their coverage (FR-SEL-06).
+      const mask = selection?.tile(key);
+      if (selection && !mask) continue;
+      const coverage = this.strokeBuffer.readCoverage(key);
+      if (mask && !mask.full) for (let i = 0; i < coverage.length; i++) coverage[i]! *= mask.data[i]! / 255;
+      if (layerMask && stroke.mask) {
+        const oldMask = layerMask.grid.get(key);
+        const nextMask = applyMaskStroke(
+          oldMask,
+          layerMask.background,
+          coverage,
+          stroke.mask.value,
+          stroke.settings,
+        );
+        if (nextMask !== oldMask) {
+          before.set(key, oldMask);
+          after.set(key, nextMask);
+        }
+        continue;
+      }
       const next = applyStroke(
         old,
-        this.strokeBuffer.readCoverage(key),
+        coverage,
         stroke.settings,
         {
           tileX,
@@ -1765,7 +4652,9 @@ export class Editor {
     if (after.size > 0) {
       if (stroke.tool !== 'eraser') this.addRecent(stroke.settings.color);
       const label = { brush: 'Brush', pencil: 'Pencil', eraser: 'Eraser' }[stroke.tool];
-      this.history.execute(new PaintTilesCommand(label, layer.id, before, after));
+      this.history.execute(
+        new PaintTilesCommand(label, layer.id, before, after, layerMask ? 'mask' : 'pixels'),
+      );
     } else {
       this.requestRender();
     }
@@ -1800,24 +4689,45 @@ export class Editor {
       return;
     }
     const strokeLayer = this.stroke ? this.doc.layer(this.stroke.layerId) : null;
-    const preview = this.stroke
-      ? {
-          buffer: this.strokeBuffer,
-          layerId: this.stroke.layerId,
-          settings: this.stroke.settings,
-          preserveAlpha: strokeLayer?.locks.transparency ?? false,
-        }
-      : undefined;
+    const quick = this.quickMask && this.stroke?.quick ? this.stroke : null;
+    const preview =
+      this.stroke && !quick
+        ? {
+            buffer: this.strokeBuffer,
+            layerId: this.stroke.layerId,
+            settings: this.stroke.settings,
+            preserveAlpha: strokeLayer?.locks.transparency ?? false,
+            selection: this.doc?.selection ?? null,
+            onMask: this.stroke.mask ? { target: this.stroke.mask.value / 255 } : null,
+          }
+        : undefined;
     const move = this.moving
       ? { layerIds: this.moving.rasterIds, dx: this.moving.dx, dy: this.moving.dy }
       : undefined;
+    const shown = this.transformShown();
     this.compositor.render(
-      this.doc,
+      shown?.doc ??
+        this.clonePreview ??
+        this.textEditPreview() ??
+        this.adjustPreview ??
+        this.filterPreview ??
+        this.doc,
       this.viewport,
       { cssWidth, cssHeight, width, height, dpr },
       preview,
       move,
-      { pixelGrid: this.pixelGrid },
+      {
+        pixelGrid: this.pixelGrid,
+        transform: shown,
+        quickMask: this.quickMask
+          ? {
+              selection: this.doc.selection,
+              stroke: quick
+                ? { buffer: this.strokeBuffer, settings: quick.settings, target: quick.quick!.value / 255 }
+                : null,
+            }
+          : null,
+      },
     );
     // Overlays (scrollbars, crop box) follow pans and zooms through the separate view store.
     const { zoom, panX, panY } = this.viewport;
@@ -1834,6 +4744,8 @@ export class Editor {
     }
     // NFR-PERF-02: pointer event → frame submitted. Read by the benchmark/E2E via the Performance API.
     const now = performance.now();
+    for (const t of this.pendingAdjustTimes.splice(0))
+      performance.measure('adjust-latency', { start: t, end: now });
     for (const t of this.pendingInputTimes.splice(0))
       performance.measure('brush-latency', { start: t, end: now });
   }
@@ -1849,9 +4761,46 @@ export class Editor {
 }
 
 /** Identity of a layer's pixels: changes when any tile is replaced (tiles are immutable). */
+/** Changes when a mask's tiles or background change (thumbnail cache key). */
+function maskKey(mask: NonNullable<RasterLayerOf['mask']>): string {
+  let sum: number = mask.background;
+  for (const [key, tile] of mask.grid.entries()) {
+    let h = tile.id;
+    for (let i = 0; i < key.length; i++) h = (Math.imul(h, 31) + key.charCodeAt(i)) | 0;
+    sum = (sum + h) | 0;
+  }
+  return `m${mask.grid.size}:${sum}`;
+}
+
+/** The document with one raster layer's tiles replaced, for a preview only (the document is not touched). */
+function withLayerTiles(doc: Document, id: string, tiles: TileGrid): Document {
+  const swap = (list: readonly Layer[]): Layer[] =>
+    list.map((l): Layer => {
+      if (l.type === 'group') return { ...l, children: swap(l.children) };
+      return l.id === id && l.type === 'raster' ? { ...l, tiles } : l;
+    });
+  const preview = new Document(doc.width, doc.height, swap(doc.layers));
+  preview.selection = doc.selection;
+  return preview;
+}
+
+/** A layer mask's RGBA grid showing `shown` (coverage in alpha); tiles equal to `background` are left out. */
+function maskGridOf(shown: Mask, doc: Document, background: 0 | 255): TileGrid {
+  const grid = new TileGrid();
+  for (const key of tileKeysInRect(0, 0, doc.width, doc.height)) {
+    const t = shown.tile(key);
+    if ((background === 0 && !t) || (background === 255 && t?.full)) continue;
+    const data = new Uint8ClampedArray(TILE_BYTES);
+    for (let i = 0; i < TILE_SIZE * TILE_SIZE; i++) data[i * 4 + 3] = t ? t.data[i]! : 0;
+    grid.set(key, createTile(data));
+  }
+  return grid;
+}
+
 function contentKey(layer: Layer): string {
   if (layer.type === 'group')
     return `g(${layer.children.map((c) => `${c.visible ? '' : '!'}${c.opacity}${c.blendMode}${contentKey(c)}`).join(',')})`;
+  if (layer.type === 'adjustment') return `a${JSON.stringify(layer.adjustment)}`;
   // Order-independent hash of (position, tile id) pairs: a tile moved to another position changes it too.
   let sum = 0;
   let xor = 0;
@@ -1872,6 +4821,7 @@ function layerRows(layers: Layer[]): LayerRow[] {
       rows.push({
         id: l.id,
         type: l.type,
+        adjustment: l.type === 'adjustment' ? l.adjustment.kind : null,
         name: l.name,
         visible: l.visible,
         opacity: l.opacity,
@@ -1883,6 +4833,11 @@ function layerRows(layers: Layer[]): LayerRow[] {
         depth,
         parentId,
         contentKey: contentKey(l),
+        clipped: l.type !== 'group' && l.clipped && i > 0,
+        mask:
+          l.type !== 'group' && l.mask
+            ? { enabled: l.mask.enabled, linked: l.mask.linked, key: maskKey(l.mask) }
+            : null,
       });
       if (l.type === 'group' && !l.collapsed) visit(l.children, depth + 1, l.id);
     }

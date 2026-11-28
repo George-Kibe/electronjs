@@ -8,12 +8,22 @@ type ToolInfo = { id: Tool; label: string; key: string; icon: string };
 /** Tool groups (docs/03 §4). Groups with more than one tool open a flyout on right-click or long-press. */
 const GROUPS: ToolInfo[][] = [
   [{ id: 'move', label: 'Move', key: 'V', icon: '✥' }],
+  [{ id: 'marquee', label: 'Marquee', key: 'M', icon: '⬚' }],
+  [{ id: 'lasso', label: 'Lasso', key: 'L', icon: '➰' }],
+  [{ id: 'wand', label: 'Magic Wand', key: 'W', icon: '🪄' }],
   [{ id: 'crop', label: 'Crop', key: 'C', icon: '⛶' }],
   [
     { id: 'brush', label: 'Brush', key: 'B', icon: '🖌' },
     { id: 'pencil', label: 'Pencil', key: 'B', icon: '✎' },
   ],
+  [{ id: 'clone', label: 'Clone Stamp', key: 'S', icon: '⎘' }],
+  [{ id: 'text', label: 'Type', key: 'T', icon: 'T' }],
+  [{ id: 'shape', label: 'Shape', key: 'U', icon: '▭' }],
   [{ id: 'eraser', label: 'Eraser', key: 'E', icon: '⌫' }],
+  [
+    { id: 'bucket', label: 'Paint Bucket', key: 'G', icon: '🪣' },
+    { id: 'gradient', label: 'Gradient', key: 'G', icon: '▦' },
+  ],
   [{ id: 'eyedropper', label: 'Eyedropper', key: 'I', icon: '💧' }],
   [{ id: 'hand', label: 'Hand', key: 'H', icon: '✋' }],
   [{ id: 'zoom', label: 'Zoom', key: 'Z', icon: '🔍' }],
@@ -26,6 +36,9 @@ type Props = {
   onEditColor: (which: 'foreground' | 'background') => void;
   onSwap: () => void;
   onReset: () => void;
+  /** Quick Mask (Q, FR-SEL-06). */
+  quickMask: boolean;
+  onQuickMask: () => void;
 };
 
 function ToolGroup({
@@ -130,7 +143,16 @@ function ToolGroup({
   );
 }
 
-export function ToolBar({ tool, colors, onSelect, onEditColor, onSwap, onReset }: Props) {
+export function ToolBar({
+  tool,
+  colors,
+  onSelect,
+  onEditColor,
+  onSwap,
+  onReset,
+  quickMask,
+  onQuickMask,
+}: Props) {
   const fg = rgbToHex(colors.foreground);
   const bg = rgbToHex(colors.background);
   return (
@@ -175,6 +197,16 @@ export function ToolBar({ tool, colors, onSelect, onEditColor, onSwap, onReset }
           <span aria-hidden className="absolute right-0 bottom-0 h-2 w-2 border border-black/50 bg-white" />
         </button>
       </div>
+      <Button
+        active={quickMask}
+        aria-pressed={quickMask}
+        aria-label="Quick Mask (Q)"
+        title="Quick Mask (Q): paint the selection — black removes, white adds"
+        className="mt-2 h-8 w-8"
+        onClick={onQuickMask}
+      >
+        ◩
+      </Button>
     </nav>
   );
 }

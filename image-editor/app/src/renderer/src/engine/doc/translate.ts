@@ -11,8 +11,17 @@ import {
   type Tile,
   type TileKey,
 } from '../tiles/tile';
-import type { Command, DirtySet } from './commands';
-import { walkLayers, type Document, type Layer, type RasterLayer } from './document';
+import type { Command, DirtySet, TileHolder } from './commands';
+import {
+  hasPixels,
+  isVector,
+  shiftText,
+  walkLayers,
+  type Document,
+  type Layer,
+  type RasterLayer,
+  type VectorLayer,
+} from './document';
 
 /**
  * Move tool operations (FR-TRF-07): translate a layer's pixels by whole pixels, align to the canvas and
@@ -48,11 +57,15 @@ export function translateGrid(
   );
 }
 
-/** The raster layers a move of `id` affects: the layer itself, or every raster layer inside a group. */
-export function movedRasters(doc: Document, id: string): RasterLayer[] {
+/**
+ * The layers with pixels a move of `id` affects: the layer itself, or every raster and text layer inside a
+ * group (text moves with its rendering).
+ */
+export function movedRasters(doc: Document, id: string): Array<RasterLayer | VectorLayer> {
   const layer = doc.layer(id);
-  if (layer.type === 'raster') return [layer];
-  return [...walkLayers(layer.children)].flatMap((l) => (l.layer.type === 'raster' ? [l.layer] : []));
+  if (hasPixels(layer)) return [layer];
+  if (layer.type === 'adjustment') return [];
+  return [...walkLayers(layer.children)].flatMap((l) => (hasPixels(l.layer) ? [l.layer] : []));
 }
 
 /** Why the layer `id` cannot be moved, or null if it can (position lock, FR-LAY-02). */
@@ -69,6 +82,26 @@ export function moveBlocker(doc: Document, id: string): string | null {
 }
 
 type Pixels = ReadonlyMap<string, readonly [TileKey, Tile][]>;
+/** Text layers in the move: their transform before and after (the text follows its rendering). */
+type TextMoves = ReadonlyMap<string, { before: number[]; after: number[] }>;
+
+/** A layer's [key, tile] list as a TileHolder (history swaps its tiles in place, FR-HIS-03). */
+function entryHolder(list: readonly [TileKey, Tile][]): TileHolder {
+  const entries = list as [TileKey, Tile][];
+  let index: Map<TileKey, number> | null = null;
+  const at = (key: TileKey) => (index ??= new Map(entries.map(([k], i) => [k, i]))).get(key);
+  return {
+    entries: () => entries,
+    get: (key) => {
+      const i = at(key);
+      return i === undefined ? undefined : entries[i]![1];
+    },
+    set: (key, tile) => {
+      const i = at(key);
+      if (i !== undefined && tile) entries[i] = [key, tile];
+    },
+  };
+}
 
 /** Replaces the pixels of one or more raster layers (a move). Coalesces consecutive nudges (docs/02 §6). */
 export class TranslateCommand implements Command {
@@ -76,23 +109,29 @@ export class TranslateCommand implements Command {
     readonly label: string,
     private readonly before: Pixels,
     private readonly after: Pixels,
+    private readonly texts: TextMoves = new Map(),
   ) {}
 
-  private apply(doc: Document, pixels: Pixels): DirtySet {
+  private apply(doc: Document, pixels: Pixels, side: 'before' | 'after'): DirtySet {
     for (const [id, entries] of pixels) {
-      const grid = doc.raster(id).tiles;
+      // `<id>#mask`: the layer's linked mask moves with it.
+      const grid = id.endsWith('#mask') ? doc.masked(id.slice(0, -5)).mask!.grid : doc.pixels(id).tiles;
       grid.clear();
       for (const [key, tile] of entries) grid.set(key, tile);
     }
-    return { layerIds: [...pixels.keys()], tiles: 'all' };
+    for (const [id, t] of this.texts) {
+      const layer = doc.layer(id);
+      if (isVector(layer)) layer.transform = t[side];
+    }
+    return { layerIds: [...pixels.keys()].map((id) => id.replace(/#mask$/, '')), tiles: 'all' };
   }
 
   do(doc: Document): DirtySet {
-    return this.apply(doc, this.after);
+    return this.apply(doc, this.after, 'after');
   }
 
   undo(doc: Document): DirtySet {
-    return this.apply(doc, this.before);
+    return this.apply(doc, this.before, 'before');
   }
 
   /** Bytes of tiles created by the move (tiles shared with the previous state cost nothing). */
@@ -105,12 +144,22 @@ export class TranslateCommand implements Command {
     return n;
   }
 
+  tileHolders(): Iterable<TileHolder> {
+    return [this.before, this.after].flatMap((pixels) => [...pixels.values()].map(entryHolder));
+  }
+
   /** The editor coalesces arrow-key nudges of the same layers: one undo step, exact before and after. */
   mergeWith(next: Command): Command | null {
     if (!(next instanceof TranslateCommand) || next.label !== this.label) return null;
     const ids = [...this.after.keys()].join();
     if ([...next.before.keys()].join() !== ids) return null;
-    return new TranslateCommand(this.label, this.before, next.after);
+    const texts = new Map(
+      [...this.texts].map(([id, t]) => [
+        id,
+        { before: t.before, after: next.texts.get(id)?.after ?? t.after },
+      ]),
+    );
+    return new TranslateCommand(this.label, this.before, next.after, texts);
   }
 }
 
@@ -122,17 +171,39 @@ export function translateLayer(
   dy: number,
   label = 'Move',
 ): TranslateCommand | null {
-  dx = Math.round(dx);
-  dy = Math.round(dy);
-  if ((dx === 0 && dy === 0) || moveBlocker(doc, id)) return null;
+  return translateMoves(doc, [{ id, dx, dy }], label);
+}
+
+/**
+ * Moves several layers, each by its own whole-pixel offset, as one command (FR-LAY-08: move, align and
+ * distribute several layers). Linked masks move with their layers. Null if nothing moves or one is locked.
+ */
+export function translateMoves(
+  doc: Document,
+  moves: ReadonlyArray<{ id: string; dx: number; dy: number }>,
+  label = 'Move',
+): TranslateCommand | null {
   const range = tileRange(doc.width, doc.height, TILE_SIZE);
   const before = new Map<string, [TileKey, Tile][]>();
   const after = new Map<string, [TileKey, Tile][]>();
-  for (const layer of movedRasters(doc, id)) {
-    before.set(layer.id, [...layer.tiles.entries()]);
-    after.set(layer.id, [...translateGrid(layer.tiles, dx, dy, range).entries()]);
+  const texts = new Map<string, { before: number[]; after: number[] }>();
+  for (const move of moves) {
+    const dx = Math.round(move.dx);
+    const dy = Math.round(move.dy);
+    if (dx === 0 && dy === 0) continue;
+    if (moveBlocker(doc, move.id)) return null;
+    for (const layer of movedRasters(doc, move.id)) {
+      if (before.has(layer.id)) continue; // already moved (a layer inside a moved group)
+      before.set(layer.id, [...layer.tiles.entries()]);
+      after.set(layer.id, [...translateGrid(layer.tiles, dx, dy, range).entries()]);
+      if (isVector(layer)) texts.set(layer.id, { before: layer.transform, after: shiftText(layer, dx, dy) });
+      if (layer.mask?.linked) {
+        before.set(`${layer.id}#mask`, [...layer.mask.grid.entries()]);
+        after.set(`${layer.id}#mask`, [...translateGrid(layer.mask.grid, dx, dy, range).entries()]);
+      }
+    }
   }
-  return new TranslateCommand(label, before, after);
+  return before.size ? new TranslateCommand(label, before, after, texts) : null;
 }
 
 export type AlignEdge = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
@@ -172,7 +243,7 @@ export function layerAt(doc: Document, x: number, y: number, mode: 'layer' | 'gr
       if (l.type === 'group') {
         const hit = search(l.children);
         if (hit) return hit;
-      } else if (l.tiles.pixel(px, py)[3] > 0) {
+      } else if (hasPixels(l) && l.tiles.pixel(px, py)[3] > 0) {
         return l.id;
       }
     }

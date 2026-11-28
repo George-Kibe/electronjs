@@ -1,16 +1,20 @@
 import type { BrushSettings } from '../brush/brush';
 import { GRAIN_SIZE, tipGrain, type BrushTip } from '../brush/tips';
-import { blendModeIndex } from '../doc/blend';
-import type { Document, Layer } from '../doc/document';
+import { blendModeIndex, DISSOLVE } from '../doc/blend';
+import { isNeutral, preparedFor, type Adjustment } from '../ops/adjust';
+import { hasPixels, type Document, type Layer, type RasterLayer, type VectorLayer } from '../doc/document';
+import type { Mask, MaskTile } from '../doc/selection';
 import { PIXEL_GRID_ZOOM, type Viewport } from '../render/viewport';
 import { parseTileKey, TILE_SIZE, tileKey, type TileKey } from '../tiles/tile';
 import { createProgram, createUnitQuad, type Program } from './program';
 import blendGlsl from './shaders/blend.glsl?raw';
+import adjustFrag from './shaders/adjust.frag?raw';
 import checkerFrag from './shaders/checker.frag?raw';
 import gridFrag from './shaders/grid.frag?raw';
 import groupFrag from './shaders/group.frag?raw';
 import layerFrag from './shaders/layer.frag?raw';
 import quadVert from './shaders/quad.vert?raw';
+import quickMaskFrag from './shaders/quickmask.frag?raw';
 import screenVert from './shaders/screen.vert?raw';
 import tileVert from './shaders/tile.vert?raw';
 import { StrokeBuffer, type StrokeFormat } from './stroke-buffer';
@@ -22,7 +26,30 @@ export type StrokePreview = {
   settings: BrushSettings;
   /** Transparency lock: the preview keeps each pixel's alpha (FR-LAY-02). */
   preserveAlpha: boolean;
+  /** The stroke only reaches selected pixels (FR-SEL-06); null or absent = everywhere. */
+  selection?: Mask | null;
+  /** The stroke paints the layer's mask toward `maskTarget` (0..1) instead of its pixels (FR-LAY-04). */
+  onMask?: { target: number } | null;
 };
+
+/**
+ * Quick Mask (FR-SEL-06): the selection shown as a red overlay on unselected pixels (null selection = all
+ * selected), and a stroke painting it toward `target` (0..1).
+ */
+export type QuickMaskOverlay = {
+  selection: Mask | null;
+  stroke?: { buffer: StrokeBuffer; settings: BrushSettings; target: number } | null;
+};
+
+/** Free Transform in progress (FR-TRF-04): these raster layers are drawn under `matrix` (doc → doc). */
+export type TransformPreview = { layerIds: ReadonlySet<string>; matrix: readonly number[] };
+
+const IDENTITY3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+
+/** An affine [a, b, c, d, e, f] as a column-major mat3. */
+function mat3(m: readonly number[]): Float32Array {
+  return new Float32Array([m[0]!, m[1]!, 0, m[2]!, m[3]!, 0, m[4]!, m[5]!, 1]);
+}
 
 /** Move tool drag in progress (FR-TRF-07): these raster layers are drawn shifted by whole pixels. */
 export type MovePreview = { layerIds: ReadonlySet<string>; dx: number; dy: number };
@@ -36,6 +63,7 @@ type DrawContext = {
   size: Size;
   stroke?: StrokePreview;
   move?: MovePreview;
+  transform?: TransformPreview;
 };
 
 type Size = { cssWidth: number; cssHeight: number; width: number; height: number; dpr: number };
@@ -66,7 +94,16 @@ export class Compositor {
   private readonly checkerProgram: Program;
   private readonly presentProgram: Program;
   private readonly gridProgram: Program;
+  private readonly quickMaskProgram: Program;
+  private readonly adjustProgram: Program;
+  /** Screen px → document px for this frame (Dissolve in group buffers). */
+  private screenToDoc: [number, number, number, number] = [1, 0, -1, 0];
+  /** Each adjustment layer's lookup table, re-uploaded when its adjustment object is replaced. */
+  private readonly luts = new Map<string, { adjustment: Adjustment; texture: WebGLTexture }>();
   private readonly grains = new Map<BrushTip, WebGLTexture>();
+  /** Selection mask textures (R8) of the stroke preview, for the selection in `maskOwner`. */
+  private readonly masks = new Map<MaskTile, WebGLTexture>();
+  private maskOwner: Mask | null = null;
   private readonly vao: WebGLVertexArrayObject;
   private readonly linearSampler: WebGLSampler;
   private readonly nearestSampler: WebGLSampler;
@@ -85,6 +122,8 @@ export class Compositor {
     // never show, with exactly the same edge as the checkerboard.
     this.presentProgram = createProgram(gl, quadVert, withBlend(groupFrag));
     this.gridProgram = createProgram(gl, quadVert, gridFrag);
+    this.quickMaskProgram = createProgram(gl, tileVert, quickMaskFrag);
+    this.adjustProgram = createProgram(gl, tileVert, withBlend(adjustFrag));
     this.vao = gl.createVertexArray()!;
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -164,9 +203,14 @@ export class Compositor {
     size: Size,
     stroke?: StrokePreview,
     move?: MovePreview,
-    overlays: { pixelGrid?: boolean } = {},
+    overlays: {
+      pixelGrid?: boolean;
+      quickMask?: QuickMaskOverlay | null;
+      transform?: TransformPreview | null;
+    } = {},
   ): void {
     const gl = this.gl;
+    this.textures.beginFrame();
     this.resizePool(size.width, size.height);
     gl.viewport(0, 0, size.width, size.height);
     gl.bindVertexArray(this.vao);
@@ -181,7 +225,16 @@ export class Compositor {
       x1: Math.min(doc.width, r.x1),
       y1: Math.min(doc.height, r.y1),
     };
-    this.drawLayers(doc.layers, main, { docToClip, visible, rect, viewport, size, stroke, move });
+    const transform = overlays.transform ?? undefined;
+    // Dissolve in a group buffer needs the document pixel under each screen pixel (GL y points up).
+    const k = 1 / (size.dpr * viewport.zoom);
+    this.screenToDoc = [
+      k,
+      -viewport.panX / viewport.zoom,
+      -k,
+      (size.cssHeight - viewport.panY) / viewport.zoom,
+    ];
+    this.drawLayers(doc.layers, main, { docToClip, visible, rect, viewport, size, stroke, move, transform });
 
     // Present: surround, checkerboard under the document, then the composite (premultiplied source-over).
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -207,6 +260,7 @@ export class Compositor {
     gl.uniform1i(present.uniform('u_blendMode'), 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     this.release(main);
+    if (overlays.quickMask) this.drawQuickMask(overlays.quickMask, doc, visible, docToClip);
     if (overlays.pixelGrid && viewport.zoom >= PIXEL_GRID_ZOOM) {
       const grid = this.gridProgram;
       gl.useProgram(grid.program);
@@ -221,11 +275,63 @@ export class Compositor {
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(null);
+    this.textures.endFrame();
+  }
+
+  /** Quick Mask: 50 % red over unselected pixels, on screen after the composite (FR-SEL-06). */
+  private drawQuickMask(
+    qm: QuickMaskOverlay,
+    doc: Document,
+    visible: TileKey[],
+    docToClip: Float32Array,
+  ): void {
+    const gl = this.gl;
+    const p = this.quickMaskProgram;
+    gl.useProgram(p.program);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniformMatrix3fv(p.uniform('u_docToClip'), false, docToClip);
+    gl.uniformMatrix3fv(p.uniform('u_transform'), false, IDENTITY3);
+    gl.uniform1f(p.uniform('u_tileSize'), TILE_SIZE);
+    gl.uniform2f(p.uniform('u_docSize'), doc.width, doc.height);
+    gl.uniform1i(p.uniform('u_mask'), 4);
+    gl.uniform1i(p.uniform('u_stroke'), 1);
+    gl.uniform1i(p.uniform('u_grain'), 3);
+    const stroke = qm.stroke ?? null;
+    const grain = stroke && !stroke.settings.aliased ? this.grainTexture(stroke.settings.tip) : null;
+    gl.uniform1i(p.uniform('u_hasGrain'), grain ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, grain);
+    gl.uniform1f(p.uniform('u_brushOpacity'), stroke?.settings.opacity ?? 1);
+    gl.uniform1f(p.uniform('u_target'), stroke?.target ?? 1);
+    for (const key of visible) {
+      const sel = qm.selection;
+      const tile = sel?.tile(key);
+      const strokeTex = stroke?.buffer.texture(key);
+      const mode = !sel || tile?.full ? 0 : tile ? 1 : 2;
+      if (mode === 0 && !strokeTex) continue; // fully selected and untouched: nothing to tint
+      const [tx, ty] = parseTileKey(key);
+      gl.uniform2f(p.uniform('u_tileOrigin'), tx * TILE_SIZE, ty * TILE_SIZE);
+      gl.uniform1i(p.uniform('u_maskMode'), mode);
+      gl.uniform1i(p.uniform('u_hasStroke'), strokeTex ? 1 : 0);
+      if (mode === 1) {
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, this.maskTexture(sel!, tile!));
+      }
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, strokeTex ?? null);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
   }
 
   private drawLayers(layers: readonly Layer[], target: Target, ctx: DrawContext): void {
+    /** The clipping base for the layers above it: the last unclipped layer (FR-LAY-05, as flatten.ts). */
+    let base: Layer | null = null;
     for (const layer of layers) {
+      const clipped = layer.type !== 'group' && layer.clipped && base !== null;
+      if (!clipped) base = layer;
       if (!layer.visible) continue;
+      if (clipped && !base!.visible) continue;
       if (layer.type === 'group') {
         if (layer.passThrough && layer.opacity === 1) {
           this.drawLayers(layer.children, target, ctx);
@@ -236,10 +342,16 @@ export class Compositor {
         this.drawLayers(layer.children, buffer, ctx);
         this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, target.framebuffer);
         const mode = layer.passThrough ? 0 : blendModeIndex(layer.blendMode);
-        const backdrop = mode === 0 ? null : this.backdropOf(target);
+        const backdrop = mode === 0 || mode === DISSOLVE ? null : this.backdropOf(target);
         this.drawBuffer(buffer, layer.opacity, mode, backdrop);
         if (backdrop) this.release(backdrop);
         this.release(buffer);
+        continue;
+      }
+      if (layer.type === 'adjustment') {
+        const clip = clipped && hasPixels(base!) ? base! : null;
+        const preview = ctx.stroke?.layerId === layer.id && ctx.stroke.onMask ? ctx.stroke : undefined;
+        this.drawAdjustment(layer, target, ctx, clip, preview);
         continue;
       }
       const opacity = layer.opacity * layer.fillOpacity;
@@ -247,24 +359,27 @@ export class Compositor {
       if (opacity === 0) continue;
       const mode = blendModeIndex(layer.blendMode);
       this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, target.framebuffer);
-      const backdrop = mode === 0 ? null : this.backdropOf(target);
-      this.drawRaster(layer, opacity, mode, backdrop, ctx, preview);
+      const backdrop = mode === 0 || mode === DISSOLVE ? null : this.backdropOf(target);
+      const clip = clipped && hasPixels(base!) ? base! : null;
+      this.drawRaster(layer, opacity, mode, backdrop, ctx, preview, clip);
       if (backdrop) this.release(backdrop);
     }
   }
 
   private drawRaster(
-    layer: Extract<Layer, { type: 'raster' }>,
+    layer: RasterLayer | VectorLayer,
     opacity: number,
     mode: number,
     backdrop: Target | null,
     ctx: DrawContext,
     preview: StrokePreview | undefined,
+    clip: RasterLayer | VectorLayer | null = null,
   ): void {
     const gl = this.gl;
     const p = this.layerProgram;
     gl.useProgram(p.program);
-    if (mode === 0) {
+    // Dissolve is drawn with Normal's blending; the shader keeps or drops each pixel.
+    if (mode === 0 || mode === DISSOLVE) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     } else {
@@ -273,6 +388,9 @@ export class Compositor {
       gl.bindTexture(gl.TEXTURE_2D, backdrop!.texture);
     }
     gl.uniformMatrix3fv(p.uniform('u_docToClip'), false, ctx.docToClip);
+    // A layer under Free Transform draws all its tiles through the matrix (the viewport culling does not apply).
+    const transformed = ctx.transform?.layerIds.has(layer.id) ? ctx.transform : undefined;
+    gl.uniformMatrix3fv(p.uniform('u_transform'), false, transformed ? mat3(transformed.matrix) : IDENTITY3);
     gl.uniform1f(p.uniform('u_tileSize'), TILE_SIZE);
     gl.uniform1i(p.uniform('u_tile'), 0);
     gl.uniform1i(p.uniform('u_stroke'), 1);
@@ -285,6 +403,7 @@ export class Compositor {
       gl.uniform3f(p.uniform('u_color'), r / 255, g / 255, b / 255);
       gl.uniform1f(p.uniform('u_brushOpacity'), preview.settings.opacity);
       gl.uniform1i(p.uniform('u_mode'), preview.settings.mode === 'erase' ? 1 : 0);
+      gl.uniform1i(p.uniform('u_paintBlend'), blendModeIndex(preview.settings.blendMode ?? 'normal'));
       gl.uniform1i(p.uniform('u_preserveAlpha'), preview.preserveAlpha ? 1 : 0);
       const grain = preview.settings.aliased ? null : this.grainTexture(preview.settings.tip);
       gl.uniform1i(p.uniform('u_hasGrain'), grain ? 1 : 0);
@@ -294,12 +413,67 @@ export class Compositor {
     } else {
       gl.uniform1i(p.uniform('u_hasGrain'), 0);
     }
+    gl.uniform1i(p.uniform('u_mask'), 4);
+    gl.uniform1i(p.uniform('u_hasMask'), 0);
+    const selection = preview?.selection ?? null;
+    // The layer mask (FR-LAY-04): sampled with the layer's sampler on unit 5, so filtering matches.
+    const layerMask = layer.mask?.enabled || preview?.onMask ? (layer.mask ?? null) : null;
+    gl.uniform1i(p.uniform('u_layerMaskTile'), 5);
+    gl.uniform1f(p.uniform('u_layerMaskBackground'), (layerMask?.background ?? 255) / 255);
+    gl.uniform1i(p.uniform('u_strokeOnMask'), preview?.onMask ? 1 : 0);
+    gl.uniform1f(p.uniform('u_maskTarget'), preview?.onMask?.target ?? 1);
+    gl.bindSampler(5, ctx.viewport.zoom * ctx.size.dpr >= 2 ? this.nearestSampler : this.linearSampler);
+    // Clipping base (FR-LAY-05) on units 6 and 7, sampled like the layer.
+    const clipMask = clip?.mask?.enabled ? clip.mask : null;
+    gl.uniform1i(p.uniform('u_clip'), clip ? 1 : 0);
+    gl.uniform1i(p.uniform('u_clipTile'), 6);
+    gl.uniform1i(p.uniform('u_clipMaskTile'), 7);
+    gl.uniform1f(p.uniform('u_clipMaskBackground'), (clipMask?.background ?? 255) / 255);
+    gl.uniform1f(p.uniform('u_clipOpacity'), clip ? clip.opacity * clip.fillOpacity : 1);
+    for (const unit of [6, 7])
+      gl.bindSampler(unit, ctx.viewport.zoom * ctx.size.dpr >= 2 ? this.nearestSampler : this.linearSampler);
     const moving = ctx.move?.layerIds.has(layer.id) ? ctx.move : undefined;
     const [ox, oy] = moving ? [moving.dx, moving.dy] : [0, 0];
-    for (const key of moving ? this.movedTiles(layer, moving, ctx.rect) : ctx.visible) {
+    const keys = transformed
+      ? [...layer.tiles.keys()]
+      : moving
+        ? this.movedTiles(layer, moving, ctx.rect)
+        : ctx.visible;
+    for (const key of keys) {
       const tile = layer.tiles.get(key);
-      const strokeTex = preview?.buffer.texture(key);
+      const mask = selection?.tile(key);
+      // Outside the selection the stroke shows nothing; fully selected tiles need no mask.
+      const strokeTex = selection && !mask ? undefined : preview?.buffer.texture(key);
       if (!tile && !strokeTex) continue;
+      // Mask painting changes how the layer's own pixels show: nothing to draw without pixels.
+      if (!tile && preview?.onMask) continue;
+      const maskTileOf = layerMask?.grid.get(key);
+      // A hidden tile (hide-all background, no mask tile) draws nothing unless a mask stroke reaches it.
+      if (layerMask && !maskTileOf && layerMask.background === 0 && !(strokeTex && preview?.onMask)) continue;
+      gl.uniform1i(p.uniform('u_layerMask'), !layerMask ? 0 : maskTileOf ? 1 : 2);
+      if (clip) {
+        // Where the base has no pixels the clipped layer shows nothing.
+        const clipTile = clip.tiles.get(key);
+        if (!clipTile) continue;
+        gl.activeTexture(gl.TEXTURE6);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.get(clipTile));
+        const clipMaskTile = clipMask?.grid.get(key);
+        gl.uniform1i(p.uniform('u_clipMask'), !clipMask ? 0 : clipMaskTile ? 1 : 2);
+        if (clipMaskTile) {
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, this.textures.get(clipMaskTile));
+        }
+      }
+      if (maskTileOf) {
+        gl.activeTexture(gl.TEXTURE5);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.get(maskTileOf));
+      }
+      const partial = strokeTex && mask && !mask.full ? mask : null;
+      gl.uniform1i(p.uniform('u_hasMask'), partial ? 1 : 0);
+      if (partial) {
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, this.maskTexture(selection!, partial));
+      }
       const [tx, ty] = parseTileKey(key);
       gl.uniform2f(p.uniform('u_tileOrigin'), tx * TILE_SIZE + ox, ty * TILE_SIZE + oy);
       gl.uniform1i(p.uniform('u_hasTile'), tile ? 1 : 0);
@@ -311,6 +485,127 @@ export class Compositor {
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
     gl.bindSampler(0, null);
+    for (const unit of [5, 6, 7]) gl.bindSampler(unit, null);
+  }
+
+  /**
+   * An adjustment layer (FR-ADJ-01): adjust.frag rewrites each visible tile of `target` from a copy of it,
+   * mixing the adjusted colour in by opacity × mask (× the clipping base). Alpha is unchanged.
+   */
+  private drawAdjustment(
+    layer: Extract<Layer, { type: 'adjustment' }>,
+    target: Target,
+    ctx: DrawContext,
+    clip: RasterLayer | VectorLayer | null,
+    preview?: StrokePreview,
+  ): void {
+    const opacity = layer.opacity * layer.fillOpacity;
+    if (opacity === 0 || isNeutral(layer.adjustment)) return;
+    const gl = this.gl;
+    const prepared = preparedFor(layer.adjustment);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+    const backdrop = this.backdropOf(target);
+    const p = this.adjustProgram;
+    gl.useProgram(p.program);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix3fv(p.uniform('u_docToClip'), false, ctx.docToClip);
+    gl.uniformMatrix3fv(p.uniform('u_transform'), false, IDENTITY3);
+    gl.uniform1f(p.uniform('u_tileSize'), TILE_SIZE);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, backdrop.texture);
+    gl.uniform1i(p.uniform('u_backdrop'), 2);
+    gl.uniform1i(p.uniform('u_hasLut'), prepared.lut ? 1 : 0);
+    gl.uniform1i(p.uniform('u_lut'), 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(
+      gl.TEXTURE_2D,
+      prepared.lut ? this.lutTexture(layer.id, layer.adjustment, prepared.lut) : null,
+    );
+    gl.uniform1i(p.uniform('u_stage'), prepared.stage);
+    gl.uniform4fv(p.uniform('u_p[0]'), prepared.params);
+    gl.uniform1i(p.uniform('u_blendMode'), blendModeIndex(layer.blendMode));
+    gl.uniform1f(p.uniform('u_opacity'), opacity);
+    const sampler = ctx.viewport.zoom * ctx.size.dpr >= 2 ? this.nearestSampler : this.linearSampler;
+    const mask = layer.mask?.enabled ? layer.mask : null;
+    gl.uniform1i(p.uniform('u_layerMaskTile'), 5);
+    gl.uniform1f(p.uniform('u_layerMaskBackground'), (mask?.background ?? 255) / 255);
+    const clipMask = clip?.mask?.enabled ? clip.mask : null;
+    gl.uniform1i(p.uniform('u_clip'), clip ? 1 : 0);
+    gl.uniform1i(p.uniform('u_clipTile'), 6);
+    gl.uniform1i(p.uniform('u_clipMaskTile'), 7);
+    gl.uniform1f(p.uniform('u_clipMaskBackground'), (clipMask?.background ?? 255) / 255);
+    gl.uniform1f(p.uniform('u_clipOpacity'), clip ? clip.opacity * clip.fillOpacity : 1);
+    for (const unit of [5, 6, 7]) gl.bindSampler(unit, sampler);
+    // A stroke on the mask (painting an adjustment layer), clipped by the selection as on raster layers.
+    const selection = preview?.selection ?? null;
+    gl.uniform1i(p.uniform('u_stroke'), 1);
+    gl.uniform1i(p.uniform('u_grain'), 3);
+    gl.uniform1i(p.uniform('u_mask'), 4);
+    gl.uniform1f(p.uniform('u_maskTarget'), preview?.onMask?.target ?? 1);
+    gl.uniform1f(p.uniform('u_brushOpacity'), preview?.settings.opacity ?? 1);
+    const grain = preview && !preview.settings.aliased ? this.grainTexture(preview.settings.tip) : null;
+    gl.uniform1i(p.uniform('u_hasGrain'), grain ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, grain);
+    gl.bindSampler(1, sampler);
+    for (const key of ctx.visible) {
+      const maskTile = mask?.grid.get(key);
+      const selected = selection?.tile(key);
+      const strokeTex = !preview || (selection && !selected) ? undefined : preview.buffer.texture(key);
+      if (mask && !maskTile && mask.background === 0 && !strokeTex) continue;
+      gl.uniform1i(p.uniform('u_hasStroke'), strokeTex ? 1 : 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, strokeTex ?? null);
+      const partial = strokeTex && selected && !selected.full ? selected : null;
+      gl.uniform1i(p.uniform('u_hasMask'), partial ? 1 : 0);
+      if (partial) {
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, this.maskTexture(selection!, partial));
+      }
+      gl.uniform1i(p.uniform('u_layerMask'), !mask ? 0 : maskTile ? 1 : 2);
+      if (maskTile) {
+        gl.activeTexture(gl.TEXTURE5);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.get(maskTile));
+      }
+      if (clip) {
+        const clipTile = clip.tiles.get(key);
+        if (!clipTile) continue;
+        gl.activeTexture(gl.TEXTURE6);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.get(clipTile));
+        const clipMaskTile = clipMask?.grid.get(key);
+        gl.uniform1i(p.uniform('u_clipMask'), !clipMask ? 0 : clipMaskTile ? 1 : 2);
+        if (clipMaskTile) {
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, this.textures.get(clipMaskTile));
+        }
+      }
+      const [tx, ty] = parseTileKey(key);
+      gl.uniform2f(p.uniform('u_tileOrigin'), tx * TILE_SIZE, ty * TILE_SIZE);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+    for (const unit of [1, 5, 6, 7]) gl.bindSampler(unit, null);
+    this.release(backdrop);
+  }
+
+  /** The 256×1 RGBA8 lookup table of an adjustment layer (red, green and blue tables). */
+  private lutTexture(id: string, adjustment: Adjustment, lut: Uint8Array): WebGLTexture {
+    const gl = this.gl;
+    let entry = this.luts.get(id);
+    if (!entry) {
+      const texture = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 256, 1);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      entry = { adjustment: adjustment, texture };
+      this.luts.set(id, entry);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, lut);
+    } else if (entry.adjustment !== adjustment) {
+      gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, lut);
+      entry.adjustment = adjustment;
+    }
+    return entry.texture;
   }
 
   /** Composites a screen-space buffer onto the bound framebuffer. */
@@ -318,7 +613,8 @@ export class Compositor {
     const gl = this.gl;
     const p = this.groupProgram;
     gl.useProgram(p.program);
-    if (mode === 0) {
+    // Dissolve is drawn with Normal's blending; the shader keeps or drops each pixel.
+    if (mode === 0 || mode === DISSOLVE) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     } else {
@@ -332,15 +628,12 @@ export class Compositor {
     gl.uniform1i(p.uniform('u_backdrop'), 2);
     gl.uniform1f(p.uniform('u_opacity'), opacity);
     gl.uniform1i(p.uniform('u_blendMode'), mode);
+    gl.uniform4f(p.uniform('u_screenToDoc'), ...this.screenToDoc);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
   /** Keys of the layer's tiles that land in the visible canvas `rect` once shifted by the move offset. */
-  private movedTiles(
-    layer: Extract<Layer, { type: 'raster' }>,
-    move: MovePreview,
-    rect: DrawContext['rect'],
-  ) {
+  private movedTiles(layer: RasterLayer | VectorLayer, move: MovePreview, rect: DrawContext['rect']) {
     const keys: TileKey[] = [];
     for (const key of layer.tiles.keys()) {
       const [tx, ty] = parseTileKey(key);
@@ -352,6 +645,28 @@ export class Compositor {
   }
 
   /** R8 grain map of a textured brush tip (null for round), uploaded once. */
+  /** R8 texture of a partly selected tile; the cache belongs to one selection and is dropped with it. */
+  private maskTexture(selection: Mask, tile: MaskTile): WebGLTexture {
+    if (this.maskOwner !== selection) {
+      for (const tex of this.masks.values()) this.gl.deleteTexture(tex);
+      this.masks.clear();
+      this.maskOwner = selection;
+    }
+    let tex = this.masks.get(tile);
+    if (tex) return tex;
+    const gl = this.gl;
+    tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, TILE_SIZE, TILE_SIZE);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TILE_SIZE, TILE_SIZE, gl.RED, gl.UNSIGNED_BYTE, tile.data);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    this.masks.set(tile, tex);
+    return tex;
+  }
+
   private grainTexture(tip: BrushTip): WebGLTexture | null {
     const data = tipGrain(tip);
     if (!data) return null;
@@ -399,6 +714,10 @@ export class Compositor {
   dispose(): void {
     for (const tex of this.grains.values()) this.gl.deleteTexture(tex);
     this.grains.clear();
+    for (const tex of this.masks.values()) this.gl.deleteTexture(tex);
+    this.masks.clear();
+    for (const { texture } of this.luts.values()) this.gl.deleteTexture(texture);
+    this.luts.clear();
     this.disposePool();
     this.textures.dispose();
   }

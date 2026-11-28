@@ -1,5 +1,7 @@
 import { deflateSync, inflateSync, strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import {
+  ADJUSTMENT_KIND_NAMES,
+  AdjustmentLayerEntry,
   DocumentEntry,
   GroupLayerEntry,
   IEP_LIMITS,
@@ -8,10 +10,13 @@ import {
   IEP_VERSION,
   Manifest,
   RasterLayerEntry,
+  ShapeLayerEntry,
+  TextLayerEntry,
   tileRange,
 } from '@shared/iep-schema';
+import { MASK_TILE_BYTES } from '../doc/selection';
 import { TILE_BYTES, TILE_SIZE, parseTileKey, tileKey, type TileKey } from '../tiles/tile';
-import type { DocSnapshot, LayerSnapshot } from './snapshot';
+import type { DocSnapshot, LayerSnapshot, MaskSnapshot } from './snapshot';
 
 /** Thrown for files that are not valid projects; `message` is shown to the user. */
 export class IepError extends Error {
@@ -51,7 +56,7 @@ function uniformValue(data: Uint8Array): number | null {
   return first;
 }
 
-export function encodeTiles(tiles: ReadonlyArray<[TileKey, Uint8Array]>): Uint8Array {
+export function encodeTiles(tiles: ReadonlyArray<[TileKey, Uint8Array]>, channels: 1 | 4 = 4): Uint8Array {
   const parts: Uint8Array[] = [];
   let total = HEADER_BYTES;
   for (const [key, data] of tiles) {
@@ -77,7 +82,7 @@ export function encodeTiles(tiles: ReadonlyArray<[TileKey, Uint8Array]>): Uint8A
   out.set(MAGIC, 0);
   const dv = new DataView(out.buffer);
   dv.setUint16(4, 1, true); // version
-  dv.setUint8(6, 4); // channels
+  dv.setUint8(6, channels);
   dv.setUint8(7, 0); // alpha mode: straight
   dv.setUint16(8, TILE_SIZE, true);
   dv.setUint32(10, tiles.length, true);
@@ -93,11 +98,11 @@ export function encodeTiles(tiles: ReadonlyArray<[TileKey, Uint8Array]>): Uint8A
 type TileIndex = { tx: number; ty: number; kind: number; offset: number; length: number };
 
 /** Parses entry headers without inflating anything, so limits can be checked first. */
-function indexTiles(bin: Uint8Array, range: ReturnType<typeof tileRange>): TileIndex[] {
+function indexTiles(bin: Uint8Array, range: ReturnType<typeof tileRange>, channels: 1 | 4 = 4): TileIndex[] {
   if (bin.byteLength < HEADER_BYTES || MAGIC.some((m, i) => bin[i] !== m))
     throw new IepError('A layer in this project is damaged (bad tile header).');
   const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
-  if (dv.getUint16(4, true) !== 1 || dv.getUint8(6) !== 4 || dv.getUint16(8, true) !== TILE_SIZE)
+  if (dv.getUint16(4, true) !== 1 || dv.getUint8(6) !== channels || dv.getUint16(8, true) !== TILE_SIZE)
     throw new IepError('A layer in this project uses an unsupported tile format.');
   const count = dv.getUint32(10, true);
   if (count > IEP_LIMITS.maxTilesPerLayer || count > (range.tx1 - range.tx0) * (range.ty1 - range.ty0))
@@ -127,34 +132,42 @@ function indexTiles(bin: Uint8Array, range: ReturnType<typeof tileRange>): TileI
   return out;
 }
 
-function decodeTile(bin: Uint8Array, e: TileIndex): Uint8Array {
+function decodeTile(bin: Uint8Array, e: TileIndex, bytes: number = TILE_BYTES): Uint8Array {
   const payload = bin.subarray(e.offset, e.offset + e.length);
   if (e.kind === KIND_UNIFORM) {
-    const data = new Uint8Array(TILE_BYTES);
+    const data = new Uint8Array(bytes);
     const value = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true);
     new Uint32Array(data.buffer).fill(value);
     return data;
   }
   // Inflate into a fixed buffer one byte larger than a tile. fflate stops (without an error) when the
   // buffer is full, so memory stays bounded, and a stream that fills the extra byte is too long: a bomb.
-  const buffer = new Uint8Array(TILE_BYTES + 1);
+  const buffer = new Uint8Array(bytes + 1);
   let out: Uint8Array;
   try {
     out = inflateSync(payload, { out: buffer });
   } catch {
     throw new IepError('A layer in this project is damaged (bad compressed tile).');
   }
-  if (out.byteLength !== TILE_BYTES)
-    throw new IepError('A layer in this project is damaged (wrong tile size).');
-  return buffer.subarray(0, TILE_BYTES);
+  if (out.byteLength !== bytes) throw new IepError('A layer in this project is damaged (wrong tile size).');
+  return buffer.subarray(0, bytes);
 }
 
 // ---- project zip ---------------------------------------------------------------------------------
 
 const KNOWN_DOC_KEYS = new Set(Object.keys(DocumentEntry.shape));
+
+/** A 3×3 row-major transform that only translates (all this version can edit for text and shapes). */
+function onlyTranslation(t: number[]): boolean {
+  const [a, b, , c, d, , g, h, i] = t;
+  return a === 1 && b === 0 && c === 0 && d === 1 && g === 0 && h === 0 && i === 1;
+}
 const KNOWN_MANIFEST_KEYS = new Set(['format', 'version', 'app', 'document', 'layers']);
 const KNOWN_RASTER_KEYS = new Set(Object.keys(RasterLayerEntry.shape));
 const KNOWN_GROUP_KEYS = new Set(Object.keys(GroupLayerEntry.shape));
+const KNOWN_ADJUSTMENT_KEYS = new Set(Object.keys(AdjustmentLayerEntry.shape));
+const KNOWN_TEXT_KEYS = new Set(Object.keys(TextLayerEntry.shape));
+const KNOWN_SHAPE_KEYS = new Set(Object.keys(ShapeLayerEntry.shape));
 
 function pick(obj: Record<string, unknown>, known: Set<string>): Record<string, unknown> | undefined {
   const extra = Object.fromEntries(Object.entries(obj).filter(([k]) => !known.has(k)));
@@ -172,6 +185,17 @@ export function writeIep(
   };
   // Tile paths use a running index, not the id: ids come from files and must never become zip paths.
   let next = 0;
+  // Masks live in memory as RGBA (coverage in alpha) and on disk as one channel (docs/05 §2.2).
+  const writeMask = (m: MaskSnapshot, n: number) => {
+    const maskPath = `masks/${n}/tiles.bin`;
+    const alpha = m.tiles.map(([key, rgba]): [TileKey, Uint8Array] => {
+      const a = new Uint8Array(TILE_SIZE * TILE_SIZE);
+      for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3]!;
+      return [key, a];
+    });
+    files[maskPath] = [encodeTiles(alpha, 1), { level: 0 }];
+    return { background: m.background, enabled: m.enabled, linked: m.linked, tiles: maskPath };
+  };
   const entry = (l: LayerSnapshot): Record<string, unknown> => {
     const common = {
       ...l.extra,
@@ -192,9 +216,27 @@ export function writeIep(
         collapsed: l.collapsed,
         children: l.children.map(entry),
       };
-    const tiles = `layers/${next++}/tiles.bin`;
+    const n = next++;
+    if (l.type === 'adjustment') {
+      const mask = l.mask ? writeMask(l.mask, n) : undefined;
+      if (!mask) delete (common as Record<string, unknown>)['mask'];
+      return { ...common, adjustment: l.adjustment, ...(mask ? { mask } : {}) };
+    }
+    const tiles = `layers/${n}/tiles.bin`;
     files[tiles] = [encodeTiles(l.tiles), { level: 0 }]; // payloads are already deflated
-    return { ...common, tiles };
+    if (l.type === 'text' || l.type === 'shape') {
+      // docs/05 §2: the rendering is the text or shape layer's `cache`.
+      const mask = l.mask ? writeMask(l.mask, n) : undefined;
+      delete (common as Record<string, unknown>)['mask'];
+      const model = l.type === 'text' ? { text: l.text } : { shape: l.shape };
+      return { ...common, ...model, transform: l.transform, cache: tiles, ...(mask ? { mask } : {}) };
+    }
+    if (!l.mask) {
+      delete (common as Record<string, unknown>)['mask']; // never keep a stale reference from another version
+      return { ...common, tiles };
+    }
+    const mask = writeMask(l.mask, n);
+    return { ...common, tiles, mask };
   };
   const layers = doc.layers.map(entry);
   const document: Record<string, unknown> = {
@@ -212,6 +254,10 @@ export function writeIep(
     document['exif'] = 'meta/exif.bin';
     files['meta/exif.bin'] = [doc.exif, { level: 6 }];
   }
+  if (doc.selection?.length) {
+    document['selection'] = 'selection/tiles.bin';
+    files['selection/tiles.bin'] = [encodeTiles(doc.selection, 1), { level: 0 }];
+  } else delete document['selection']; // never keep a stale reference from another version's file
   const manifest = {
     ...doc.extra?.manifest,
     format: 'iep',
@@ -270,10 +316,40 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
 
   // Validate the whole tree and index every tile before inflating anything (bomb guard).
   type Plan =
-    | { kind: 'raster'; entry: RasterLayerEntry; bin: Uint8Array; index: TileIndex[] }
-    | { kind: 'group'; entry: GroupLayerEntry; children: Plan[] };
+    | {
+        kind: 'raster';
+        entry: RasterLayerEntry;
+        bin: Uint8Array;
+        index: TileIndex[];
+        mask: { bin: Uint8Array; index: TileIndex[] } | null;
+      }
+    | { kind: 'group'; entry: GroupLayerEntry; children: Plan[] }
+    | {
+        kind: 'adjustment';
+        entry: AdjustmentLayerEntry;
+        mask: { bin: Uint8Array; index: TileIndex[] } | null;
+      }
+    | {
+        kind: 'text';
+        entry: TextLayerEntry;
+        bin: Uint8Array;
+        index: TileIndex[];
+        mask: { bin: Uint8Array; index: TileIndex[] } | null;
+        /** A transform this version cannot edit (rotation, scale): the layer opens as its pixels. */
+        asPixels: boolean;
+      }
+    | {
+        kind: 'shape';
+        entry: ShapeLayerEntry;
+        bin: Uint8Array;
+        index: TileIndex[];
+        mask: { bin: Uint8Array; index: TileIndex[] } | null;
+        asPixels: boolean;
+      };
   const ids = new Set<string>();
   let skipped = 0;
+  let missingMasks = 0;
+  let transformedText = 0;
   let tileCount = 0;
   let layerCount = 0;
   const plan = (list: unknown[], depth: number): Plan[] => {
@@ -283,7 +359,15 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
       if (++layerCount > IEP_LIMITS.maxLayers) throw new IepError('This project has too many layers.');
       const base = LayerBase.safeParse(raw);
       if (!base.success) throw new IepError('This project has an invalid layer.');
-      if (base.data.type !== 'raster' && base.data.type !== 'group') {
+      const known =
+        base.data.type === 'raster' ||
+        base.data.type === 'group' ||
+        base.data.type === 'adjustment' ||
+        base.data.type === 'text' ||
+        base.data.type === 'shape';
+      // An adjustment of a kind from a newer version is left out like an unknown layer type.
+      const kind = (raw as { adjustment?: { kind?: unknown } }).adjustment?.kind;
+      if (!known || (base.data.type === 'adjustment' && !ADJUSTMENT_KIND_NAMES.some((k) => k === kind))) {
         skipped++;
         continue;
       }
@@ -295,13 +379,56 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
         out.push({ kind: 'group', entry: group.data, children: plan(group.data.children, depth + 1) });
         continue;
       }
+      // The layer mask: damaged = a damaged file (like pixels); missing (an older version re-saved the file
+      // without it) = the layer opens without it and the document read-only, so nothing hidden is saved over.
+      const maskOf = (maskEntry: { tiles: string } | undefined) => {
+        if (!maskEntry) return null;
+        const maskBin = entries[maskEntry.tiles];
+        if (!maskBin) {
+          missingMasks++;
+          return null;
+        }
+        const index = indexTiles(maskBin, range, 1);
+        tileCount += index.length; // held as RGBA in memory
+        return { bin: maskBin, index };
+      };
+      if (base.data.type === 'adjustment') {
+        const adjustment = AdjustmentLayerEntry.safeParse(raw);
+        if (!adjustment.success) throw new IepError('This project has an invalid layer.');
+        out.push({ kind: 'adjustment', entry: adjustment.data, mask: maskOf(adjustment.data.mask) });
+        continue;
+      }
+      if (base.data.type === 'text') {
+        const text = TextLayerEntry.safeParse(raw);
+        if (!text.success) throw new IepError('This project has an invalid layer.');
+        const bin = entries[text.data.cache];
+        if (!bin) throw new IepError(`Layer “${text.data.name}” is missing its pixels.`);
+        const index = indexTiles(bin, range);
+        tileCount += index.length;
+        const asPixels = !onlyTranslation(text.data.transform);
+        if (asPixels) transformedText++;
+        out.push({ kind: 'text', entry: text.data, bin, index, mask: maskOf(text.data.mask), asPixels });
+        continue;
+      }
+      if (base.data.type === 'shape') {
+        const shape = ShapeLayerEntry.safeParse(raw);
+        if (!shape.success) throw new IepError('This project has an invalid layer.');
+        const bin = entries[shape.data.cache];
+        if (!bin) throw new IepError(`Layer “${shape.data.name}” is missing its pixels.`);
+        const index = indexTiles(bin, range);
+        tileCount += index.length;
+        const asPixels = !onlyTranslation(shape.data.transform);
+        if (asPixels) transformedText++;
+        out.push({ kind: 'shape', entry: shape.data, bin, index, mask: maskOf(shape.data.mask), asPixels });
+        continue;
+      }
       const layer = RasterLayerEntry.safeParse(raw);
       if (!layer.success) throw new IepError('This project has an invalid layer.');
       const bin = entries[layer.data.tiles];
       if (!bin) throw new IepError(`Layer “${layer.data.name}” is missing its pixels.`);
       const index = indexTiles(bin, range);
       tileCount += index.length;
-      out.push({ kind: 'raster', entry: layer.data, bin, index });
+      out.push({ kind: 'raster', entry: layer.data, bin, index, mask: maskOf(layer.data.mask) });
     }
     return out;
   };
@@ -310,8 +437,34 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
     reasons.push(
       `${skipped} layer${skipped === 1 ? '' : 's'} use features this version cannot show, so ${skipped === 1 ? 'it is' : 'they are'} left out.`,
     );
+  if (missingMasks > 0)
+    reasons.push(
+      `${missingMasks} layer mask${missingMasks === 1 ? ' is' : 's are'} missing from this file, so ${missingMasks === 1 ? 'its layer shows' : 'their layers show'} unmasked.`,
+    );
+  if (transformedText > 0)
+    reasons.push(
+      `${transformedText} text or shape layer${transformedText === 1 ? ' is' : 's are'} transformed in a way this version cannot edit, so ${transformedText === 1 ? 'it opens' : 'they open'} as pixels.`,
+    );
   if (plans.length === 0) throw new IepError('This project has no layers this version can open.');
-  if (tileCount * TILE_BYTES > opts.maxTileBytes)
+  // The saved selection: optional, so a missing or damaged entry only loses the selection, never the file.
+  // Its tiles must lie on the canvas.
+  let selectionIndex: { bin: Uint8Array; index: TileIndex[] } | null = null;
+  const selectionPath = manifest.document.selection;
+  if (selectionPath && entries[selectionPath]) {
+    try {
+      const canvas = {
+        tx0: 0,
+        ty0: 0,
+        tx1: Math.ceil(width / TILE_SIZE),
+        ty1: Math.ceil(height / TILE_SIZE),
+      };
+      selectionIndex = { bin: entries[selectionPath], index: indexTiles(entries[selectionPath], canvas, 1) };
+    } catch {
+      selectionIndex = null;
+    }
+  }
+  const selectionBytes = (selectionIndex?.index.length ?? 0) * MASK_TILE_BYTES;
+  if (tileCount * TILE_BYTES + selectionBytes > opts.maxTileBytes)
     throw new IepError('This project is too large to open with the current memory budget.');
 
   const build = (p: Plan): LayerSnapshot => {
@@ -337,14 +490,77 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
         ...(extra ? { extra } : {}),
       };
     }
+    const m = p.entry.mask;
+    const mask =
+      m && p.mask
+        ? {
+            background: m.background,
+            enabled: m.enabled,
+            linked: m.linked,
+            tiles: p.mask.index.map((t): [TileKey, Uint8Array] => {
+              const a = decodeTile(p.mask!.bin, t, MASK_TILE_BYTES);
+              const rgba = new Uint8Array(TILE_BYTES);
+              for (let i = 0; i < a.length; i++) rgba[i * 4 + 3] = a[i]!;
+              return [tileKey(t.tx, t.ty), rgba];
+            }),
+          }
+        : null;
+    if (p.kind === 'adjustment') {
+      const extra = pick(p.entry, KNOWN_ADJUSTMENT_KEYS);
+      return {
+        ...common,
+        type: 'adjustment',
+        adjustment: p.entry.adjustment,
+        mask,
+        ...(extra ? { extra } : {}),
+      };
+    }
+    if (p.kind === 'shape') {
+      const tiles = p.index.map((t): [TileKey, Uint8Array] => [tileKey(t.tx, t.ty), decodeTile(p.bin, t)]);
+      if (p.asPixels) return { ...common, type: 'raster', tiles, ...(mask ? { mask } : {}) };
+      const extra = pick(p.entry, KNOWN_SHAPE_KEYS);
+      return {
+        ...common,
+        type: 'shape',
+        shape: p.entry.shape,
+        transform: p.entry.transform,
+        tiles,
+        ...(mask ? { mask } : {}),
+        ...(extra ? { extra } : {}),
+      };
+    }
+    if (p.kind === 'text') {
+      const tiles = p.index.map((t): [TileKey, Uint8Array] => [tileKey(t.tx, t.ty), decodeTile(p.bin, t)]);
+      // Pixels only (the document opens read-only, so the text in the file is never saved over).
+      if (p.asPixels) return { ...common, type: 'raster', tiles, ...(mask ? { mask } : {}) };
+      const extra = pick(p.entry, KNOWN_TEXT_KEYS);
+      return {
+        ...common,
+        type: 'text',
+        text: p.entry.text,
+        transform: p.entry.transform,
+        tiles,
+        ...(mask ? { mask } : {}),
+        ...(extra ? { extra } : {}),
+      };
+    }
     const extra = pick(p.entry, KNOWN_RASTER_KEYS);
     const tiles: Array<[TileKey, Uint8Array]> = p.index.map((t) => [
       tileKey(t.tx, t.ty),
       decodeTile(p.bin, t),
     ]);
-    return { ...common, type: 'raster', tiles, ...(extra ? { extra } : {}) };
+    return { ...common, type: 'raster', tiles, ...(mask ? { mask } : {}), ...(extra ? { extra } : {}) };
   };
   const layers = plans.map(build);
+  let selection: Array<[TileKey, Uint8Array]> | null = null;
+  if (selectionIndex) {
+    try {
+      const { bin, index } = selectionIndex;
+      selection = index.map((t) => [tileKey(t.tx, t.ty), decodeTile(bin, t, MASK_TILE_BYTES)]);
+    } catch {
+      selection = null;
+    }
+  }
 
   const d = manifest.document;
   const exifPath = d.exif;
@@ -360,6 +576,7 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
     exif: exifPath && entries[exifPath] ? entries[exifPath] : null,
     activeLayerId: d.activeLayerId && ids.has(d.activeLayerId) ? d.activeLayerId : layers.at(-1)!.id,
     layers,
+    selection,
     ...(extraManifest || extraDocument
       ? {
           extra: {

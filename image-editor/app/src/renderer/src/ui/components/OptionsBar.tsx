@@ -2,8 +2,21 @@ import { BRUSH_TIPS, TIP_LABELS, type BrushTip } from '../../engine/brush/tips';
 import type { CropRect } from '../../engine/doc/geometry';
 import type { AlignEdge } from '../../engine/doc/translate';
 import { CROP_RATIOS, RATIO_LABELS, type CropRatio } from '../../engine/tools/crop';
-import { isPaintTool, type BrushOptions, type Tool, type ToolOptions } from '../../engine/editor';
+import type { SelectionOp } from '../../engine/doc/selection';
+import type { MarqueeOptions as MarqueeOpts } from '../../engine/tools/marquee';
+import {
+  isPaintTool,
+  type BrushOptions,
+  type EditorSnapshot,
+  type Tool,
+  type ToolOptions,
+} from '../../engine/editor';
+import type { TransformParams } from '../../engine/tools/transform';
+import { BLEND_MODE_LABELS, IMPLEMENTED_BLEND_MODES } from '../../engine/doc/blend';
+import { GRADIENT_PRESET_LABELS, type GradientPreset, type GradientType } from '../../engine/ops/gradient';
+import { SHAPE_LABELS } from '../../engine/shape/shape';
 import { Button } from './Button';
+import { FontPicker } from './FontPicker';
 
 type Props = {
   tool: Tool;
@@ -21,15 +34,33 @@ type Props = {
   };
   onFit: () => void;
   onActualSize: () => void;
+  /** Opens the colour picker for the Type tool's colour. */
+  onEditTextColor?: () => void;
+  /** Opens the colour picker for the Shape tool's fill or stroke. */
+  onEditShapeColor?: (which: 'fill' | 'stroke') => void;
+  transform: EditorSnapshot['transform'];
+  onTransform: {
+    params: (patch: Partial<TransformParams>) => void;
+    commit: () => void;
+    cancel: () => void;
+  };
 };
 
 const TOOL_NAMES: Record<Tool, string> = {
   move: 'Move',
+  marquee: 'Marquee',
+  lasso: 'Lasso',
+  wand: 'Magic Wand',
   crop: 'Crop',
   brush: 'Brush',
   pencil: 'Pencil',
   eraser: 'Eraser',
   eyedropper: 'Eyedropper',
+  bucket: 'Paint Bucket',
+  gradient: 'Gradient',
+  clone: 'Clone Stamp',
+  text: 'Type',
+  shape: 'Shape',
   hand: 'Hand',
   zoom: 'Zoom',
 };
@@ -113,7 +144,7 @@ function PaintOptions({
   options,
   onOptions,
 }: {
-  tool: 'brush' | 'pencil' | 'eraser';
+  tool: 'brush' | 'pencil' | 'eraser' | 'clone';
   options: ToolOptions;
   onOptions: Props['onOptions'];
 }) {
@@ -122,6 +153,14 @@ function PaintOptions({
   const aliased = tool === 'pencil' || (tool === 'eraser' && options.eraser.pencil);
   return (
     <>
+      {(tool === 'brush' || tool === 'pencil') && (
+        <Select
+          label="Mode"
+          value={o.blendMode ?? 'normal'}
+          options={IMPLEMENTED_BLEND_MODES.map((m) => [m, BLEND_MODE_LABELS[m]] as const)}
+          onChange={(blendMode) => set({ blendMode })}
+        />
+      )}
       {tool === 'eraser' && (
         <Select
           label="Mode"
@@ -275,6 +314,634 @@ function CropOptions({
   );
 }
 
+const DEG = 180 / Math.PI;
+const tenth = (v: number) => Math.round(v * 10) / 10;
+
+/** Free Transform's numeric entry (FR-TRF-04): position, scale, rotation and skew, then apply or cancel. */
+function TransformOptions({
+  transform,
+  onTransform,
+}: {
+  transform: NonNullable<Props['transform']>;
+  onTransform: Props['onTransform'];
+}) {
+  const { box, params: p } = transform;
+  const fields: ReadonlyArray<
+    readonly [label: string, name: string, value: number, unit: string, set: (v: number) => void]
+  > = [
+    [
+      'X',
+      'Centre X',
+      tenth((box.x0 + box.x1) / 2 + p.tx),
+      'px',
+      (v) => onTransform.params({ tx: v - (box.x0 + box.x1) / 2 }),
+    ],
+    [
+      'Y',
+      'Centre Y',
+      tenth((box.y0 + box.y1) / 2 + p.ty),
+      'px',
+      (v) => onTransform.params({ ty: v - (box.y0 + box.y1) / 2 }),
+    ],
+    ['W', 'Width', tenth(p.sx * 100), '%', (v) => v !== 0 && onTransform.params({ sx: v / 100 })],
+    ['H', 'Height', tenth(p.sy * 100), '%', (v) => v !== 0 && onTransform.params({ sy: v / 100 })],
+    ['∠', 'Rotation', tenth(p.angle * DEG), '°', (v) => onTransform.params({ angle: v / DEG })],
+    [
+      'H',
+      'Horizontal skew',
+      tenth(p.skewX * DEG),
+      '°',
+      (v) => Math.abs(v) < 89 && onTransform.params({ skewX: v / DEG }),
+    ],
+    [
+      'V',
+      'Vertical skew',
+      tenth(p.skewY * DEG),
+      '°',
+      (v) => Math.abs(v) < 89 && onTransform.params({ skewY: v / DEG }),
+    ],
+  ];
+  return (
+    <>
+      {fields.map(([label, name, value, unit, set]) => (
+        <label key={name} className="flex items-center gap-1" title={name}>
+          <span className="text-ui-muted">{label}</span>
+          <input
+            type="number"
+            aria-label={name}
+            step={unit === 'px' ? 1 : 0.1}
+            value={value}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (e.target.value !== '' && Number.isFinite(v)) set(v);
+            }}
+            // As in Photoshop: Enter confirms the field (press it again to apply), Esc cancels the transform.
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') onTransform.cancel();
+            }}
+            className="bg-ui-bg border-ui-border w-16 rounded border px-1 py-0.5 tabular-nums"
+          />
+          <span className="text-ui-muted">{unit}</span>
+        </label>
+      ))}
+      <Button title="Flip horizontally" onClick={() => onTransform.params({ sx: -p.sx })}>
+        ⇋ Flip H
+      </Button>
+      <Button title="Flip vertically" onClick={() => onTransform.params({ sy: -p.sy })}>
+        ⇵ Flip V
+      </Button>
+      <Button className="ml-auto" title="Cancel the transform (Esc)" onClick={onTransform.cancel}>
+        ✕ Cancel
+      </Button>
+      <Button variant="primary" title="Apply the transform (Enter)" onClick={onTransform.commit}>
+        ✓ Apply
+      </Button>
+    </>
+  );
+}
+
+const MODES: ReadonlyArray<readonly [SelectionOp, string, string]> = [
+  ['replace', 'New', 'New selection'],
+  ['add', 'Add', 'Add to selection (Shift)'],
+  ['subtract', 'Subtract', 'Subtract from selection (Alt)'],
+  ['intersect', 'Intersect', 'Intersect with selection (Shift+Alt)'],
+];
+
+/** Marquee options (FR-SEL-01/04): selection mode, shape, style with ratio or size, anti-alias. */
+function MarqueeOptions({ options, onOptions }: { options: ToolOptions; onOptions: Props['onOptions'] }) {
+  const o = options.marquee;
+  const set = (patch: Partial<MarqueeOpts>) => onOptions('marquee', patch);
+  const number = (label: string, key: 'ratioW' | 'ratioH' | 'width' | 'height', max: number) => (
+    <label className="flex items-center gap-1">
+      <span className="text-ui-muted">{label}</span>
+      <input
+        type="number"
+        aria-label={label}
+        min={1}
+        max={max}
+        value={o[key]}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (v >= 1 && v <= max) set({ [key]: v });
+        }}
+        className="bg-ui-bg border-ui-border w-16 rounded border px-1 py-0.5"
+      />
+    </label>
+  );
+  return (
+    <>
+      <div role="group" aria-label="Selection mode" className="flex gap-0.5">
+        {MODES.map(([mode, text, title]) => (
+          <Button
+            key={mode}
+            aria-pressed={o.mode === mode}
+            active={o.mode === mode}
+            title={title}
+            onClick={() => set({ mode })}
+          >
+            {text}
+          </Button>
+        ))}
+      </div>
+      <Select
+        label="Shape"
+        value={o.shape}
+        options={[
+          ['rect', 'Rectangle'],
+          ['ellipse', 'Ellipse'],
+        ]}
+        onChange={(shape) => set({ shape })}
+      />
+      <Select
+        label="Style"
+        value={o.style}
+        options={[
+          ['normal', 'Normal'],
+          ['ratio', 'Fixed ratio'],
+          ['size', 'Fixed size'],
+        ]}
+        onChange={(style) => set({ style })}
+      />
+      {o.style === 'ratio' && (
+        <>
+          {number('Ratio width', 'ratioW', 1000)}
+          {number('Ratio height', 'ratioH', 1000)}
+        </>
+      )}
+      {o.style === 'size' && (
+        <>
+          {number('Fixed width', 'width', 20_000)}
+          {number('Fixed height', 'height', 20_000)}
+        </>
+      )}
+      {o.shape === 'ellipse' && (
+        <Toggle
+          label="Anti-alias"
+          title="Smooth the ellipse's edge"
+          checked={o.antiAlias}
+          onChange={(antiAlias) => set({ antiAlias })}
+        />
+      )}
+    </>
+  );
+}
+
+/** Lasso options (FR-SEL-02): kind, selection mode, anti-alias. */
+function LassoOptions({ options, onOptions }: { options: ToolOptions; onOptions: Props['onOptions'] }) {
+  const o = options.lasso;
+  return (
+    <>
+      <div role="group" aria-label="Selection mode" className="flex gap-0.5">
+        {MODES.map(([mode, text, title]) => (
+          <Button
+            key={mode}
+            aria-pressed={o.mode === mode}
+            active={o.mode === mode}
+            title={title}
+            onClick={() => onOptions('lasso', { mode })}
+          >
+            {text}
+          </Button>
+        ))}
+      </div>
+      <Select
+        label="Kind"
+        value={o.kind}
+        options={[
+          ['freehand', 'Freehand'],
+          ['polygon', 'Polygonal'],
+        ]}
+        onChange={(kind) => onOptions('lasso', { kind })}
+      />
+      <Toggle
+        label="Anti-alias"
+        title="Smooth the selection's edge"
+        checked={o.antiAlias}
+        onChange={(antiAlias) => onOptions('lasso', { antiAlias })}
+      />
+      {o.kind === 'polygon' && (
+        <span className="text-ui-muted">
+          Click to add points · Enter or double-click to close · Esc to cancel
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Magic Wand options (FR-SEL-03): mode, tolerance, contiguous, anti-alias, sample all layers. */
+function WandOptions({ options, onOptions }: { options: ToolOptions; onOptions: Props['onOptions'] }) {
+  const o = options.wand;
+  return (
+    <>
+      <div role="group" aria-label="Selection mode" className="flex gap-0.5">
+        {MODES.map(([mode, text, title]) => (
+          <Button
+            key={mode}
+            aria-pressed={o.mode === mode}
+            active={o.mode === mode}
+            title={title}
+            onClick={() => onOptions('wand', { mode })}
+          >
+            {text}
+          </Button>
+        ))}
+      </div>
+      <RegionOptions tool="wand" options={options} onOptions={onOptions} />
+    </>
+  );
+}
+
+const SHAPE_BUTTONS: ReadonlyArray<readonly [ToolOptions['shape']['kind'], string]> = [
+  ['rect', '▭'],
+  ['rounded-rect', '▢'],
+  ['ellipse', '◯'],
+  ['line', '╱'],
+  ['polygon', '⬠'],
+  ['star', '☆'],
+];
+
+/** A colour swatch with a None toggle (shape fill and stroke). */
+function ColorChoice(props: {
+  label: string;
+  color: ToolOptions['shape']['fill'];
+  onEdit: () => void;
+  onNone: () => void;
+}) {
+  const c = props.color;
+  return (
+    <span className="flex items-center gap-1">
+      <span className="text-ui-muted">{props.label}</span>
+      <button
+        aria-label={c ? `${props.label} colour rgb(${c[0]}, ${c[1]}, ${c[2]})` : `${props.label}: none`}
+        title={`${props.label} colour`}
+        className="border-ui-border h-5 w-5 rounded border"
+        style={{
+          background: c
+            ? `rgb(${c[0]}, ${c[1]}, ${c[2]})`
+            : 'linear-gradient(to top right, transparent 45%, #d22 45% 55%, transparent 55%)',
+        }}
+        onClick={props.onEdit}
+      />
+      {c && (
+        <Button
+          aria-label={`No ${props.label.toLowerCase()}`}
+          title={`No ${props.label.toLowerCase()}`}
+          onClick={props.onNone}
+        >
+          ∅
+        </Button>
+      )}
+    </span>
+  );
+}
+
+/** Shape tool options (FR-PNT-08): kind, fill, stroke (colour, width, position, dash) and the kind's own. */
+function ShapeOptions({
+  options,
+  onOptions,
+  onEditColor,
+}: {
+  options: ToolOptions;
+  onOptions: Props['onOptions'];
+  onEditColor: (which: 'fill' | 'stroke') => void;
+}) {
+  const o = options.shape;
+  const set = (patch: Partial<ToolOptions['shape']>) => onOptions('shape', patch);
+  const number = (
+    label: string,
+    value: number,
+    min: number,
+    max: number,
+    key: keyof ToolOptions['shape'],
+    step = 1,
+  ) => (
+    <label className="flex items-center gap-1">
+      <span className="text-ui-muted">{label}</span>
+      <input
+        type="number"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (v >= min && v <= max) set({ [key]: v } as Partial<ToolOptions['shape']>);
+        }}
+        className="bg-ui-bg border-ui-border w-14 rounded border px-1 py-0.5"
+      />
+    </label>
+  );
+  return (
+    <>
+      <div role="group" aria-label="Shape" className="flex gap-0.5">
+        {SHAPE_BUTTONS.map(([kind, icon]) => (
+          <Button
+            key={kind}
+            aria-pressed={o.kind === kind}
+            active={o.kind === kind}
+            aria-label={SHAPE_LABELS[kind]}
+            title={SHAPE_LABELS[kind]}
+            onClick={() => set({ kind })}
+          >
+            {icon}
+          </Button>
+        ))}
+      </div>
+      {o.kind !== 'line' && (
+        <ColorChoice
+          label="Fill"
+          color={o.fill}
+          onEdit={() => onEditColor('fill')}
+          onNone={() => set({ fill: null })}
+        />
+      )}
+      <ColorChoice
+        label="Stroke"
+        color={o.stroke}
+        onEdit={() => onEditColor('stroke')}
+        onNone={() => set({ stroke: null })}
+      />
+      {number('Width', o.strokeWidth, 0, 1000, 'strokeWidth', 0.5)}
+      {o.kind !== 'line' && (
+        <Select
+          label="Position"
+          value={o.strokeAlign}
+          options={[
+            ['inside', 'Inside'],
+            ['center', 'Centre'],
+            ['outside', 'Outside'],
+          ]}
+          onChange={(strokeAlign) => set({ strokeAlign })}
+        />
+      )}
+      <Select
+        label="Dash"
+        value={o.dash}
+        options={[
+          ['solid', 'Solid'],
+          ['dashed', 'Dashed'],
+          ['dotted', 'Dotted'],
+        ]}
+        onChange={(dash) => set({ dash })}
+      />
+      {o.kind === 'rounded-rect' && number('Radius', o.radius, 0, 5000, 'radius')}
+      {o.kind === 'polygon' && number('Sides', o.sides, 3, 100, 'sides')}
+      {o.kind === 'star' && number('Points', o.points, 3, 100, 'points')}
+      {o.kind === 'star' && number('Inner', o.inner, 0.05, 1, 'inner', 0.05)}
+      {o.kind === 'line' && (
+        <>
+          <Toggle
+            label="◁"
+            title="Arrowhead at the start"
+            checked={o.arrowStart}
+            onChange={(arrowStart) => set({ arrowStart })}
+          />
+          <Toggle
+            label="▷"
+            title="Arrowhead at the end"
+            checked={o.arrowEnd}
+            onChange={(arrowEnd) => set({ arrowEnd })}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+const ALIGNS: ReadonlyArray<readonly [ToolOptions['text']['align'], string, string]> = [
+  ['left', '⯇', 'Align left'],
+  ['center', '≡', 'Centre'],
+  ['right', '⯈', 'Align right'],
+  ['justify', '☰', 'Justify'],
+];
+
+/** Type tool options (FR-TXT-02): font, style, size, colour, alignment, spacing, decoration. */
+function TextOptions({
+  options,
+  onOptions,
+  onEditColor,
+}: {
+  options: ToolOptions;
+  onOptions: Props['onOptions'];
+  onEditColor: () => void;
+}) {
+  const o = options.text;
+  const set = (patch: Partial<ToolOptions['text']>) => onOptions('text', patch);
+  const [r, g, b] = o.color;
+  return (
+    <>
+      <FontPicker value={o.family} onChange={(family) => set({ family })} />
+      <Select
+        label="Weight"
+        value={o.weight}
+        options={[
+          [300, 'Light'],
+          [400, 'Regular'],
+          [500, 'Medium'],
+          [700, 'Bold'],
+          [900, 'Black'],
+        ]}
+        onChange={(weight) => set({ weight })}
+      />
+      <Toggle label="I" title="Italic" checked={o.italic} onChange={(italic) => set({ italic })} />
+      <label className="flex items-center gap-1">
+        <span className="text-ui-muted">Size</span>
+        <input
+          type="number"
+          aria-label="Font size"
+          min={1}
+          max={2500}
+          value={o.size}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (v >= 1 && v <= 2500) set({ size: v });
+          }}
+          className="bg-ui-bg border-ui-border w-16 rounded border px-1 py-0.5"
+        />
+        <span className="text-ui-muted">px</span>
+      </label>
+      <button
+        aria-label={`Text colour rgb(${r}, ${g}, ${b})`}
+        title="Text colour"
+        className="border-ui-border h-5 w-5 rounded border"
+        style={{ background: `rgb(${r}, ${g}, ${b})` }}
+        onClick={onEditColor}
+      />
+      <div role="group" aria-label="Alignment" className="flex gap-0.5">
+        {ALIGNS.map(([align, icon, title]) => (
+          <Button
+            key={align}
+            aria-pressed={o.align === align}
+            active={o.align === align}
+            aria-label={title}
+            title={title}
+            onClick={() => set({ align })}
+          >
+            {icon}
+          </Button>
+        ))}
+      </div>
+      <label className="flex items-center gap-1">
+        <span className="text-ui-muted">Spacing</span>
+        <input
+          type="number"
+          aria-label="Letter spacing"
+          step={0.5}
+          value={o.letterSpacing}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v) && v >= -1000 && v <= 1000) set({ letterSpacing: v });
+          }}
+          className="bg-ui-bg border-ui-border w-14 rounded border px-1 py-0.5"
+        />
+      </label>
+      <label className="flex items-center gap-1">
+        <span className="text-ui-muted">Line</span>
+        <input
+          type="number"
+          aria-label="Line height"
+          step={0.1}
+          min={0.5}
+          max={5}
+          value={o.lineHeight}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (v >= 0.5 && v <= 5) set({ lineHeight: v });
+          }}
+          className="bg-ui-bg border-ui-border w-14 rounded border px-1 py-0.5"
+        />
+      </label>
+      <Toggle
+        label="U"
+        title="Underline"
+        checked={o.underline}
+        onChange={(underline) => set({ underline })}
+      />
+      <Toggle label="S" title="Strikethrough" checked={o.strike} onChange={(strike) => set({ strike })} />
+    </>
+  );
+}
+
+const GRADIENT_TYPE_BUTTONS: ReadonlyArray<readonly [GradientType, string, string]> = [
+  ['linear', '▭', 'Linear gradient'],
+  ['radial', '◎', 'Radial gradient'],
+  ['angle', '◔', 'Angle gradient'],
+  ['reflected', '⇔', 'Reflected gradient'],
+  ['diamond', '◇', 'Diamond gradient'],
+];
+
+/** Gradient options (FR-PNT-04): colours, type, mode, opacity, reverse, dither. */
+function GradientOptions({ options, onOptions }: { options: ToolOptions; onOptions: Props['onOptions'] }) {
+  const o = options.gradient;
+  return (
+    <>
+      <Select
+        label="Colours"
+        value={o.preset}
+        options={Object.entries(GRADIENT_PRESET_LABELS) as Array<[GradientPreset, string]>}
+        onChange={(preset) => onOptions('gradient', { preset })}
+      />
+      <div role="group" aria-label="Gradient type" className="flex gap-0.5">
+        {GRADIENT_TYPE_BUTTONS.map(([type, icon, title]) => (
+          <Button
+            key={type}
+            aria-pressed={o.type === type}
+            active={o.type === type}
+            aria-label={title}
+            title={title}
+            onClick={() => onOptions('gradient', { type })}
+          >
+            {icon}
+          </Button>
+        ))}
+      </div>
+      <Select
+        label="Mode"
+        value={o.mode}
+        options={IMPLEMENTED_BLEND_MODES.map((m) => [m, BLEND_MODE_LABELS[m]] as const)}
+        onChange={(mode) => onOptions('gradient', { mode })}
+      />
+      <Slider
+        label="Opacity"
+        value={Math.round(o.opacity * 100)}
+        min={1}
+        max={100}
+        unit="%"
+        onChange={(v) => onOptions('gradient', { opacity: v / 100 })}
+      />
+      <Toggle
+        label="Reverse"
+        title="Swap the gradient's colours"
+        checked={o.reverse}
+        onChange={(reverse) => onOptions('gradient', { reverse })}
+      />
+      <Toggle
+        label="Dither"
+        title="Smooth the banding of slow gradients"
+        checked={o.dither}
+        onChange={(dither) => onOptions('gradient', { dither })}
+      />
+    </>
+  );
+}
+
+/**
+ * The region of similar colour around a click: tolerance, contiguous, anti-alias, sample all layers. The
+ * Magic Wand selects it (FR-SEL-03); the Paint Bucket fills it (FR-PNT-03).
+ */
+function RegionOptions({
+  tool,
+  options,
+  onOptions,
+}: {
+  tool: 'wand' | 'bucket';
+  options: ToolOptions;
+  onOptions: Props['onOptions'];
+}) {
+  const o = options[tool];
+  const set = (patch: Partial<ToolOptions['bucket']>) =>
+    tool === 'wand' ? onOptions('wand', patch) : onOptions('bucket', patch);
+  return (
+    <>
+      <label className="flex items-center gap-1">
+        <span className="text-ui-muted">Tolerance</span>
+        <input
+          type="number"
+          aria-label="Tolerance"
+          min={0}
+          max={255}
+          value={o.tolerance}
+          onChange={(e) => {
+            const v = Math.round(Number(e.target.value));
+            if (v >= 0 && v <= 255) set({ tolerance: v });
+          }}
+          className="bg-ui-bg border-ui-border w-14 rounded border px-1 py-0.5"
+        />
+      </label>
+      <Toggle
+        label="Contiguous"
+        title="Only the connected area around the click"
+        checked={o.contiguous}
+        onChange={(contiguous) => set({ contiguous })}
+      />
+      <Toggle
+        label="Anti-alias"
+        title={tool === 'wand' ? "Smooth the selection's edge" : "Smooth the filled area's edge"}
+        checked={o.antiAlias}
+        onChange={(antiAlias) => set({ antiAlias })}
+      />
+      <Toggle
+        label="Sample all layers"
+        title="Pick colours from the whole image, not just the active layer"
+        checked={o.sampleAll}
+        onChange={(sampleAll) => set({ sampleAll })}
+      />
+    </>
+  );
+}
+
 export function OptionsBar({
   tool,
   options,
@@ -286,8 +953,23 @@ export function OptionsBar({
   onCrop,
   onFit,
   onActualSize,
+  onEditTextColor,
+  onEditShapeColor,
+  transform,
+  onTransform,
 }: Props) {
   const resettable = tool === 'hand' || tool === 'zoom' ? null : tool;
+  if (transform)
+    return (
+      <div
+        role="toolbar"
+        aria-label="Tool options"
+        className="bg-ui-panel border-ui-border flex h-9 items-center gap-3 overflow-x-auto border-b px-3 whitespace-nowrap [scrollbar-width:thin]"
+      >
+        <span className="font-semibold">Free Transform</span>
+        <TransformOptions transform={transform} onTransform={onTransform} />
+      </div>
+    );
   return (
     <div
       role="toolbar"
@@ -297,6 +979,43 @@ export function OptionsBar({
       <span className="font-semibold">{TOOL_NAMES[tool]}</span>
       {isPaintTool(tool) && <PaintOptions tool={tool} options={options} onOptions={onOptions} />}
       {tool === 'crop' && <CropOptions options={options} crop={crop} onOptions={onOptions} onCrop={onCrop} />}
+      {tool === 'marquee' && <MarqueeOptions options={options} onOptions={onOptions} />}
+      {tool === 'lasso' && <LassoOptions options={options} onOptions={onOptions} />}
+      {tool === 'wand' && <WandOptions options={options} onOptions={onOptions} />}
+      {tool === 'bucket' && <RegionOptions tool="bucket" options={options} onOptions={onOptions} />}
+      {tool === 'gradient' && <GradientOptions options={options} onOptions={onOptions} />}
+      {tool === 'shape' && (
+        <ShapeOptions
+          options={options}
+          onOptions={onOptions}
+          onEditColor={onEditShapeColor ?? (() => undefined)}
+        />
+      )}
+      {tool === 'text' && (
+        <TextOptions
+          options={options}
+          onOptions={onOptions}
+          onEditColor={onEditTextColor ?? (() => undefined)}
+        />
+      )}
+      {tool === 'clone' && (
+        <>
+          <PaintOptions tool="clone" options={options} onOptions={onOptions} />
+          <Toggle
+            label="Aligned"
+            title="Keep the distance to the source between strokes"
+            checked={options.clone.aligned}
+            onChange={(aligned) => onOptions('clone', { aligned })}
+          />
+          <Toggle
+            label="Sample all layers"
+            title="Clone from the whole image, not just the active layer"
+            checked={options.clone.sampleAll}
+            onChange={(sampleAll) => onOptions('clone', { sampleAll })}
+          />
+          <span className="text-ui-muted">Alt-click to set the source</span>
+        </>
+      )}
       {tool === 'eyedropper' && (
         <>
           <Select
