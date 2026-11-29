@@ -203,7 +203,7 @@ describe('IPC handlers', () => {
       message: expect.stringContaining('checksum'),
     });
     expect(download).toHaveBeenCalledWith('u2netp');
-    expect(await handlers['models.read']({ id: 'birefnet-lite' }, event)).toEqual(new Uint8Array([7]));
+    expect(await handlers['models.read']({ id: 'isnet' }, event)).toEqual(new Uint8Array([7]));
     await handlers['models.cancel']({ id: 'u2netp' }, event);
     expect(deps.models.cancel).toHaveBeenCalledWith('u2netp');
     // Anything else stays an internal error (not shown to the user as is).

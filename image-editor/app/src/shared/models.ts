@@ -8,7 +8,7 @@ import { z } from 'zod';
  */
 export const MODEL_LICENSES = ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause'] as const;
 
-export const ModelId = z.enum(['birefnet-lite', 'u2netp']);
+export const ModelId = z.enum(['isnet', 'u2netp']);
 export type ModelId = z.infer<typeof ModelId>;
 
 export type ModelInfo = {
@@ -22,22 +22,34 @@ export type ModelInfo = {
   license: (typeof MODEL_LICENSES)[number];
   /** Where the weights come from (model card), for the notice. */
   source: string;
-  /** Input: a square of `size` px (the image is resized to it), normalised by mean / std per channel. */
-  input: { size: number; mean: [number, number, number]; std: [number, number, number] };
+  /**
+   * Input: a square of `size` px (the image is stretched to it), divided by 255 or by the image's brightest
+   * value (`scale: 'max'`, U²-Net), then normalised by mean / std per channel.
+   */
+  input: {
+    size: number;
+    scale: 'unit' | 'max';
+    mean: [number, number, number];
+    std: [number, number, number];
+  };
+  /** Its first output: logits (a sigmoid makes them probabilities) or probabilities already. */
+  output: 'logits' | 'probability';
 };
 
 export const MODELS: readonly ModelInfo[] = [
   {
-    id: 'birefnet-lite',
-    name: 'BiRefNet lite',
+    id: 'isnet',
+    name: 'IS-Net',
     description: 'Best edges (hair, fur, fine detail). Slower, a larger download.',
-    // onnx-community's ONNX export (fp16) of ZhengPeng7/BiRefNet_lite (MIT), at commit de15b22.
-    url: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx',
-    sha256: 'd39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402',
-    bytes: 114_538_221,
-    license: 'MIT',
-    source: 'https://huggingface.co/ZhengPeng7/BiRefNet_lite',
-    input: { size: 1024, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225] },
+    // IS-Net general use (xuebinqin/DIS, Apache-2.0); this file is byte-identical to rembg's
+    // isnet-general-use.onnx. Replaced BiRefNet lite, which cannot run here (ADR-0006, M4 slice 1b).
+    url: 'https://huggingface.co/BritishWerewolf/IS-Net/resolve/9783722d9f964c0286a411e7e8e6fede947d5a53/onnx/model.onnx',
+    sha256: '60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a',
+    bytes: 178_648_008,
+    license: 'Apache-2.0',
+    source: 'https://github.com/xuebinqin/DIS',
+    input: { size: 1024, scale: 'max', mean: [0.5, 0.5, 0.5], std: [1, 1, 1] },
+    output: 'probability',
   },
   {
     id: 'u2netp',
@@ -49,7 +61,8 @@ export const MODELS: readonly ModelInfo[] = [
     bytes: 4_574_861,
     license: 'Apache-2.0',
     source: 'https://github.com/xuebinqin/U-2-Net',
-    input: { size: 320, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225] },
+    input: { size: 320, scale: 'max', mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225] },
+    output: 'probability',
   },
 ];
 

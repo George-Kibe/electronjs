@@ -13,6 +13,7 @@ import { fillRegion } from './fill';
 import { paintGradient, type GradientFill } from './gradient';
 import { computeEffects } from './effects';
 import type { LayerStyles } from '../doc/document';
+import type { ModelId } from '@shared/models';
 
 /**
  * Pixel jobs too heavy for the UI thread (docs/02 §5.6): Image Size and arbitrary rotation. Pure, so the ops
@@ -112,6 +113,12 @@ export type OpsJob =
       mask: { tiles: LayerTiles['tiles']; background: number } | null;
       styles: LayerStyles;
     }
+  /**
+   * Remove Background / Select Subject (FR-AI-01/02): the composite of `layers` segmented by `model`. Runs
+   * in the AI worker (lib/ai.ts), never in runOpsJob. The result is one LayerTiles, id 'mask': RGBA mask
+   * tiles ('mask') or one-byte selection tiles ('selection').
+   */
+  | { op: 'segment'; model: ModelId; layers: LayerSnapshot[]; size: Size; output: 'mask' | 'selection' }
   /** Image › Trim (FR-TRF-06): the composite pixels to keep, as a mask. */
   | { op: 'trim'; layers: LayerSnapshot[]; size: Size; basis: TrimBasis }
   /** Select › Color Range (FR-SEL-05). */
@@ -144,6 +151,7 @@ export function fromGrid(id: string, grid: TileGrid): LayerTiles {
 
 /** Runs a job; `onProgress` gets 0..1. */
 export function runOpsJob(job: OpsJob, onProgress?: (p: number) => void): LayerTiles[] {
+  if (job.op === 'segment') throw new Error('Segmentation runs in the AI worker.');
   if (job.op === 'wand' || job.op === 'modify' || job.op === 'colorRange' || job.op === 'trim') {
     const tiles =
       job.op === 'wand'

@@ -133,7 +133,14 @@ import {
   splitBySelection,
   type Floating,
 } from './doc/float';
-import { fromSnapshot, layerToSnapshot, toSnapshot, type DocSnapshot } from './io/snapshot';
+import {
+  fromSnapshot,
+  layerToSnapshot,
+  toSnapshot,
+  type DocSnapshot,
+  type LayerSnapshot,
+} from './io/snapshot';
+import type { ModelId } from '@shared/models';
 import { Compositor } from './gpu/compositor';
 import { StrokeBuffer } from './gpu/stroke-buffer';
 import {
@@ -2850,6 +2857,66 @@ export class Editor {
   }
 
   /** Select › All (Ctrl+A). */
+  // ---- on-device AI (FR-AI-01/02, ADR-0006) -------------------------------------------------------------
+
+  /**
+   * Layer › Remove Background (FR-AI-01): `model` finds the subject of the active layer's pixels (the layer
+   * alone, as it would look on its own), and a layer mask hides the rest: non-destructive, one undo step. A
+   * mask the layer already had is replaced (undo brings it back).
+   */
+  removeBackground(model: ModelId): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return Promise.resolve();
+    const layer = doc.activeLayer;
+    if (!hasPixels(layer))
+      return Promise.resolve(this.notice('Select a layer with pixels to remove its background.'));
+    if (layer.locks.all) return Promise.resolve(this.notice('This layer is locked.'));
+    const job: OpsJob = {
+      op: 'segment',
+      model,
+      layers: [
+        {
+          ...layerToSnapshot(layer),
+          visible: true,
+          opacity: 1,
+          fillOpacity: 1,
+          blendMode: 'normal',
+          clipped: false,
+          mask: null,
+          styles: null,
+        } as LayerSnapshot,
+      ],
+      size: this.size(),
+      output: 'mask',
+    };
+    return this.runJobFor('Remove Background', job, ([result]) => {
+      if (!doc.has(layer.id)) return;
+      this.editingMask = false;
+      this.exec(
+        new SetLayerMaskCommand('Remove Background', layer.id, {
+          grid: toGrid(result?.tiles ?? []),
+          background: 0,
+          enabled: true,
+          linked: true,
+        }),
+      );
+    });
+  }
+
+  /** Select › Subject (FR-AI-02, FR-SEL-08): the main subject of the image as it shows, as a new selection. */
+  selectSubject(model: ModelId): Promise<void> {
+    const doc = this.doc;
+    if (!doc) return Promise.resolve();
+    const job: OpsJob = {
+      op: 'segment',
+      model,
+      layers: toSnapshot(doc).layers,
+      size: this.size(),
+      output: 'selection',
+    };
+    return this.runSelectionJob('Select Subject', job, 'replace');
+  }
+
   selectAll(): void {
     if (this.doc) this.setSelection(Mask.all(this.doc.width, this.doc.height), 'Select All');
   }

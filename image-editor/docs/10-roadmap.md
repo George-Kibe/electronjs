@@ -444,10 +444,10 @@ floating panels · offline installer variant (Q3)
 (Q2) and recorded in ADR-0006.
 
 Slices (planned at the start of M4). The human decided Q2 (BiRefNet lite + U²-Net small, from pinned
-upstream URLs) and approved the ⚑ slices, which touch "ask a human first" areas: AI model URLs and hashes,
+upstream URLs; in 1b, IS-Net replaced BiRefNet lite, which cannot run here: ADR-0006 amendment) and approved the ⚑ slices, which touch "ask a human first" areas: AI model URLs and hashes,
 codec-host (batch) and the `.iep` format (selection channels).
 
-- [ ] Slice 1 ⚑ — on-device AI (FR-AI-01..05, FR-SEL-08), T-AI-01, NFR-PERF-06, in parts:
+- [x] Slice 1 ⚑ — on-device AI (FR-AI-01..05, FR-SEL-08), T-AI-01, NFR-PERF-06, in parts:
   - [x] 1a Models: the registry, downloads by main, Preferences › AI models. As built: `shared/models.ts`
         lists BiRefNet lite (onnx-community's fp16 ONNX at commit de15b22, MIT, 114.5 MB) and U²-Net small
         (u2netp, Apache-2.0, 4.6 MB, byte-identical to rembg's), each with its pinned URL, SHA-256 and size;
@@ -458,9 +458,24 @@ codec-host (batch) and the `.iep` format (selection channels).
         with its size before download, license and source. Tests fetch models with
         `test/fixtures/models/fetch.mjs` (cached in CI) and E2E serves them through `E2E_MODEL_DIR`. E2E
         green on 3 OSes (run 46182634937).
-  - [ ] 1b The AI worker (onnxruntime-web: WebGPU, else WASM SIMD with threads), Layer › Remove Background
+  - [x] 1b The AI worker (onnxruntime-web: WebGPU, else WASM SIMD with threads), Layer › Remove Background
         (a layer mask, FR-AI-01) and Select › Subject (FR-AI-02/FR-SEL-08), the first-use download prompt,
-        T-AI-01 on public-domain fixture photos with stored reference mattes, NFR-PERF-06.
+        T-AI-01 on public-domain fixture photos with stored reference mattes, NFR-PERF-06. As built: the
+        registry's main model is now IS-Net (Apache-2.0, 178.6 MB, byte-identical to rembg's; ADR-0006
+        amendment). `workers/ai.worker.ts` runs onnxruntime-web 1.31's WebGPU bundle: WebGPU on Windows and
+        macOS when the device offers it, else WebAssembly on up to 4 threads (always on Linux, where WebGPU
+        gave wrong masks on the laptop's Mesa driver); a WebGPU failure mid-run reloads the model on
+        WebAssembly and runs again. The model's bytes come from main once per worker. The image is the
+        layer alone (Remove Background) or the visible composite (Select Subject), sampled to the model's
+        square with a box filter in the worker (`engine/ai/segment.ts`, pre- and post-processing as in
+        rembg); the result comes back as mask tiles (a new layer mask, background hidden, one undo step;
+        an earlier mask is replaced) or selection tiles (a new selection). With no model installed, a
+        prompt shows both with their sizes and downloads the chosen one, then runs; with both, IS-Net is
+        used. T-AI-01: five CC0 photos with reference mattes made by BiRefNet lite offline
+        (`test/fixtures/ai/`); IS-Net 0.947–0.993 IoU, U²-Net small 0.928–0.990, both ≥ 0.9, on WebAssembly
+        in CI. NFR-PERF-06 on a 12 MP photo on the development laptop: IS-Net 2.4–2.5 s on WebGPU (4.3 s
+        the first time, which loads the model) and 5.1–6.2 s on WebAssembly; U²-Net small 1.6–2.5 s and
+        2.3 s. The WebAssembly file adds 28.7 MB to the app. E2E green on 3 OSes (run 46258726190).
 - [ ] Slice 2 ⚑ — batch processing (FR-BAT-01..04), T-BAT-01: the batch window and action chain, a batch
       job in codec-host, progress, cancel, the report, presets, concurrency.
 - [ ] Slice 3 — Fade the last filter (FR-FLT-02), Rotate View (R, FR-NAV-03), Distort and Perspective
