@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { apply } from '../ops/affine';
+import { applyH, toHomography, type Transform2D } from '../ops/affine';
+
+const apply = (m: Transform2D, x: number, y: number) => applyH(toHomography(m), x, y);
 import {
   dragTransform,
   hitTransform,
@@ -106,5 +108,89 @@ describe('Free Transform geometry (FR-TRF-04)', () => {
     const p = dragTransform(box, NO_TRANSFORM, 's', [200, 150], [250, 150], { shift: false, ctrl: true });
     expect(p.skewX).toBeCloseTo(Math.atan2(50, 50), 6);
     expect(p.sx).toBe(1);
+  });
+});
+
+describe('Distort and Perspective (FR-TRF-05)', () => {
+  const corners = (p: ReturnType<typeof dragTransform>) =>
+    p.corners!.map(([x, y]) => [Math.round(x), Math.round(y)]);
+
+  it('the homography takes the box’s corners to the quad (and the inside stays inside)', () => {
+    const quad = [
+      [120, 40],
+      [320, 70],
+      [280, 170],
+      [90, 140],
+    ] as const;
+    const m = transformMatrix(box, { ...NO_TRANSFORM, corners: quad });
+    close(apply(m, 100, 50), [120, 40]);
+    close(apply(m, 300, 50), [320, 70]);
+    close(apply(m, 300, 150), [280, 170]);
+    close(apply(m, 100, 150), [90, 140]);
+    expect(hitTransform(box, { ...NO_TRANSFORM, corners: quad }, [200, 100], 6)).toBe('move');
+    expect(hitTransform(box, { ...NO_TRANSFORM, corners: quad }, [321, 71], 6)).toBe('ne');
+  });
+
+  it('Ctrl on a corner distorts: that corner alone moves; an edge then moves its two corners', () => {
+    const d = dragTransform(box, NO_TRANSFORM, 'ne', [300, 50], [330, 30], { shift: false, ctrl: true });
+    expect(corners(d)).toEqual([
+      [100, 50],
+      [330, 30],
+      [300, 150],
+      [100, 150],
+    ]);
+    const e = dragTransform(box, d, 's', [200, 150], [200, 170], { shift: false, ctrl: false });
+    expect(corners(e)).toEqual([
+      [100, 50],
+      [330, 30],
+      [300, 170],
+      [100, 170],
+    ]);
+  });
+
+  it('Ctrl+Alt+Shift on a corner is perspective: the neighbour on that edge moves the other way', () => {
+    const p = dragTransform(box, NO_TRANSFORM, 'nw', [100, 50], [130, 52], {
+      shift: true,
+      ctrl: true,
+      alt: true,
+    });
+    expect(corners(p)).toEqual([
+      [130, 50],
+      [270, 50],
+      [300, 150],
+      [100, 150],
+    ]);
+    // The menu's mode does the same without keys.
+    const m = dragTransform(box, NO_TRANSFORM, 'sw', [100, 150], [100, 170], {
+      shift: false,
+      ctrl: false,
+      mode: 'perspective',
+    });
+    expect(corners(m)).toEqual([
+      [100, 30],
+      [300, 50],
+      [300, 150],
+      [100, 170],
+    ]);
+  });
+
+  it('a drag that would fold the shape is not taken', () => {
+    const start = dragTransform(box, NO_TRANSFORM, 'ne', [300, 50], [300, 50], { shift: false, ctrl: true });
+    const folded = dragTransform(box, start, 'ne', [300, 50], [50, 200], { shift: false, ctrl: true });
+    expect(folded).toBe(start);
+  });
+
+  it('handles follow the quad; edge handles are the true middles under perspective', () => {
+    const quad = [
+      [100, 50],
+      [300, 50],
+      [400, 150],
+      [0, 150],
+    ] as const;
+    const h = transformedHandles(box, { ...NO_TRANSFORM, corners: quad });
+    close(h.ne, [300, 50]);
+    close(h.sw, [0, 150]);
+    // Top edge stays straight; the middle of a straight horizontal edge is its middle.
+    close(h.n, [200, 50]);
   });
 });

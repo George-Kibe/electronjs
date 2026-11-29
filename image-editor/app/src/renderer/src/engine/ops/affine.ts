@@ -37,6 +37,83 @@ export function isIdentity(m: Affine): boolean {
 }
 
 /**
+ * A projective transform (Distort and Perspective, FR-TRF-05): row-major 3 × 3, x' = (h0·x + h1·y + h2) / w,
+ * y' = (h3·x + h4·y + h5) / w, w = h6·x + h7·y + h8. An Affine is the case h6 = h7 = 0, h8 = 1.
+ */
+export type Homography = readonly [number, number, number, number, number, number, number, number, number];
+export type Transform2D = Affine | Homography;
+
+export function toHomography(m: Transform2D): Homography {
+  if (m.length === 9) return m as Homography;
+  const [a, b, c, d, e, f] = m as Affine;
+  return [a, c, e, b, d, f, 0, 0, 1];
+}
+
+/** The affine part, when the transform has no perspective (null otherwise). */
+export function asAffine(m: Transform2D): Affine | null {
+  if (m.length === 6) return m as Affine;
+  const h = m as Homography;
+  if (Math.abs(h[6]) > 1e-12 || Math.abs(h[7]) > 1e-12) return null;
+  const k = h[8];
+  return [h[0] / k, h[3] / k, h[1] / k, h[4] / k, h[2] / k, h[5] / k];
+}
+
+export function applyH(h: Homography, x: number, y: number): [number, number] {
+  const w = h[6] * x + h[7] * y + h[8];
+  return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w];
+}
+
+export function invertH(h: Homography): Homography {
+  const [a, b, c, d, e, f, g, i, j] = h;
+  const A = e * j - f * i;
+  const B = -(d * j - f * g);
+  const C = d * i - e * g;
+  const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-12) throw new RangeError('The transform is flat (zero area)');
+  return [
+    A / det,
+    -(b * j - c * i) / det,
+    (b * f - c * e) / det,
+    B / det,
+    (a * j - c * g) / det,
+    -(a * f - c * d) / det,
+    C / det,
+    -(a * i - b * g) / det,
+    (a * e - b * d) / det,
+  ];
+}
+
+/**
+ * The homography taking the four points `from` to the four points `to` (the standard 8-unknown linear
+ * system, solved by Gaussian elimination with partial pivoting). Throws for degenerate quads.
+ */
+export function homographyFromQuads(
+  from: ReadonlyArray<readonly [number, number]>,
+  to: ReadonlyArray<readonly [number, number]>,
+): Homography {
+  const rows: number[][] = [];
+  for (let k = 0; k < 4; k++) {
+    const [x, y] = from[k]!;
+    const [u, v] = to[k]!;
+    rows.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+    rows.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  }
+  for (let c = 0; c < 8; c++) {
+    let pivot = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(rows[r]![c]!) > Math.abs(rows[pivot]![c]!)) pivot = r;
+    if (Math.abs(rows[pivot]![c]!) < 1e-12) throw new RangeError('The corners do not make a usable shape');
+    [rows[c], rows[pivot]] = [rows[pivot]!, rows[c]!];
+    for (let r = 0; r < 8; r++) {
+      if (r === c) continue;
+      const k = rows[r]![c]! / rows[c]![c]!;
+      for (let q = c; q < 9; q++) rows[r]![q]! -= k * rows[c]![q]!;
+    }
+  }
+  const x = rows.map((r, i) => r[8]! / r[i]!);
+  return [x[0]!, x[1]!, x[2]!, x[3]!, x[4]!, x[5]!, x[6]!, x[7]!, 1];
+}
+
+/**
  * A flip or a 90° turn at 100 % moves pixels onto whole pixels when the offset is whole: rounding it keeps
  * them bit-exact instead of resampling by half a pixel. Other transforms are returned as they are.
  */
@@ -121,31 +198,43 @@ function sampler(grid: TileGrid) {
   };
 }
 
-/** The grid transformed by `m` (source document px → destination document px), within `range`. */
+/**
+ * The grid transformed by `m` (source document px → destination document px), within `range`. With a
+ * homography (Distort, Perspective) the source footprint of a destination pixel varies across the image:
+ * the kernel widens by the local scale (the inverse map's Jacobian at that pixel), so the far side of a
+ * perspective does not alias.
+ */
+/** How much a perspective may shrink the source under one destination pixel before the filter stops widening. */
+const MAX_PERSPECTIVE_REDUCTION = 8;
+
 export function affineGrid(
   grid: TileGrid,
-  m: Affine,
+  m: Transform2D,
   range: TileRange,
   onRow?: (done: number, total: number) => void,
 ): TileGrid {
   const out = new TileGrid();
   const tb = contentBounds([grid]);
   if (!tb) return out;
-  if (isIdentity(m)) {
+  const affine = asAffine(m);
+  if (affine && isIdentity(affine)) {
     for (const [k, t] of grid.entries()) out.set(k, t);
     return out;
   }
-  const inv = invert(m);
-  // How far one destination pixel reaches in the source along each source axis (> 1 = reduction).
-  const fx = Math.max(1, Math.hypot(inv[0], inv[2]));
-  const fy = Math.max(1, Math.hypot(inv[1], inv[3]));
-  const rx = 2 * fx;
-  const ry = 2 * fy;
+  const H = toHomography(m);
+  const inv = invertH(H);
+  const projective = !affine;
+  // How far one destination pixel reaches in the source along each source axis (> 1 = reduction); for
+  // affine transforms the same everywhere.
+  let fx = Math.max(1, Math.hypot(inv[0], inv[1]) / inv[8]);
+  let fy = Math.max(1, Math.hypot(inv[3], inv[4]) / inv[8]);
+  let rx = 2 * fx;
+  let ry = 2 * fy;
   const corners = [
-    apply(m, tb.x0, tb.y0),
-    apply(m, tb.x1, tb.y0),
-    apply(m, tb.x0, tb.y1),
-    apply(m, tb.x1, tb.y1),
+    applyH(H, tb.x0, tb.y0),
+    applyH(H, tb.x1, tb.y0),
+    applyH(H, tb.x0, tb.y1),
+    applyH(H, tb.x1, tb.y1),
   ];
   const x0 = Math.max(range.tx0 * N, Math.floor(Math.min(...corners.map((c) => c[0]))) - 2);
   const y0 = Math.max(range.ty0 * N, Math.floor(Math.min(...corners.map((c) => c[1]))) - 2);
@@ -162,7 +251,22 @@ export function affineGrid(
       let any = false;
       for (let ly = 0; ly < N; ly++) {
         for (let lx = 0; lx < N; lx++) {
-          const [sx, sy] = apply(inv, tx * N + lx + 0.5, ty * N + ly + 0.5);
+          const dx = tx * N + lx + 0.5;
+          const dy = ty * N + ly + 0.5;
+          const w = inv[6] * dx + inv[7] * dy + inv[8];
+          if (!(w > 0)) continue; // beyond the horizon of a perspective
+          const sx = (inv[0] * dx + inv[1] * dy + inv[2]) / w;
+          const sy = (inv[3] * dx + inv[4] * dy + inv[5]) / w;
+          if (projective) {
+            // The local scale: the inverse map's derivatives at this pixel. It grows without bound towards
+            // the horizon, so it is capped: past that a pixel samples a wide area, not all of it.
+            const sxw = Math.hypot((inv[0] - sx * inv[6]) / w, (inv[1] - sx * inv[7]) / w);
+            const syw = Math.hypot((inv[3] - sy * inv[6]) / w, (inv[4] - sy * inv[7]) / w);
+            fx = Math.min(MAX_PERSPECTIVE_REDUCTION, Math.max(1, sxw));
+            fy = Math.min(MAX_PERSPECTIVE_REDUCTION, Math.max(1, syw));
+            rx = 2 * fx;
+            ry = 2 * fy;
+          }
           const u = sx - 0.5;
           const v = sy - 0.5;
           if (u < tb.x0 - rx - 1 || u > tb.x1 + rx || v < tb.y0 - ry - 1 || v > tb.y1 + ry) continue;

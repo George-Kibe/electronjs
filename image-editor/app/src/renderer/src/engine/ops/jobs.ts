@@ -2,7 +2,7 @@ import { tileRange } from '@shared/iep-schema';
 import { createTile, TILE_BYTES, TileGrid, type TileKey } from '../tiles/tile';
 import { snapshotLayers, type LayerSnapshot } from '../io/snapshot';
 import { resampleGrid, rotateArbitraryGrid, type ResampleFilter } from './resample';
-import { affineGrid, invertAlpha, sourceOver, type Affine } from './affine';
+import { affineGrid, invertAlpha, sourceOver, type Transform2D } from './affine';
 import { modifySelection, type ClipTiles, type ModifyOp } from './modify';
 import { adjustTiles, prepareAdjustment, type Adjustment } from './adjust';
 import { applyFilter, type Filter } from './filters';
@@ -12,7 +12,8 @@ import { colorRange, magicWand, type WandOptions } from './wand';
 import { fillRegion } from './fill';
 import { paintGradient, type GradientFill } from './gradient';
 import { computeEffects } from './effects';
-import type { LayerStyles } from '../doc/document';
+import type { BlendMode, LayerStyles } from '../doc/document';
+import { compositeTile, type FlatLayer } from '../doc/flatten';
 import type { ModelId } from '@shared/models';
 
 /**
@@ -44,7 +45,7 @@ export type OpsJob =
       op: 'affine';
       layers: LayerTiles[];
       size: Size;
-      matrix: Affine;
+      matrix: Transform2D;
       inverted?: string[];
       beneath?: LayerTiles[];
     }
@@ -119,6 +120,20 @@ export type OpsJob =
    * tiles ('mask') or one-byte selection tiles ('selection').
    */
   | { op: 'segment'; model: ModelId; layers: LayerSnapshot[]; size: Size; output: 'mask' | 'selection' }
+  /**
+   * Edit › Fade (FR-FLT-02): the last filter's or adjustment's result (`after`) blended back over the
+   * pixels before it by `opacity` and `mode`, as the compositor previews it. The result is the whole
+   * layer, id `layerId`. With `preserveAlpha`, the alpha stays the one before.
+   */
+  | {
+      op: 'fade';
+      layerId: string;
+      before: LayerTiles;
+      after: LayerTiles;
+      opacity: number;
+      mode: BlendMode;
+      preserveAlpha: boolean;
+    }
   /** Image › Trim (FR-TRF-06): the composite pixels to keep, as a mask. */
   | { op: 'trim'; layers: LayerSnapshot[]; size: Size; basis: TrimBasis }
   /** Select › Color Range (FR-SEL-05). */
@@ -163,6 +178,48 @@ export function runOpsJob(job: OpsJob, onProgress?: (p: number) => void): LayerT
             : colorRange(snapshotLayers(job.layers), job.size, job.color, job.fuzziness);
     onProgress?.(1);
     return [{ id: 'mask', tiles }];
+  }
+  if (job.op === 'fade') {
+    const before = new Map(job.before.tiles);
+    const after = new Map(job.after.tiles);
+    const flat: FlatLayer[] = [
+      {
+        kind: 'raster',
+        visible: true,
+        opacity: 1,
+        fillOpacity: 1,
+        blendMode: 'normal',
+        tile: (k) => before.get(k),
+      },
+      {
+        kind: 'raster',
+        visible: true,
+        opacity: job.opacity,
+        fillOpacity: 1,
+        blendMode: job.mode,
+        tile: (k) => after.get(k),
+      },
+    ];
+    const tiles: Array<[TileKey, Uint8Array]> = [];
+    for (const key of new Set([...before.keys(), ...after.keys()])) {
+      const t = compositeTile(flat, key);
+      if (job.preserveAlpha) {
+        const b = before.get(key);
+        for (let i = 3; i < t.length; i += 4) {
+          t[i] = b ? b[i]! : 0;
+          if (t[i] === 0) t[i - 3] = t[i - 2] = t[i - 1] = 0;
+        }
+      }
+      let any = false;
+      for (let i = 3; i < t.length; i += 4)
+        if (t[i] !== 0) {
+          any = true;
+          break;
+        }
+      if (any) tiles.push([key, new Uint8Array(t.buffer, t.byteOffset, t.byteLength)]);
+    }
+    onProgress?.(1);
+    return [{ id: job.layerId, tiles }];
   }
   if (job.op === 'effects') {
     const m = job.mask ? new Map(job.mask.tiles) : null;
