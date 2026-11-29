@@ -43,6 +43,16 @@ describe('settings schema (docs/05 §3)', () => {
     ).toThrow();
   });
 
+  it('a saved shortcut this version cannot read is dropped on load, and the other settings stay', () => {
+    const s = Settings.parse({
+      general: { theme: 'light' },
+      keyboard: { shortcuts: { 'layer.new': ['Ctrl+N', 'Mod+K'], 'layer.group': 'Mod+G', 'tool.move': [] } },
+    });
+    expect(s.general.theme).toBe('light');
+    expect(s.keyboard.shortcuts).toEqual({ 'layer.new': ['Mod+K'], 'tool.move': [] });
+    expect(Settings.parse({ keyboard: { shortcuts: 'nonsense' } }).keyboard.shortcuts).toEqual({});
+  });
+
   it('keeps fields written by a newer version', () => {
     const s = Settings.parse({ general: { theme: 'light', futureThing: 3 }, futureSection: { a: 1 } });
     expect(s).toMatchObject({ general: { futureThing: 3 }, futureSection: { a: 1 } });

@@ -109,8 +109,9 @@ export function useShortcuts(editor: Editor | null, options: ShortcutOptions): v
         const chord = chordFromEvent(e);
         const id = chord ? index.get(chord) : undefined;
         if (id && dispatch(id)) return true;
-        if (chord?.startsWith('Shift+') && !mod && !e.altKey) {
-          const base = index.get(chord.slice('Shift+'.length));
+        // Shift with a tool's shortcut (whatever its other modifiers) switches within the tool's group.
+        if (chord?.includes('Shift+')) {
+          const base = index.get(chord.replace('Shift+', ''));
           const cycle = base && cycles[base as ToolCommandId];
           if (cycle) return act(cycle);
         }

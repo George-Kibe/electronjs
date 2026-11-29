@@ -42,13 +42,16 @@ export function KeyboardShortcuts({
   const [recording, setRecording] = useState<Recording | null>(null);
 
   const save = (next: Map<KeymapCommandId, readonly Chord[]>) => onChange(keymapOverrides(next));
-  const assign = (id: KeymapCommandId, chord: Chord, takeFrom?: KeymapCommandId) => {
+  const assign = (id: KeymapCommandId, chord: Chord, reassign = false) => {
     const next = new Map(keymap);
-    if (takeFrom)
-      next.set(
-        takeFrom,
-        (next.get(takeFrom) ?? []).filter((k) => k !== chord),
-      );
+    // Reassign takes it from every other command that has it (there can be more than one).
+    if (reassign)
+      for (const [other, keys] of next)
+        if (other !== id)
+          next.set(
+            other,
+            keys.filter((k) => k !== chord),
+          );
     next.set(id, [...(next.get(id) ?? []).filter((k) => k !== chord), chord]);
     save(next);
     setRecording(null);
@@ -105,10 +108,7 @@ export function KeyboardShortcuts({
               <span>
                 {formatChord(recording.clash.chord, MAC)} is used by {LABELS.get(recording.clash.owner)}.
               </span>
-              <Button
-                variant="primary"
-                onClick={() => assign(recording.id, recording.clash!.chord, recording.clash!.owner)}
-              >
+              <Button variant="primary" onClick={() => assign(recording.id, recording.clash!.chord, true)}>
                 Reassign
               </Button>
               <Button onClick={() => setRecording(null)}>Cancel</Button>

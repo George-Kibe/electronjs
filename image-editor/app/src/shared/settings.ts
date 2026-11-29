@@ -87,10 +87,26 @@ export const PrivacySettings = z.looseObject({
   crashReports: z.boolean().default(false),
 });
 
+/** Command id → its shortcuts, only where they differ from the defaults; [] = none (patches: strict). */
+const Shortcuts = z.record(z.string().max(80), z.array(ChordSchema).max(4));
+
+/**
+ * Loading is tolerant: a shortcut this version cannot read (a hand edit, a newer chord syntax) is dropped
+ * on its own instead of making the whole file unreadable (which would reset every setting).
+ */
+function readableShortcuts(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [id, chords] of Object.entries(value)) {
+    if (id.length > 80 || !Array.isArray(chords)) continue;
+    out[id] = chords.filter((c) => ChordSchema.safeParse(c).success).slice(0, 4);
+  }
+  return out;
+}
+
 /** Preferences › Keyboard (FR-GEN-03): the user's changes to the keymap (shared/keymap.ts). */
 export const KeyboardSettings = z.looseObject({
-  /** Command id → its shortcuts, only where they differ from the defaults; [] = none. */
-  shortcuts: z.record(z.string().max(80), z.array(ChordSchema).max(4)).default({}),
+  shortcuts: z.preprocess(readableShortcuts, Shortcuts).default({}),
 });
 
 export const Settings = z.looseObject({
@@ -127,7 +143,8 @@ export const SettingsPatch = z.strictObject({
   updates: patchOf(UpdatesSettings).optional(),
   privacy: patchOf(PrivacySettings).optional(),
   workspace: patchOf(WorkspaceSettings).optional(),
-  keyboard: patchOf(KeyboardSettings).optional(),
+  // Not patchOf: a patch with an unreadable shortcut is refused, not cleaned up as on load.
+  keyboard: z.strictObject({ shortcuts: Shortcuts.optional() }).optional(),
 });
 export type SettingsPatch = {
   general?: Partial<Settings['general']>;

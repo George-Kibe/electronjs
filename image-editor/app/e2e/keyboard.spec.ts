@@ -82,6 +82,27 @@ test(`[${target}] keyboard shortcuts: change one, take one from another command,
   await win.keyboard.press('ControlOrMeta+j');
   await expect(layers).toHaveCount(3); // a new (empty) layer, not a duplicate
   await expect.poll(() => accelerator(app, 'Duplicate Layer')).toBeNull();
+
+  // Reset Duplicate Layer: Ctrl+J is on two commands again. Reassigning it to the Brush takes it from
+  // both; Shift with it then switches to the Pencil, as Shift+B does.
+  await win.keyboard.press('ControlOrMeta+,');
+  await prefs.getByRole('tab', { name: 'Keyboard' }).click();
+  const search = prefs.getByRole('searchbox', { name: 'Search shortcuts' });
+  await search.fill('duplicate layer');
+  await prefs.getByRole('button', { name: 'Reset Duplicate Layer' }).click();
+  await search.fill('brush');
+  await prefs.getByRole('button', { name: /^Add a shortcut to Brush/ }).click();
+  await win.keyboard.press('ControlOrMeta+j');
+  await prefs.getByRole('button', { name: 'Reassign' }).click();
+  await prefs.getByRole('button', { name: 'Done' }).click();
+  const options = win.getByRole('toolbar', { name: 'Tool options' });
+  await win.keyboard.press('v');
+  await expect(options).toContainText('Move');
+  await win.keyboard.press('ControlOrMeta+j');
+  await expect(options).toContainText('Brush');
+  await win.keyboard.press('ControlOrMeta+Shift+j');
+  await expect(options).toContainText('Pencil');
+  await expect(layers).toHaveCount(3); // neither New Layer nor Duplicate Layer ran
   await close();
 
   // The changes are kept; Reset All brings the defaults back.
