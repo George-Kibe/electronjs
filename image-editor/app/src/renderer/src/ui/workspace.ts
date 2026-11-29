@@ -60,6 +60,53 @@ const update = (ws: Workspace, id: PanelId, patch: Partial<PanelState>): Workspa
     panelsOf(ws).map((p) => (p.id === id ? { ...p, ...patch } : p)),
   );
 
+/** A floating palette's place and size (CSS px in the area below the options bar). */
+export type FloatRect = NonNullable<PanelState['float']>;
+export const MIN_FLOAT = { width: 160, height: 80 } as const;
+
+/** Floats a docked panel at `rect` (shown and expanded). */
+export const floatPanel = (ws: Workspace, id: PanelId, rect: FloatRect) =>
+  update(ws, id, { float: sized(rect), visible: true, open: true });
+
+/** Back into the dock, at `index` in the dock order if given (where it was dropped). */
+export function dockPanel(ws: Workspace, id: PanelId, index?: number): Workspace {
+  const docked = update(ws, id, { float: null });
+  return index === undefined ? docked : movePanel(docked, id, index);
+}
+
+/** Moves or resizes a floating palette. */
+export function setFloat(ws: Workspace, id: PanelId, rect: FloatRect): Workspace {
+  if (!panelsOf(ws).find((p) => p.id === id)?.float) return ws;
+  return update(ws, id, { float: sized(rect) });
+}
+
+const sized = (r: FloatRect): FloatRect => ({
+  x: Math.round(r.x),
+  y: Math.round(r.y),
+  width: Math.round(Math.min(2000, Math.max(MIN_FLOAT.width, r.width))),
+  height: Math.round(Math.min(2000, Math.max(MIN_FLOAT.height, r.height))),
+});
+
+/**
+ * Where a palette is shown in an area of `w` × `h` px: moved (and if need be shrunk) so its header stays
+ * reachable after the window got smaller. The saved place is left alone until the palette is moved.
+ */
+export function clampFloat(r: FloatRect, w: number, h: number): FloatRect {
+  const width = Math.max(MIN_FLOAT.width, Math.min(r.width, w));
+  const height = Math.max(MIN_FLOAT.height, Math.min(r.height, h));
+  return {
+    x: Math.max(0, Math.min(r.x, w - width)),
+    y: Math.max(0, Math.min(r.y, h - height)),
+    width,
+    height,
+  };
+}
+
+/** The panels in the dock (shown and not floating), in dock order. */
+export const dockedOf = (ws: Workspace) => panelsOf(ws).filter((p) => p.visible && !p.float);
+/** The floating palettes that are shown. */
+export const floatingOf = (ws: Workspace) => panelsOf(ws).filter((p) => p.visible && p.float);
+
 export const toggleOpen = (ws: Workspace, id: PanelId) =>
   update(ws, id, { open: !panelsOf(ws).find((p) => p.id === id)!.open });
 
@@ -84,7 +131,7 @@ export function movePanel(ws: Workspace, id: PanelId, index: number): Workspace 
  */
 export function resizePanel(ws: Workspace, id: PanelId, dy: number, available: number): Workspace {
   const panels = panelsOf(ws);
-  const open = panels.filter((p) => p.visible && p.open);
+  const open = panels.filter((p) => p.visible && p.open && !p.float);
   const i = open.findIndex((p) => p.id === id);
   const next = open[i + 1];
   if (i < 0 || !next || available <= 0) return ws;
