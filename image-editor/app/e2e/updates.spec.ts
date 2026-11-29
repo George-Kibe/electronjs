@@ -61,8 +61,8 @@ test(`[${target}] auto-update: never restarts over unsaved work, installs on Res
     await win.getByRole('dialog').getByRole('button', { name: 'Don’t Save' }).click();
     await expect(restart).toBeEnabled();
     expect(existsSync(join(profile, 'e2e-update-installed'))).toBe(false);
-    await restart.click();
-    await exited;
+    // The click quits the app, so it can end with the page already closed: what matters is that it exits.
+    await Promise.all([exited, restart.click().catch(() => undefined)]);
     expect(existsSync(join(profile, 'e2e-update-installed'))).toBe(true);
   } finally {
     await close().catch(() => undefined);
