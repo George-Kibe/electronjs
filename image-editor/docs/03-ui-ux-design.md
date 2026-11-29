@@ -63,7 +63,8 @@
   alternatives, as in Photoshop). Foreground/background swatches at the bottom.
 - **Options bar** (top): contextual for the active tool. Always shows "Reset tool".
 - **Panels** (right): collapsible sections that can be reordered by drag and resized. They can be undocked
-  into floating palettes (M4). Workspaces: Essentials (Layers, Properties, History, Color) and Photography
+  into floating palettes (M4): ⧉ on the header or drag the header off the dock; move a palette by its
+  header (Alt+arrows), resize it by its corner, dock it with ⇥ or by dropping it on the dock. Workspaces: Essentials (Layers, Properties, History, Color) and Photography
   (+ Histogram, Navigator, Adjustments).
 - **Document tabs:** an unsaved-changes dot. Middle-click closes. A tab can be dragged out into a new window.
 - **Welcome screen** (no documents open): New, Open, recent files as a thumbnail grid, a few "Try this"

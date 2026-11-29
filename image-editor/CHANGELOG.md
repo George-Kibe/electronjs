@@ -67,6 +67,9 @@ All notable changes to ImageEditor are documented here. The format follows
 - Edit › Transform › Distort and Perspective: drag a corner of the transform box anywhere (Distort), or
   drag a corner and its neighbour moves the opposite way (Perspective). In Free Transform, Ctrl-drag a
   corner to distort and Ctrl+Alt+Shift-drag to add perspective. The preview shows it live; Enter applies.
+- Floating panels: click ⧉ on a panel (or drag its header off the dock) to float it over the window.
+  Drag it by its header, resize it by its corner, and dock it again with ⇥ or by dropping it on the
+  dock. Where it floats is remembered.
 - Preferences › Keyboard: change any shortcut. Search for a command, press its new shortcut, remove or
   reset one, or reset them all. If another command already has that shortcut, you can move it. The menus
   show the shortcuts you chose.

@@ -62,6 +62,19 @@ export const PanelState = z.object({
   open: z.boolean(),
   /** Share of the dock's height among open panels (flex-grow weight). */
   size: z.number().min(0.1).max(10),
+  /**
+   * Floating (M4 slice 4b): where the palette is over the window (CSS px from the top-left of the area
+   * below the options bar) and its size; absent or null = in the dock.
+   */
+  float: z
+    .object({
+      x: z.number().min(-10_000).max(10_000),
+      y: z.number().min(-10_000).max(10_000),
+      width: z.number().min(160).max(2000),
+      height: z.number().min(80).max(2000),
+    })
+    .nullable()
+    .optional(),
 });
 export type PanelState = z.infer<typeof PanelState>;
 

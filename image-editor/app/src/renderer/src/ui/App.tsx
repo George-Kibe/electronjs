@@ -6,8 +6,10 @@ import {
   useState,
   useSyncExternalStore,
   type DragEvent,
+  type ReactNode,
 } from 'react';
 import type { MenuCommandId } from '@shared/menu';
+import type { PanelId } from '@shared/settings';
 import {
   Editor,
   isPaintTool,
@@ -47,6 +49,7 @@ import { LayersPanel } from './components/LayersPanel';
 import { NewDocumentDialog } from './components/NewDocumentDialog';
 import { OptionsBar } from './components/OptionsBar';
 import { PanelDock } from './components/PanelDock';
+import { FloatingPanels } from './components/FloatingPanels';
 import { AdjustmentDialog, PropertiesPanel } from './components/PropertiesPanel';
 import { HistogramPanel } from './components/HistogramPanel';
 import { FilterDialog } from './components/FilterDialog';
@@ -498,6 +501,57 @@ export function App() {
         ? turnResizeCursor(HANDLE_CURSORS[snap.crop.hover], snap.rotation)
         : undefined;
   const toast = files.error ?? prefs.error ?? files.busy ?? engineNotice ?? files.notice;
+  // The panels' contents: shown in the dock or floating (M4 slice 4b).
+  const panelContent: Record<PanelId, { content: ReactNode; actions?: ReactNode }> | null =
+    snap && hasDoc
+      ? {
+          layers: { content: editor && <LayersPanel editor={editor} snap={snap} /> },
+          properties: { content: editor && <PropertiesPanel editor={editor} snap={snap} /> },
+          histogram: { content: editor && <HistogramPanel editor={editor} snap={snap} /> },
+          navigator: { content: editor && <NavigatorPanel editor={editor} snap={snap} /> },
+          swatches: {
+            content: (
+              <SwatchesPanel
+                recent={snap.colors.recent}
+                saved={swatches}
+                onForeground={(c) => editor?.setForeground(c)}
+                onBackground={(c) => editor?.setBackground(c)}
+              />
+            ),
+            actions: (
+              <button
+                className="text-ui-muted hover:text-ui-text px-1"
+                aria-label="Add foreground colour to swatches"
+                title="Add foreground colour to swatches"
+                onClick={() => swatches.add(snap.colors.foreground)}
+              >
+                ＋
+              </button>
+            ),
+          },
+          history: {
+            content: (
+              <HistoryPanel
+                history={snap.history}
+                initialLabel={snap.file.ref ? 'Open' : 'New'}
+                onGoTo={(i) => editor?.goToHistory(i)}
+                onRestore={(id) => editor?.restoreSnapshot(id)}
+                onDeleteSnapshot={(id) => editor?.deleteSnapshot(id)}
+              />
+            ),
+            actions: (
+              <button
+                className="text-ui-muted hover:text-ui-text px-1"
+                aria-label="New snapshot"
+                title="New snapshot: keep this state even when older steps are dropped"
+                onClick={() => editor?.takeSnapshot()}
+              >
+                📷
+              </button>
+            ),
+          },
+        }
+      : null;
   return (
     <div className="flex h-full flex-col" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       <header className="bg-ui-panel border-ui-border flex h-9 items-center gap-1 border-b px-2">
@@ -554,7 +608,7 @@ export function App() {
           }}
         />
       )}
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {snap && hasDoc && editor && !uiHidden && (
           <ToolBar
             tool={snap.tool}
@@ -666,58 +720,11 @@ export function App() {
             )}
           </div>
         </div>
-        {snap && hasDoc && !uiHidden && (
-          <PanelDock
-            workspace={workspace}
-            onChange={setWorkspace}
-            panels={{
-              layers: { content: editor && <LayersPanel editor={editor} snap={snap} /> },
-              properties: { content: editor && <PropertiesPanel editor={editor} snap={snap} /> },
-              histogram: { content: editor && <HistogramPanel editor={editor} snap={snap} /> },
-              navigator: { content: editor && <NavigatorPanel editor={editor} snap={snap} /> },
-              swatches: {
-                content: (
-                  <SwatchesPanel
-                    recent={snap.colors.recent}
-                    saved={swatches}
-                    onForeground={(c) => editor?.setForeground(c)}
-                    onBackground={(c) => editor?.setBackground(c)}
-                  />
-                ),
-                actions: (
-                  <button
-                    className="text-ui-muted hover:text-ui-text px-1"
-                    aria-label="Add foreground colour to swatches"
-                    title="Add foreground colour to swatches"
-                    onClick={() => swatches.add(snap.colors.foreground)}
-                  >
-                    ＋
-                  </button>
-                ),
-              },
-              history: {
-                content: (
-                  <HistoryPanel
-                    history={snap.history}
-                    initialLabel={snap.file.ref ? 'Open' : 'New'}
-                    onGoTo={(i) => editor?.goToHistory(i)}
-                    onRestore={(id) => editor?.restoreSnapshot(id)}
-                    onDeleteSnapshot={(id) => editor?.deleteSnapshot(id)}
-                  />
-                ),
-                actions: (
-                  <button
-                    className="text-ui-muted hover:text-ui-text px-1"
-                    aria-label="New snapshot"
-                    title="New snapshot: keep this state even when older steps are dropped"
-                    onClick={() => editor?.takeSnapshot()}
-                  >
-                    📷
-                  </button>
-                ),
-              },
-            }}
-          />
+        {panelContent && !uiHidden && (
+          <PanelDock workspace={workspace} onChange={setWorkspace} panels={panelContent} />
+        )}
+        {panelContent && !uiHidden && (
+          <FloatingPanels workspace={workspace} onChange={setWorkspace} panels={panelContent} />
         )}
       </div>
       <footer
