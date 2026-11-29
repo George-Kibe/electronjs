@@ -83,18 +83,41 @@ export function invertH(h: Homography): Homography {
   ];
 }
 
+/** 3 × 3 product a · b (row-major). */
+export function multiplyH(a: Homography, b: Homography): Homography {
+  const out = new Array<number>(9);
+  for (let r = 0; r < 3; r++)
+    for (let c = 0; c < 3; c++)
+      out[r * 3 + c] = a[r * 3]! * b[c]! + a[r * 3 + 1]! * b[3 + c]! + a[r * 3 + 2]! * b[6 + c]!;
+  return out as unknown as Homography;
+}
+
+/** Moves the points' centroid to the origin and scales them to about unit size (and the matrix that does it). */
+function normalising(points: ReadonlyArray<readonly [number, number]>): Homography {
+  const cx = points.reduce((n, p) => n + p[0], 0) / points.length;
+  const cy = points.reduce((n, p) => n + p[1], 0) / points.length;
+  const r = points.reduce((n, p) => n + Math.hypot(p[0] - cx, p[1] - cy), 0) / points.length || 1;
+  const k = 1 / r;
+  return [k, 0, -k * cx, 0, k, -k * cy, 0, 0, 1];
+}
+
 /**
- * The homography taking the four points `from` to the four points `to` (the standard 8-unknown linear
- * system, solved by Gaussian elimination with partial pivoting). Throws for degenerate quads.
+ * The homography taking the four points `from` to the four points `to`: the 8-unknown linear system,
+ * solved by Gaussian elimination with partial pivoting on points centred and scaled to unit size (so it
+ * is well conditioned, and its last coefficient, w at the source's centre, is never 0). For a convex quad
+ * w is then positive over the whole source, which the preview's clipping and the resampling rely on.
+ * Throws for degenerate quads.
  */
 export function homographyFromQuads(
   from: ReadonlyArray<readonly [number, number]>,
   to: ReadonlyArray<readonly [number, number]>,
 ): Homography {
+  const nf = normalising(from);
+  const nt = normalising(to);
   const rows: number[][] = [];
   for (let k = 0; k < 4; k++) {
-    const [x, y] = from[k]!;
-    const [u, v] = to[k]!;
+    const [x, y] = applyH(nf, from[k]![0], from[k]![1]);
+    const [u, v] = applyH(nt, to[k]![0], to[k]![1]);
     rows.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
     rows.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
   }
@@ -110,7 +133,12 @@ export function homographyFromQuads(
     }
   }
   const x = rows.map((r, i) => r[8]! / r[i]!);
-  return [x[0]!, x[1]!, x[2]!, x[3]!, x[4]!, x[5]!, x[6]!, x[7]!, 1];
+  const h: Homography = [x[0]!, x[1]!, x[2]!, x[3]!, x[4]!, x[5]!, x[6]!, x[7]!, 1];
+  const m = multiplyH(invertH(nt), multiplyH(h, nf));
+  // Scaled so that w = 1 at the source's centre (and so positive over a convex source).
+  const [cx, cy] = [from.reduce((n, p) => n + p[0], 0) / 4, from.reduce((n, p) => n + p[1], 0) / 4];
+  const w = m[6] * cx + m[7] * cy + m[8];
+  return m.map((v) => v / w) as unknown as Homography;
 }
 
 /**

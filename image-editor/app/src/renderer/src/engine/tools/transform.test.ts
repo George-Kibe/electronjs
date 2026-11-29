@@ -194,3 +194,17 @@ describe('Distort and Perspective (FR-TRF-05)', () => {
     close(h.n, [200, 50]);
   });
 });
+
+describe('Distort keeps the position fields in step (FR-TRF-05)', () => {
+  it('after moving the corners the centre is their middle', () => {
+    const d = dragTransform(box, NO_TRANSFORM, 'ne', [300, 50], [300, 50], { shift: false, ctrl: true });
+    const moved = dragTransform(box, d, 'move', [200, 100], [230, 110], { shift: false, ctrl: false });
+    expect(moved.tx).toBeCloseTo(30, 6);
+    expect(moved.ty).toBeCloseTo(10, 6);
+    const pulled = dragTransform(box, NO_TRANSFORM, 'se', [300, 150], [340, 150], {
+      shift: false,
+      ctrl: true,
+    });
+    expect(pulled.tx).toBeCloseTo(10, 6); // one corner 40 px right: the middle moves 10 px
+  });
+});

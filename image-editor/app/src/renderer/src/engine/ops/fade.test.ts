@@ -48,4 +48,22 @@ describe('Edit › Fade (FR-FLT-02)', () => {
     expect(first(out)[3]).toBe(128);
     expect(fade(layer('b', null), layer('a', null), 0.5, 'normal').tiles).toEqual([]);
   });
+
+  it('a pixel the filter left as it was stays exactly as it was; Normal at 100 % is the result', () => {
+    // Semi-transparent and identical before and after (outside a selection, say): unchanged at any opacity.
+    const same = layer('b', [90, 60, 30, 128]);
+    for (const o of [0.25, 0.5, 0.9])
+      expect(first(fade(same, layer('a', [90, 60, 30, 128]), o, 'normal'))).toEqual([90, 60, 30, 128]);
+    // A mix, not a stack: half-way between a half-transparent and an opaque pixel is three-quarters opaque.
+    const [, , , a] = first(fade(layer('b', [255, 0, 0, 128]), layer('a', [255, 0, 0, 255]), 0.5, 'normal'));
+    expect(a).toBeGreaterThanOrEqual(191);
+    expect(a).toBeLessThanOrEqual(192);
+    expect(first(fade(layer('b', [0, 0, 0, 64]), layer('a', [10, 20, 30, 200]), 1, 'normal'))).toEqual([
+      10, 20, 30, 200,
+    ]);
+    // Fading back to nothing at 0 % gives the pixels before.
+    expect(first(fade(layer('b', [0, 0, 0, 64]), layer('a', [10, 20, 30, 200]), 0, 'normal'))).toEqual([
+      0, 0, 0, 64,
+    ]);
+  });
 });

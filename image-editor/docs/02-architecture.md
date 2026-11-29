@@ -278,10 +278,13 @@ original by the selection's coverage.
 
 - **Fade** (FR-FLT-02, M4 slice 3a): after a filter or a destructive adjustment, the editor keeps the
   layer's tiles from before it and the command it made. While that command is the top of the history,
-  Edit › Fade… previews an isolated group, the before tiles under the after tiles with the chosen opacity
-  and blend mode, so the GPU blends them as the commit does. OK runs a `fade` job in the ops worker
-  (`compositeTile` of the two, keeping the old alpha when transparency is locked) and commits it with
-  `replaceLayers` as its own undo step.
+  Edit › Fade… is offered; any other step (an undo included) closes it. The `fade` job mixes each earlier
+  pixel with a target by opacity, in premultiplied alpha: the result for Normal, or the result blended
+  over the earlier pixels by the chosen mode. A pixel the filter left as it was stays exactly as it was
+  (a stack of the two would make semi-transparent pixels more opaque). The preview runs that same job in
+  the ops worker on the visible tiles, debounced, with stale results dropped and newly visible tiles
+  computed after a pan or zoom. OK runs it on the whole layer (keeping the old alpha when transparency is
+  locked) and commits it with `replaceLayers` as its own undo step.
 
 ### 5.6 Transforms & resampling
 
@@ -304,9 +307,10 @@ original by the selection's coverage.
   selection in the same undo step (`TreeEdit.selection`).
   *Distort and Perspective (FR-TRF-05, M4 slice 3a):* the transform's parameters can carry four free
   corners. The matrix is then the homography taking the box's corners to them (`homographyFromQuads`,
-  row-major 3 × 3); every other transform stays affine, as before. `tile.vert` divides by w after the
-  matrix and sends the position out with that w, so the GPU interpolates the tile's coordinates
-  perspective-correctly. The commit's resampling (`affineGrid`) divides each pixel's inverse-mapped
+  row-major 3 × 3, solved on points centred and scaled to unit size and scaled so that w = 1 at the box's
+  centre: any convex quad is representable, and w is positive over the source); every other transform
+  stays affine, as before. `tile.vert` keeps the position homogeneous, so the GPU interpolates the tile's
+  coordinates perspective-correctly and clips tile corners beyond the horizon (w ≤ 0) itself. The commit's resampling (`affineGrid`) divides each pixel's inverse-mapped
   position by its own w and widens the bicubic kernel by the inverse map's local derivatives at that
   pixel, capped at 8× so a pixel near the horizon samples a wide area rather than all of it. A drag that
   would fold the four corners (not convex, or turned over) is not taken.

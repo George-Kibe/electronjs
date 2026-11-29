@@ -1066,7 +1066,7 @@ export class Editor {
     this.filtering = null;
     this.filterPreview = null;
     this.styling = null;
-    this.fading = null;
+    this.endFade();
     this.fadeable = null;
     this.sampling = null;
     this.cropDrag = null;
@@ -1219,7 +1219,7 @@ export class Editor {
     this.filtering = null;
     this.filterPreview = null;
     this.styling = null;
-    this.fading = null;
+    this.endFade();
     this.fadeable = null;
     this.strokeBuffer.clear();
     this.doc = doc;
@@ -1248,6 +1248,8 @@ export class Editor {
 
   private onHistoryChange(): void {
     this.version++;
+    // Undo or any other step while Fade is open: what it fades is gone, so it closes (FR-FLT-02).
+    if (this.fading && !this.fadeTarget) this.endFade();
     // Crop, image/canvas size and rotation change the canvas size: show the whole new canvas.
     const doc = this.doc;
     if (doc && (doc.width !== this.shownSize.width || doc.height !== this.shownSize.height)) {
@@ -2542,8 +2544,6 @@ export class Editor {
     this.filtering = null;
     this.filterPreview = null;
     this.styling = null;
-    this.fading = null;
-    this.fadeable = null;
     this.changed();
   }
 
@@ -2597,31 +2597,36 @@ export class Editor {
     if (!this.doc || this.fading) return;
     if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
     if (!this.fadeTarget) return this.notice('Fade works right after a filter or an adjustment.');
+    this.endFade(); // a fresh session: earlier previews are stale
     this.fading = { opacity: 1, mode: 'normal' };
-    this.fadeComputed = null;
     this.changed();
   }
 
   setFade(opacity: number, mode: BlendMode): void {
     if (!this.fading) return;
     this.fading = { opacity: Math.min(1, Math.max(0, opacity)), mode };
-    const f = this.fadeTarget;
-    if (f && !fadesOnGpu(this.doc!.raster(f.layerId))) this.scheduleFadePreview();
+    this.scheduleFadePreview();
     this.changed();
   }
 
   cancelFade(): void {
+    this.endFade();
+    this.changed();
+  }
+
+  /** Closes Fade: its settings, its preview and any preview still being computed. */
+  private endFade(): void {
     this.fading = null;
     this.fadeComputed = null;
-    this.changed();
+    this.fadeSeq++;
+    window.clearTimeout(this.fadeTimer);
   }
 
   /** OK: the faded pixels replace the layer's, as one more step ("Fade <filter>"). */
   async commitFade(): Promise<void> {
     const f = this.fadeTarget;
     const settings = this.fading;
-    this.fading = null;
-    this.fadeComputed = null;
+    this.endFade();
     if (!f || !settings || (settings.opacity === 1 && settings.mode === 'normal')) return this.changed();
     const label = `Fade ${f.label}`;
     await this.runJob(label, this.fadeJob(f, settings), (grids) => replaceLayers(label, grids));
@@ -2643,15 +2648,29 @@ export class Editor {
     };
   }
 
-  /** Fade's preview from the ops worker (the visible tiles), for layers the GPU group cannot show exactly. */
-  private fadeComputed: { doc: Document; preview: Document } | null = null;
+  /** Fade's preview: the `fade` job's result for the tiles that were visible, over the layer's other tiles. */
+  private fadeComputed: { doc: Document; keys: ReadonlySet<TileKey>; preview: Document } | null = null;
   private fadeSeq = 0;
   private fadeTimer = 0;
 
   private scheduleFadePreview(): void {
     window.clearTimeout(this.fadeTimer);
     const seq = ++this.fadeSeq;
-    this.fadeTimer = window.setTimeout(() => void this.runFadePreview(seq), 60);
+    this.fadeTimer = window.setTimeout(() => {
+      this.fadeTimer = 0;
+      void this.runFadePreview(seq);
+    }, 40);
+  }
+
+  private visibleTileKeys(doc: Document): TileKey[] {
+    const { width, height } = this.cssSize();
+    const view = this.viewport.visibleDocRect(width, height);
+    return tileKeysInRect(
+      Math.max(0, Math.floor(view.x0)),
+      Math.max(0, Math.floor(view.y0)),
+      Math.min(doc.width, Math.ceil(view.x1)),
+      Math.min(doc.height, Math.ceil(view.y1)),
+    );
   }
 
   private async runFadePreview(seq: number): Promise<void> {
@@ -2659,14 +2678,7 @@ export class Editor {
     const doc = this.doc;
     const settings = this.fading;
     if (!f || !doc || !settings || seq !== this.fadeSeq) return;
-    const { width, height } = this.cssSize();
-    const view = this.viewport.visibleDocRect(width, height);
-    const keys = tileKeysInRect(
-      Math.max(0, Math.floor(view.x0)),
-      Math.max(0, Math.floor(view.y0)),
-      Math.min(doc.width, Math.ceil(view.x1)),
-      Math.min(doc.height, Math.ceil(view.y1)),
-    );
+    const keys = this.visibleTileKeys(doc);
     const pick = (grid: TileGrid) => {
       const out = new TileGrid();
       for (const k of keys) out.set(k, grid.get(k));
@@ -2679,48 +2691,28 @@ export class Editor {
       const tiles = f.after.copy();
       for (const k of keys) tiles.set(k, undefined);
       for (const [k, t] of toGrid(result.tiles).entries()) tiles.set(k, t);
-      this.fadeComputed = { doc, preview: withLayerTiles(doc, f.layerId, tiles) };
+      this.fadeComputed = { doc, keys: new Set(keys), preview: withLayerTiles(doc, f.layerId, tiles) };
       this.changed();
     } catch (err) {
-      this.notice(err instanceof Error ? err.message : 'The preview failed.');
+      if (seq === this.fadeSeq) this.notice(err instanceof Error ? err.message : 'The preview failed.');
     }
   }
 
   /**
-   * The canvas while Fade is open. Usually the layer as an isolated group of its pixels before, with the
-   * result over them at the chosen opacity and mode, which the GPU blends as commitFade does. A layer with
-   * a mask, styles, clipping, fill opacity or locked transparency is previewed from the ops worker instead.
+   * The canvas while Fade is open: the `fade` job's result, the same computation OK commits. At Normal
+   * 100 % that is the document as it is. When the view shows tiles the last preview did not compute (a
+   * pan, a zoom, a resized window), they are computed too.
    */
   private fadePreview(): Document | null {
     const f = this.fadeTarget;
     const doc = this.doc;
     if (!f || !this.fading || !doc) return null;
-    if (!fadesOnGpu(doc.raster(f.layerId)))
-      return this.fadeComputed?.doc === doc ? this.fadeComputed.preview : null;
     const { opacity, mode } = this.fading;
-    const swap = (list: readonly Layer[]): Layer[] =>
-      list.map((l): Layer => {
-        if (l.type === 'group') return { ...l, children: swap(l.children) };
-        if (l.id !== f.layerId || l.type !== 'raster') return l;
-        const plain = { ...l, opacity: 1, blendMode: 'normal' as const };
-        return createGroupLayer(
-          l.name,
-          [
-            { ...plain, id: `${l.id}#before`, tiles: f.before },
-            { ...plain, id: `${l.id}#after`, tiles: f.after, opacity, blendMode: mode },
-          ],
-          {
-            id: `${l.id}#fade`,
-            visible: l.visible,
-            opacity: l.opacity,
-            blendMode: l.blendMode,
-            passThrough: false,
-          },
-        );
-      });
-    const preview = new Document(doc.width, doc.height, swap(doc.layers));
-    preview.selection = doc.selection;
-    return preview;
+    if (opacity === 1 && mode === 'normal') return null;
+    const shown = this.fadeComputed?.doc === doc ? this.fadeComputed : null;
+    if (shown && this.visibleTileKeys(doc).some((k) => !shown.keys.has(k)) && !this.fadeTimer)
+      this.scheduleFadePreview();
+    return shown?.preview ?? null;
   }
 
   /** Filter › Last Filter (Ctrl+Alt+F): the last filter again, with the same settings. */
@@ -5234,11 +5226,6 @@ function maskKey(mask: NonNullable<RasterLayerOf['mask']>): string {
 }
 
 /** The document with one raster layer's tiles replaced, for a preview only (the document is not touched). */
-/** Fade's GPU preview (an isolated group of before and after) is exact only for a plain layer. */
-function fadesOnGpu(l: RasterLayerOf): boolean {
-  return !l.mask && !l.styles && !l.clipped && l.fillOpacity === 1 && !l.locks.transparency;
-}
-
 function withLayerTiles(doc: Document, id: string, tiles: TileGrid): Document {
   const swap = (list: readonly Layer[]): Layer[] =>
     list.map((l): Layer => {

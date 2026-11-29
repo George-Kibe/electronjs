@@ -53,13 +53,59 @@ describe('perspective resampling (FR-TRF-05)', () => {
         [0, 180],
       ],
     );
-    const started = performance.now();
     const out = affineGrid(grid, H, { tx0: 0, ty0: 0, tx1: 1, ty1: 1 });
-    expect(performance.now() - started).toBeLessThan(3000);
+    // Without the cap this takes minutes, past the test's timeout.
     const px = (x: number, y: number) => [
       ...out.get('0,0')!.data.subarray((y * TILE_SIZE + x) * 4, (y * TILE_SIZE + x) * 4 + 4),
     ];
     expect(px(110, 60)).toEqual([10, 200, 30, 255]); // well inside (near the bottom edge the source is magnified)
     expect(px(10, 10)[3]).toBe(0);
+  });
+
+  it('any convex quad works: w is positive over the source, also where the last coefficient would be 0', () => {
+    const cases: Array<[number[], Array<[number, number]>]> = [
+      // From (0,100)–(200,200): no representative with h8 = 1 (h8 = 0 when anchored at the origin).
+      [
+        [0, 100, 200, 200],
+        [
+          [0, 100],
+          [200, 100],
+          [150, 200],
+          [50, 200],
+        ],
+      ],
+      // From (100,50)–(300,150): anchored at the origin, w would be negative throughout.
+      [
+        [100, 50, 300, 150],
+        [
+          [100, 50],
+          [300, 50],
+          [220, 150],
+          [180, 150],
+        ],
+      ],
+    ];
+    for (const [[x0, y0, x1, y1], quad] of cases) {
+      const box: Array<[number, number]> = [
+        [x0!, y0!],
+        [x1!, y0!],
+        [x1!, y1!],
+        [x0!, y1!],
+      ];
+      const H = homographyFromQuads(box, quad);
+      box.forEach(([x, y], i) => {
+        const w = H[6] * x + H[7] * y + H[8];
+        expect(w).toBeGreaterThan(0);
+        expect((H[0] * x + H[1] * y + H[2]) / w).toBeCloseTo(quad[i]![0], 6);
+        expect((H[3] * x + H[4] * y + H[5]) / w).toBeCloseTo(quad[i]![1], 6);
+      });
+      // And the resampling fills it.
+      const grid = TileGrid.filled(x1!, y1!, [200, 0, 0, 255]);
+      const out = affineGrid(grid, H, { tx0: 0, ty0: 0, tx1: 2, ty1: 2 });
+      const mid = [(quad[0]![0] + quad[2]![0]) / 2, (quad[0]![1] + quad[2]![1]) / 2];
+      const t = out.get('0,0')!;
+      const i = (Math.round(mid[1]!) * TILE_SIZE + Math.round(mid[0]!)) * 4;
+      expect([...t.data.subarray(i, i + 4)]).toEqual([200, 0, 0, 255]);
+    }
   });
 });

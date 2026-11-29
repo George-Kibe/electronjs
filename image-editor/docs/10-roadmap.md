@@ -496,8 +496,9 @@ codec-host (batch) and the `.iep` format (selection channels).
 - [ ] Slice 3 — Fade the last filter (FR-FLT-02), Rotate View (R, FR-NAV-03), Distort and Perspective
       (FR-TRF-05), in parts:
   - [ ] 3a Edit › Fade… (Shift+Ctrl+F) and Edit › Transform › Distort / Perspective. As built: Fade works
-        while the filter's or adjustment's step is the last one; its preview is an isolated group of the
-        layer before and after, and OK is one more undo step (`fade` job). Distort and Perspective free the
+        while the filter's or adjustment's step is the last one; the `fade` job mixes the layer before and
+        the result (blended by the mode) by opacity, its preview runs the same job on the visible tiles, and
+        OK is one more undo step. Distort and Perspective free the
         box's four corners (Ctrl-drag a corner in Free Transform; Ctrl+Alt+Shift for perspective) and the
         transform becomes a homography: `tile.vert` divides by w, and the commit resamples projectively
         with the kernel widened by the local scale. The history names the step Distort or Perspective.

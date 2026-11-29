@@ -788,7 +788,7 @@ describe('Edit › Fade (FR-FLT-02)', () => {
     [125, 70],
   ] as const;
 
-  /** Invert, then Fade to 40 % Multiply: the preview (GPU group, or the worker's tiles) is what OK applies. */
+  /** Invert, then Fade to 40 % Multiply: the preview (the worker's `fade` job) is what OK applies. */
   async function fadeMatchesCommit(setup: (editor: Editor, id: string) => void): Promise<void> {
     const editor = new Editor(editorCanvas(), {});
     editor.newDocument(200, 100);
@@ -803,10 +803,12 @@ describe('Edit › Fade (FR-FLT-02)', () => {
     editor.applyAdjustmentNow({ kind: 'invert' });
     await vi.waitFor(() => expect(editor.getSnapshot().job).toBeNull());
     const inverted = doc().raster(id).tiles;
+    // Opening a filter and cancelling it changes nothing: Fade is still offered.
+    editor.beginFilter('gaussian-blur');
+    editor.cancelFilter();
     editor.beginFade();
     expect(editor.getSnapshot().fading).toMatchObject({ label: 'Invert', opacity: 1, mode: 'normal' });
     editor.setFade(0.4, 'multiply');
-    // The worker path computes after a short wait; the GPU group is there at once.
     await vi.waitFor(() => expect(previewOf(editor)).not.toBeNull());
     const shown = previewOf(editor)!;
     const previewed = samples.map(([x, y]) => compositePixel(liveLayers(shown.layers), x, y));
@@ -821,6 +823,15 @@ describe('Edit › Fade (FR-FLT-02)', () => {
     });
     editor.undo();
     expect(doc().raster(id).tiles).toBe(inverted);
+    // Undo while Fade is open: what it fades is gone, so it closes (and can open again after a redo).
+    editor.beginFade();
+    expect(editor.getSnapshot().fading).not.toBeNull();
+    editor.undo();
+    expect(editor.getSnapshot().fading).toBeNull();
+    editor.redo();
+    editor.beginFade();
+    expect(editor.getSnapshot().fading).toMatchObject({ opacity: 1, mode: 'normal' });
+    editor.cancelFade();
     // Anything else done after the adjustment ends the offer.
     editor.addLayer();
     editor.beginFade();
@@ -828,11 +839,11 @@ describe('Edit › Fade (FR-FLT-02)', () => {
     editor.dispose();
   }
 
-  it('a plain layer: the GPU group previews what OK applies, as one more undo step', async () => {
+  it('a plain layer: the preview is what OK applies, as one more undo step', async () => {
     await fadeMatchesCommit(() => undefined);
   });
 
-  it('a masked layer with locked transparency: the worker previews what OK applies', async () => {
+  it('a masked layer with locked transparency: the preview is what OK applies', async () => {
     await fadeMatchesCommit((editor, id) => {
       const doc = editor.exportState().doc!;
       doc.selection = ellipseMask({ x0: 70, y0: 25, x1: 130, y1: 75 }, 200, 100);
@@ -1426,6 +1437,26 @@ describe('Free Transform (FR-TRF-04, T-TRF-01)', () => {
     );
     const { mean } = preview(H);
     expect(mean).toBeLessThan(1.5); // bilinear, perspective-correct preview vs the commit's resampling
+  });
+
+  it('a strong perspective whose horizon cuts the tiles previews like the commit (no division at w = 0)', () => {
+    // The top edge shrinks from 220 to 40 px: w reaches 0 at source y = 280, inside the tiles (to 512).
+    const H = homographyFromQuads(
+      [
+        [40, 60],
+        [260, 60],
+        [260, 240],
+        [40, 240],
+      ],
+      [
+        [130, 60],
+        [170, 60],
+        [260, 240],
+        [40, 240],
+      ],
+    );
+    const { mean } = preview(H);
+    expect(mean).toBeLessThan(2.5); // the far edge is reduced 5×: bilinear preview vs the filtered commit
   });
 
   it('Ctrl+T: drag-free numeric entry, apply as one undo step, cancel and undo leave pixels alone', async () => {

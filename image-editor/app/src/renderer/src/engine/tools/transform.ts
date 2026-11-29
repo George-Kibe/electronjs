@@ -289,7 +289,12 @@ function dragCorners(
     }
   }
   const corners = q as unknown as Quad;
-  return validQuad(corners) ? { ...start, corners } : start;
+  if (!validQuad(corners)) return start;
+  // The position fields show the corners' middle: keep tx, ty in step with it.
+  const [cx, cy] = centre(box);
+  const tx = q.reduce((n, c) => n + c[0], 0) / 4 - cx;
+  const ty = q.reduce((n, c) => n + c[1], 0) / 4 - cy;
+  return { ...start, corners, tx, ty };
 }
 
 const RESIZE_CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'] as const;

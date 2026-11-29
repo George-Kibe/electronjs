@@ -180,9 +180,12 @@ export function runOpsJob(job: OpsJob, onProgress?: (p: number) => void): LayerT
     return [{ id: 'mask', tiles }];
   }
   if (job.op === 'fade') {
+    // Edit › Fade (FR-FLT-02): the target is the result (Normal) or the result blended over the earlier
+    // pixels by the mode; the faded pixel is a mix of the earlier pixel and that target by opacity, in
+    // premultiplied alpha. A pixel the filter left as it was therefore stays exactly as it was.
     const before = new Map(job.before.tiles);
     const after = new Map(job.after.tiles);
-    const flat: FlatLayer[] = [
+    const blended: FlatLayer[] = [
       {
         kind: 'raster',
         visible: true,
@@ -194,29 +197,46 @@ export function runOpsJob(job: OpsJob, onProgress?: (p: number) => void): LayerT
       {
         kind: 'raster',
         visible: true,
-        opacity: job.opacity,
+        opacity: 1,
         fillOpacity: 1,
         blendMode: job.mode,
         tile: (k) => after.get(k),
       },
     ];
+    const o = job.opacity;
     const tiles: Array<[TileKey, Uint8Array]> = [];
     for (const key of new Set([...before.keys(), ...after.keys()])) {
-      const t = compositeTile(flat, key);
-      if (job.preserveAlpha) {
-        const b = before.get(key);
-        for (let i = 3; i < t.length; i += 4) {
-          t[i] = b ? b[i]! : 0;
-          if (t[i] === 0) t[i - 3] = t[i - 2] = t[i - 1] = 0;
-        }
-      }
+      const b = before.get(key);
+      const target = job.mode === 'normal' ? after.get(key) : compositeTile(blended, key);
+      const t = new Uint8Array(TILE_BYTES);
       let any = false;
-      for (let i = 3; i < t.length; i += 4)
-        if (t[i] !== 0) {
-          any = true;
-          break;
+      for (let i = 0; i < t.length; i += 4) {
+        const ba = b ? b[i + 3]! : 0;
+        const ta = target ? target[i + 3]! : 0;
+        let r: number, g: number, bl: number, a: number;
+        if (
+          ba === ta &&
+          (ba === 0 || (b![i] === target![i] && b![i + 1] === target![i + 1] && b![i + 2] === target![i + 2]))
+        ) {
+          [r, g, bl, a] = ba === 0 ? [0, 0, 0, 0] : [b![i]!, b![i + 1]!, b![i + 2]!, ba];
+        } else {
+          const af = ba + o * (ta - ba); // 0..255
+          const mix = (c: number) => {
+            const pb = b ? b[i + c]! * ba : 0;
+            const pt = target ? target[i + c]! * ta : 0;
+            return af > 0 ? (pb + o * (pt - pb)) / af : 0;
+          };
+          [r, g, bl, a] = [mix(0), mix(1), mix(2), af];
         }
-      if (any) tiles.push([key, new Uint8Array(t.buffer, t.byteOffset, t.byteLength)]);
+        if (job.preserveAlpha) a = ba;
+        if (Math.round(a) === 0) continue;
+        t[i] = Math.round(r);
+        t[i + 1] = Math.round(g);
+        t[i + 2] = Math.round(bl);
+        t[i + 3] = Math.round(a);
+        any = true;
+      }
+      if (any) tiles.push([key, t]);
     }
     onProgress?.(1);
     return [{ id: job.layerId, tiles }];
