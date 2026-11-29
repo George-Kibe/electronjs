@@ -5,6 +5,7 @@ import { describeUpdate } from '../update-text';
 import type { Updates } from '../useUpdates';
 import { megabytes, type Models } from '../useModels';
 import { Button } from './Button';
+import { KeyboardShortcuts } from './KeyboardShortcuts';
 import { Modal } from './Modal';
 
 type Props = {
@@ -32,7 +33,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 }
 
 const selectClass = 'bg-ui-bg border-ui-border rounded border px-1.5 py-1';
-const SECTIONS = ['General', 'Performance', 'Files', 'Updates', 'AI models', 'Privacy'] as const;
+const SECTIONS = ['General', 'Keyboard', 'Performance', 'Files', 'Updates', 'AI models', 'Privacy'] as const;
 type Section = (typeof SECTIONS)[number];
 
 /**
@@ -154,6 +155,12 @@ export function PreferencesDialog({
                 </select>
               </Row>
             </>
+          )}
+          {section === 'Keyboard' && (
+            <KeyboardShortcuts
+              shortcuts={settings.keyboard.shortcuts}
+              onChange={(shortcuts) => onChange({ keyboard: { shortcuts } })}
+            />
           )}
           {section === 'Performance' && (
             <>

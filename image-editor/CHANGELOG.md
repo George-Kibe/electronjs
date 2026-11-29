@@ -67,6 +67,9 @@ All notable changes to ImageEditor are documented here. The format follows
 - Edit › Transform › Distort and Perspective: drag a corner of the transform box anywhere (Distort), or
   drag a corner and its neighbour moves the opposite way (Perspective). In Free Transform, Ctrl-drag a
   corner to distort and Ctrl+Alt+Shift-drag to add perspective. The preview shows it live; Enter applies.
+- Preferences › Keyboard: change any shortcut. Search for a command, press its new shortcut, remove or
+  reset one, or reset them all. If another command already has that shortcut, you can move it. The menus
+  show the shortcuts you chose.
 - Rotate View (R, with the Hand tool): drag to turn the canvas about its centre (Shift for 15° steps), or
   type the angle in the options bar; Reset View or Esc puts it upright. Only the view turns: the pixels
   stay as they are, and you can paint, select and transform while it is turned.

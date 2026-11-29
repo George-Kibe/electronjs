@@ -1,117 +1,123 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
+import {
+  chordFromEvent,
+  chordIndex,
+  effectiveKeymap,
+  type Chord,
+  type KeymapCommandId,
+  type ToolCommandId,
+} from '@shared/keymap';
+import type { MenuCommandId } from '@shared/menu';
 import { isPaintTool, type Editor } from '../engine/editor';
 
-export type ShortcutActions = {
-  open(): void;
-  newDocument(): void;
-  save(): void;
-  saveAs(): void;
-  exportAs(): void;
-  quickExport(): void;
-  preferences(): void;
+export type ShortcutOptions = {
+  /** Runs a menu command as the menu does (App's route table). */
+  run(id: MenuCommandId): void;
+  /** Tab: hide or show the panels. */
   toggleUi(): void;
-  closeDocument(): void;
-  copyMerged(): void;
-  imageSize(): void;
-  /** Select › Modify › Feather (Shift+F6). */
-  feather(): void;
-  canvasSize(): void;
+  /** The user's changes to the keymap (settings `keyboard.shortcuts`). */
+  shortcuts: Readonly<Record<string, readonly Chord[]>>;
 };
 
 /**
- * Photoshop-compatible defaults (docs/03 §6). Ignored while typing in form fields.
+ * The keyboard (FR-GEN-03, docs/03 §6). Keys go, in order, to what is in progress (Free Transform, a
+ * polygonal lasso, the crop box, Rotate View take Enter and Esc), then to the keymap (shared/keymap.ts:
+ * the defaults with the user's changes), then to the keys that keep their meaning (arrows, [ ], 0–9,
+ * Space, Tab, Ctrl+Tab). Ignored while typing in form fields.
  */
-export function useShortcuts(editor: Editor | null, actions: ShortcutActions): void {
+export function useShortcuts(editor: Editor | null, options: ShortcutOptions): void {
+  const { run: runMenu, toggleUi, shortcuts } = options;
+  const index = useMemo(() => chordIndex(effectiveKeymap(shortcuts)), [shortcuts]);
   useEffect(() => {
     if (!editor) return;
     const typing = (t: EventTarget | null) =>
       t instanceof HTMLElement &&
       (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
 
+    const tools: Record<ToolCommandId, () => void> = {
+      'tool.move': () => editor.setTool('move'),
+      'tool.marquee': () => editor.selectMarqueeTool(),
+      'tool.lasso': () => editor.selectLassoTool(),
+      'tool.wand': () => editor.setTool('wand'),
+      'tool.crop': () => editor.setTool('crop'),
+      'tool.brush': () => editor.selectBrushTool(),
+      'tool.clone': () => editor.setTool('clone'),
+      'tool.text': () => editor.setTool('text'),
+      'tool.shape': () => editor.cycleShapeKind(),
+      'tool.eraser': () => editor.setTool('eraser'),
+      'tool.fill': () => editor.selectFillTool(),
+      'tool.eyedropper': () => editor.setTool('eyedropper'),
+      'tool.hand': () => editor.setTool('hand'),
+      'tool.rotate': () => editor.setTool('rotate'),
+      'tool.zoom': () => editor.setTool('zoom'),
+      'tool.quickMask': () => editor.toggleQuickMask(),
+      'color.swap': () => editor.swapColors(),
+      'color.reset': () => editor.resetColors(),
+    };
+    // Shift with a tool's shortcut switches within its group (docs/03 §4).
+    const cycles: Partial<Record<ToolCommandId, () => void>> = {
+      'tool.marquee': () => editor.selectMarqueeTool(true),
+      'tool.lasso': () => editor.selectLassoTool(true),
+      'tool.brush': () => editor.selectBrushTool(true),
+      'tool.fill': () => editor.selectFillTool(true),
+      'tool.shape': () => editor.cycleShapeKind(),
+    };
+    // Where a key does more than the menu item: it follows what is being edited.
+    const byKey: Partial<Record<KeymapCommandId, () => boolean>> = {
+      // Ctrl+I inverts the mask being painted, else the layer (FR-ADJ-01).
+      'image.adjust.invert': () => {
+        if (editor.getSnapshot().editingMask) editor.invertLayerMask();
+        else editor.applyAdjustmentNow({ kind: 'invert' });
+        return true;
+      },
+      // Ctrl+Alt+G makes the clipping mask, and releases it again (FR-LAY-05).
+      'layer.clip': () => (editor.toggleClipped(), true),
+      // Delete and Backspace clear the selected pixels only when there is a selection.
+      'edit.clear': () => editor.hasSelection && (editor.clearSelection(), true),
+    };
+    const dispatch = (id: KeymapCommandId): boolean => {
+      const special = byKey[id];
+      if (special) return special();
+      if (id in tools) tools[id as ToolCommandId]();
+      else runMenu(id as MenuCommandId);
+      return true;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (typing(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
+      const plain = !mod && !e.altKey && !e.shiftKey;
       const tool = editor.getSnapshot().tool;
       const brush = editor.brushOptions;
-      const run = (action: () => void) => {
+      const act = (action: () => void) => {
         action();
         return true;
       };
       const handled = (() => {
-        // Ctrl+Alt+Z / Ctrl+Shift+Alt+Z: step backward / forward (docs/03 §6). e.code: Alt changes e.key on macOS.
-        if (mod && e.altKey && e.code === 'KeyZ')
-          return run(() => (e.shiftKey ? editor.redo() : editor.undo()));
-        if (mod && key === 'z') return run(() => (e.shiftKey ? editor.redo() : editor.undo()));
-        if (mod && key === 'y') return run(() => editor.redo());
-        // e.code for the Alt combinations: on macOS, Alt changes e.key to another character.
-        if (mod && e.altKey && e.shiftKey && e.code === 'KeyW') return run(() => actions.exportAs());
-        if (mod && e.altKey && e.shiftKey && e.code === 'Quote') return run(() => actions.quickExport());
-        // Image Size / Canvas Size: Ctrl+Alt+I / Ctrl+Alt+C (e.code: Alt changes e.key on macOS).
-        if (mod && e.altKey && !e.shiftKey && e.code === 'KeyI') return run(() => actions.imageSize());
-        if (mod && e.altKey && !e.shiftKey && e.code === 'KeyC') return run(() => actions.canvasSize());
-        if (mod && e.key === ',') return run(() => actions.preferences());
-        if (mod && !e.shiftKey && key === 'w') return run(() => actions.closeDocument());
-        if (e.ctrlKey && e.key === 'Tab') return run(() => editor.cycleDocument(e.shiftKey ? -1 : 1));
-        if (mod && e.shiftKey && key === 'c') return run(() => actions.copyMerged());
-        if (mod && key === 'o') return run(() => actions.open());
-        if (mod && key === 's') return run(() => (e.shiftKey ? actions.saveAs() : actions.save()));
-        if (mod && !e.shiftKey && key === 'n') return run(() => actions.newDocument());
-        if (mod && e.shiftKey && key === 'n') return run(() => editor.addLayer());
-        if (mod && !e.shiftKey && key === 'j') return run(() => editor.duplicateLayer());
-        if (mod && !e.shiftKey && !e.altKey && key === 't') return run(() => editor.beginTransform());
-        // Ctrl+Alt+G: clipping mask (e.code: Alt changes e.key on macOS). Before Ctrl+G (group).
-        if (mod && e.altKey && !e.shiftKey && e.code === 'KeyG') return run(() => editor.toggleClipped());
-        if (mod && key === 'g')
-          return run(() => (e.shiftKey ? editor.ungroupActiveLayer() : editor.groupActiveLayer()));
-        if (mod && key === 'e') return run(() => (e.shiftKey ? editor.mergeVisible() : editor.mergeDown()));
-        if (mod && e.code === 'BracketRight') return run(() => editor.nudgeActiveLayer(1));
-        if (mod && e.code === 'BracketLeft') return run(() => editor.nudgeActiveLayer(-1));
-        // Select menu (FR-SEL-05). In text fields these keys keep their usual meaning (see `typing`).
-        if (mod && !e.shiftKey && key === 'a') return run(() => editor.selectAll());
-        if (mod && key === 'd') return run(() => (e.shiftKey ? editor.reselect() : editor.deselect()));
-        if (mod && e.shiftKey && key === 'i') return run(() => editor.invertSelection());
-        // Ctrl+I: invert the mask being painted, else Image › Adjustments › Invert on the layer (FR-ADJ-01).
-        if (mod && !e.shiftKey && !e.altKey && key === 'i')
-          return run(() =>
-            editor.getSnapshot().editingMask
-              ? editor.invertLayerMask()
-              : editor.applyAdjustmentNow({ kind: 'invert' }),
-          );
-        // View › Rulers (Ctrl+R), Guides (Ctrl+;), Snap (Ctrl+Shift+;), Lock Guides (Ctrl+Alt+;).
-        if (mod && !e.shiftKey && !e.altKey && key === 'r') return run(() => editor.toggleView('rulers'));
-        if (mod && !e.shiftKey && !e.altKey && e.code === 'Quote')
-          return run(() => editor.toggleView('grid'));
-        if (mod && e.code === 'Semicolon')
-          return run(() => editor.toggleView(e.altKey ? 'guidesLocked' : e.shiftKey ? 'snap' : 'guides'));
-        // Filter › Last Filter (Ctrl+Alt+F); e.code: Alt changes e.key on macOS.
-        if (mod && e.altKey && !e.shiftKey && e.code === 'KeyF') return run(() => editor.repeatLastFilter());
-        // Edit › Fade… (Shift+Ctrl+F, FR-FLT-02).
-        if (mod && e.shiftKey && !e.altKey && e.code === 'KeyF') return run(() => editor.beginFade());
-        // Image › Auto Tone / Auto Contrast / Auto Color (FR-ADJ-02); e.code: Alt changes e.key on macOS.
-        if (mod && e.shiftKey && !e.altKey && key === 'l') return run(() => void editor.autoAdjust('tone'));
-        if (mod && e.shiftKey && e.altKey && e.code === 'KeyL')
-          return run(() => void editor.autoAdjust('contrast'));
-        if (mod && e.shiftKey && !e.altKey && key === 'b') return run(() => void editor.autoAdjust('color'));
-        // Image › Adjustments shortcuts (docs/03 §6): Levels, Curves, Hue/Saturation, Color Balance, B&W.
-        if (mod && !e.shiftKey && !e.altKey && key === 'l')
-          return run(() => editor.beginAdjustment('levels'));
-        if (mod && !e.shiftKey && !e.altKey && key === 'm')
-          return run(() => editor.beginAdjustment('curves'));
-        if (mod && !e.shiftKey && !e.altKey && key === 'u')
-          return run(() => editor.beginAdjustment('hue-saturation'));
-        if (mod && !e.shiftKey && !e.altKey && key === 'b')
-          return run(() => editor.beginAdjustment('color-balance'));
-        if (mod && e.shiftKey && e.altKey && e.code === 'KeyB')
-          return run(() => editor.beginAdjustment('black-white'));
-        if (mod && key === '0') return run(() => editor.fitToScreen());
-        if (mod && key === '1') return run(() => editor.zoomTo(1));
-        if (mod && (key === '=' || key === '+')) return run(() => editor.zoomStep(1));
-        if (mod && key === '-') return run(() => editor.zoomStep(-1));
+        // 1. What is in progress takes Enter, Esc (and Backspace for a polygonal lasso).
+        if (plain) {
+          if (editor.transforming && e.key === 'Enter') return act(() => void editor.commitTransform());
+          if (editor.transforming && e.key === 'Escape') return act(() => editor.cancelTransform());
+          if (editor.lassoActive && e.key === 'Enter') return act(() => editor.finishLasso());
+          if (editor.lassoActive && e.key === 'Escape') return act(() => editor.cancelLasso());
+          if (editor.lassoActive && e.key === 'Backspace') return act(() => editor.removeLassoPoint());
+          if (tool === 'crop' && e.key === 'Enter') return act(() => editor.commitCrop());
+          if (tool === 'crop' && e.key === 'Escape') return act(() => editor.resetCrop());
+          if (tool === 'rotate' && e.key === 'Escape') return act(() => editor.resetViewRotation());
+        }
+        // 2. The keymap.
+        const chord = chordFromEvent(e);
+        const id = chord ? index.get(chord) : undefined;
+        if (id && dispatch(id)) return true;
+        // Shift with a tool's shortcut (whatever its other modifiers) switches within the tool's group.
+        if (chord?.includes('Shift+')) {
+          const base = index.get(chord.replace('Shift+', ''));
+          const cycle = base && cycles[base as ToolCommandId];
+          if (cycle) return act(cycle);
+        }
+        // 3. Keys that keep their meaning.
+        if (e.ctrlKey && e.key === 'Tab') return act(() => editor.cycleDocument(e.shiftKey ? -1 : 1));
         if (mod || e.altKey) return false;
-        // Free Transform takes Enter (apply) and Esc (cancel) before any tool (FR-TRF-04).
-        if (editor.transforming && e.key === 'Enter') return run(() => void editor.commitTransform());
-        if (editor.transforming && e.key === 'Escape') return run(() => editor.cancelTransform());
         // Move tool: arrows nudge the layer, Shift = 10 px (FR-TRF-07); with Free Transform open, its box.
         const arrows: Record<string, [number, number]> = {
           ArrowLeft: [-1, 0],
@@ -122,66 +128,30 @@ export function useShortcuts(editor: Editor | null, actions: ShortcutActions): v
         const arrow = arrows[e.key];
         if (arrow && (tool === 'move' || editor.transforming)) {
           const step = e.shiftKey ? 10 : 1;
-          return run(() => editor.nudge(arrow[0] * step, arrow[1] * step));
+          return act(() => editor.nudge(arrow[0] * step, arrow[1] * step));
         }
         // e.code for brackets: Shift turns them into braces on most layouts.
         if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
           const up = e.code === 'BracketRight';
           if (e.shiftKey) {
             const hardness = Math.round(brush.hardness * 4 + (up ? 1 : -1)) / 4; // 25 % steps
-            return run(() => editor.setBrush({ hardness: Math.min(1, Math.max(0, hardness)) }));
+            return act(() => editor.setBrush({ hardness: Math.min(1, Math.max(0, hardness)) }));
           }
-          return run(() =>
+          return act(() =>
             editor.setBrush({ size: up ? Math.round(brush.size * 1.2) + 1 : Math.round(brush.size / 1.2) }),
           );
         }
-        if (key === ' ') return run(() => editor.setSpaceHeld(true));
+        if (e.key === ' ') return act(() => editor.setSpaceHeld(true));
         // Only from the canvas or nothing focused: elsewhere Tab must keep moving focus (docs/03 §7).
         if (
           e.key === 'Tab' &&
           !e.shiftKey &&
           (e.target === document.body || e.target instanceof HTMLCanvasElement)
         )
-          return run(() => actions.toggleUi());
-        if (e.shiftKey && e.key === 'F6') return run(() => actions.feather());
-        if (e.shiftKey && key === 'b') return run(() => editor.selectBrushTool(true));
-        if (e.shiftKey && key === 'm') return run(() => editor.selectMarqueeTool(true));
-        if (e.shiftKey && key === 'l') return run(() => editor.selectLassoTool(true));
-        if (e.shiftKey && key === 'g') return run(() => editor.selectFillTool(true));
-        if (e.shiftKey && key === 'u') return run(() => editor.cycleShapeKind());
-        if (e.shiftKey) return false;
-        if (key === 'v') return run(() => editor.setTool('move'));
-        if (key === 'm') return run(() => editor.selectMarqueeTool());
-        if (key === 'l') return run(() => editor.selectLassoTool());
-        if (key === 'w') return run(() => editor.setTool('wand'));
-        if (key === 'q') return run(() => editor.toggleQuickMask());
-        // A polygonal lasso in progress takes Enter, Esc and Backspace (before Edit › Clear below).
-        if (editor.lassoActive && e.key === 'Enter') return run(() => editor.finishLasso());
-        if (editor.lassoActive && e.key === 'Escape') return run(() => editor.cancelLasso());
-        if (editor.lassoActive && e.key === 'Backspace') return run(() => editor.removeLassoPoint());
-        // Edit › Clear: the selected pixels of the active layer.
-        if ((e.key === 'Delete' || e.key === 'Backspace') && editor.hasSelection)
-          return run(() => editor.clearSelection());
-        if (key === 'c') return run(() => editor.setTool('crop'));
-        if (tool === 'crop' && e.key === 'Enter') return run(() => editor.commitCrop());
-        if (tool === 'crop' && e.key === 'Escape') return run(() => editor.resetCrop());
-        if (key === 'b') return run(() => editor.selectBrushTool());
-        if (key === 'e') return run(() => editor.setTool('eraser'));
-        if (key === 's') return run(() => editor.setTool('clone'));
-        if (key === 't') return run(() => editor.setTool('text'));
-        if (key === 'u') return run(() => editor.cycleShapeKind());
-        if (key === 'g') return run(() => editor.selectFillTool());
-        if (key === 'i') return run(() => editor.setTool('eyedropper'));
-        if (key === 'h') return run(() => editor.setTool('hand'));
-        // Rotate View (FR-NAV-03); Esc with it puts the view upright again.
-        if (key === 'r') return run(() => editor.setTool('rotate'));
-        if (tool === 'rotate' && e.key === 'Escape') return run(() => editor.resetViewRotation());
-        if (key === 'z') return run(() => editor.setTool('zoom'));
-        if (key === 'x') return run(() => editor.swapColors());
-        if (key === 'd') return run(() => editor.resetColors());
+          return act(toggleUi);
         // 1…9, 0: opacity 10 %…90 %, 100 % for painting tools (docs/03 §6).
-        if (/^[0-9]$/.test(key) && (isPaintTool(tool) || tool === 'clone'))
-          return run(() => editor.setBrush({ opacity: key === '0' ? 1 : Number(key) / 10 }));
+        if (!e.shiftKey && /^[0-9]$/.test(e.key) && (isPaintTool(tool) || tool === 'clone'))
+          return act(() => editor.setBrush({ opacity: e.key === '0' ? 1 : Number(e.key) / 10 }));
         return false;
       })();
       if (handled) e.preventDefault();
@@ -208,5 +178,5 @@ export function useShortcuts(editor: Editor | null, actions: ShortcutActions): v
       window.removeEventListener('keyup', onModifiers, true);
       window.removeEventListener('blur', onBlur);
     };
-  }, [editor, actions]);
+  }, [editor, index, runMenu, toggleUi]);
 }

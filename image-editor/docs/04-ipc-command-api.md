@@ -194,3 +194,19 @@ registerCommand({ id: 'image.adjustments.levels', title: 'Levels…', keybinding
 The native menu, the keymap, the command palette and the toolbar all read from the registry. Main builds
 the native menu from the renderer's `menu.setState` (labels, enabled, checked) and forwards clicks back as
 `menu.onCommand(id)`.
+
+*As built (keymap, M4 slice 4a, FR-GEN-03):* `shared/keymap.ts` is the one keymap: every menu command
+(`MENU_COMMANDS`) and every tool (`tool.*`, `color.*`) with its group, label and default shortcuts. A
+shortcut is a chord, `Mod+Alt+Shift+K` in that order (Mod is Ctrl, or ⌘ on macOS); letters follow the
+keyboard layout, digits and punctuation the physical key. The user's changes live in settings
+`keyboard.shortcuts` (command id → its shortcuts, only where they differ; `[]` = none), and
+`effectiveKeymap` applies them, dropping invalid and reserved chords (Enter, Esc, Tab, Space, arrows,
+[ ], 0–9, Ctrl+Tab and the native clipboard and quit keys). Main gives `menuTemplate` the keymap, so
+each item's accelerator is its command's first shortcut, and rebuilds the menu when the shortcuts change.
+In the renderer `useShortcuts` sends a key to what is in progress first (Free Transform, a polygonal
+lasso, the crop box, Rotate View take Enter and Esc), then to the keymap, which runs menu commands
+through the same route table as menu clicks (a few follow the context from the keyboard: Ctrl+I inverts
+the mask being painted, Ctrl+Alt+G toggles the clipping mask, Delete clears only a selection), then to
+the fixed keys. Shift with a tool's shortcut switches within its group. Preferences › Keyboard lists
+every command, records a new shortcut, refuses reserved ones and offers to move one another command
+has (Reassign).

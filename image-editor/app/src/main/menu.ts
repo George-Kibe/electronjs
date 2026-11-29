@@ -1,5 +1,6 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import { PRODUCT_NAME } from '@shared/constants';
+import { effectiveKeymap, toAccelerator, type Chord, type KeymapCommandId } from '@shared/keymap';
 import type { MenuCommandId } from '@shared/menu';
 
 /**
@@ -18,12 +19,17 @@ export function menuTemplate(
   platform: NodeJS.Platform,
   send: (id: MenuCommandId) => void,
   recent: RecentMenu = { items: [], open: () => undefined, clear: () => undefined },
+  /** The keymap in use (FR-GEN-03): each item shows its command's first shortcut. */
+  keymap: ReadonlyMap<KeymapCommandId, readonly Chord[]> = effectiveKeymap(),
 ): MenuItemConstructorOptions[] {
-  const cmd = (label: string, id: MenuCommandId, accelerator?: string): MenuItemConstructorOptions => ({
-    label,
-    click: () => send(id),
-    ...(accelerator ? { accelerator, registerAccelerator: false } : {}),
-  });
+  const cmd = (label: string, id: MenuCommandId): MenuItemConstructorOptions => {
+    const first = keymap.get(id)?.[0];
+    return {
+      label,
+      click: () => send(id),
+      ...(first ? { accelerator: toAccelerator(first), registerAccelerator: false } : {}),
+    };
+  };
   const mac = platform === 'darwin';
   return [
     ...(mac
@@ -34,7 +40,7 @@ export function menuTemplate(
               { role: 'about' },
               cmd('Check for Updates…', 'help.checkForUpdates'),
               { type: 'separator' },
-              cmd('Settings…', 'app.preferences', 'Cmd+,'),
+              cmd('Settings…', 'app.preferences'),
               { type: 'separator' },
               { role: 'hide' },
               { role: 'hideOthers' },
@@ -48,8 +54,8 @@ export function menuTemplate(
     {
       label: 'File',
       submenu: [
-        cmd('New…', 'file.new', 'CmdOrCtrl+N'),
-        cmd('Open…', 'file.open', 'CmdOrCtrl+O'),
+        cmd('New…', 'file.new'),
+        cmd('Open…', 'file.open'),
         {
           label: 'Open Recent',
           submenu: [
@@ -62,13 +68,13 @@ export function menuTemplate(
           ],
         },
         { type: 'separator' },
-        cmd('Save', 'file.save', 'CmdOrCtrl+S'),
-        cmd('Save As…', 'file.saveAs', 'CmdOrCtrl+Shift+S'),
+        cmd('Save', 'file.save'),
+        cmd('Save As…', 'file.saveAs'),
         cmd('Revert', 'file.revert'),
-        cmd('Close', 'file.close', 'CmdOrCtrl+W'),
+        cmd('Close', 'file.close'),
         { type: 'separator' },
-        cmd('Export As…', 'file.exportAs', 'CmdOrCtrl+Alt+Shift+W'),
-        cmd('Quick Export as PNG', 'file.quickExport', "CmdOrCtrl+Alt+Shift+'"),
+        cmd('Export As…', 'file.exportAs'),
+        cmd('Quick Export as PNG', 'file.quickExport'),
         cmd('Export as PSD…', 'file.exportPsd'),
         { type: 'separator' },
         { label: 'Automate', submenu: [cmd('Batch…', 'file.batch')] },
@@ -83,21 +89,21 @@ export function menuTemplate(
     {
       label: 'Edit',
       submenu: [
-        cmd('Undo', 'edit.undo', 'CmdOrCtrl+Z'),
-        cmd('Redo', 'edit.redo', 'CmdOrCtrl+Shift+Z'),
-        cmd('Fade…', 'edit.fade', 'CmdOrCtrl+Shift+F'),
+        cmd('Undo', 'edit.undo'),
+        cmd('Redo', 'edit.redo'),
+        cmd('Fade…', 'edit.fade'),
         { type: 'separator' },
         // Text fields in dialogs need the native clipboard roles.
         // Native roles: text fields keep working, and on the canvas the renderer handles the DOM
         // copy/paste events (FR-DOC-12).
         { role: 'cut' },
         { role: 'copy' },
-        cmd('Copy Merged', 'edit.copyMerged', 'CmdOrCtrl+Shift+C'),
+        cmd('Copy Merged', 'edit.copyMerged'),
         { role: 'paste' },
         cmd('Paste as New Document', 'edit.pasteNewDocument'),
-        cmd('Clear', 'edit.clear', 'Delete'),
+        cmd('Clear', 'edit.clear'),
         { type: 'separator' },
-        cmd('Free Transform', 'edit.freeTransform', 'CmdOrCtrl+T'),
+        cmd('Free Transform', 'edit.freeTransform'),
         {
           label: 'Transform',
           submenu: [
@@ -117,10 +123,7 @@ export function menuTemplate(
         { role: 'selectAll', visible: false },
         ...(mac
           ? []
-          : [
-              { type: 'separator' } as MenuItemConstructorOptions,
-              cmd('Preferences…', 'app.preferences', 'Ctrl+,'),
-            ]),
+          : [{ type: 'separator' } as MenuItemConstructorOptions, cmd('Preferences…', 'app.preferences')]),
       ],
     },
     {
@@ -130,28 +133,28 @@ export function menuTemplate(
           label: 'Adjustments',
           submenu: [
             cmd('Brightness/Contrast…', 'image.adjust.brightness-contrast'),
-            cmd('Levels…', 'image.adjust.levels', 'CmdOrCtrl+L'),
-            cmd('Curves…', 'image.adjust.curves', 'CmdOrCtrl+M'),
+            cmd('Levels…', 'image.adjust.levels'),
+            cmd('Curves…', 'image.adjust.curves'),
             cmd('Exposure…', 'image.adjust.exposure'),
             { type: 'separator' },
             cmd('Vibrance…', 'image.adjust.vibrance'),
-            cmd('Hue/Saturation…', 'image.adjust.hue-saturation', 'CmdOrCtrl+U'),
-            cmd('Color Balance…', 'image.adjust.color-balance', 'CmdOrCtrl+B'),
-            cmd('Black & White…', 'image.adjust.black-white', 'CmdOrCtrl+Alt+Shift+B'),
+            cmd('Hue/Saturation…', 'image.adjust.hue-saturation'),
+            cmd('Color Balance…', 'image.adjust.color-balance'),
+            cmd('Black & White…', 'image.adjust.black-white'),
             cmd('Photo Filter…', 'image.adjust.photo-filter'),
             { type: 'separator' },
-            cmd('Invert', 'image.adjust.invert', 'CmdOrCtrl+I'),
+            cmd('Invert', 'image.adjust.invert'),
             cmd('Posterize…', 'image.adjust.posterize'),
             cmd('Threshold…', 'image.adjust.threshold'),
           ],
         },
         { type: 'separator' },
-        cmd('Auto Tone', 'image.autoTone', 'CmdOrCtrl+Shift+L'),
-        cmd('Auto Contrast', 'image.autoContrast', 'CmdOrCtrl+Alt+Shift+L'),
-        cmd('Auto Color', 'image.autoColor', 'CmdOrCtrl+Shift+B'),
+        cmd('Auto Tone', 'image.autoTone'),
+        cmd('Auto Contrast', 'image.autoContrast'),
+        cmd('Auto Color', 'image.autoColor'),
         { type: 'separator' },
-        cmd('Image Size…', 'image.imageSize', 'CmdOrCtrl+Alt+I'),
-        cmd('Canvas Size…', 'image.canvasSize', 'CmdOrCtrl+Alt+C'),
+        cmd('Image Size…', 'image.imageSize'),
+        cmd('Canvas Size…', 'image.canvasSize'),
         cmd('Crop', 'image.cropToSelection'),
         cmd('Trim…', 'image.trim'),
         cmd('Reveal All', 'image.revealAll'),
@@ -172,7 +175,7 @@ export function menuTemplate(
     {
       label: 'Layer',
       submenu: [
-        cmd('New Layer', 'layer.new', 'CmdOrCtrl+Shift+N'),
+        cmd('New Layer', 'layer.new'),
         cmd('New Group', 'layer.newGroup'),
         {
           label: 'New Adjustment Layer',
@@ -193,16 +196,16 @@ export function menuTemplate(
             cmd('Threshold', 'layer.adjustment.threshold'),
           ],
         },
-        cmd('Duplicate Layer', 'layer.duplicate', 'CmdOrCtrl+J'),
+        cmd('Duplicate Layer', 'layer.duplicate'),
         cmd('Delete Layer', 'layer.delete'),
         { type: 'separator' },
-        cmd('Group Layers', 'layer.group', 'CmdOrCtrl+G'),
-        cmd('Ungroup Layers', 'layer.ungroup', 'CmdOrCtrl+Shift+G'),
-        cmd('Bring Forward', 'layer.bringForward', 'CmdOrCtrl+]'),
-        cmd('Send Backward', 'layer.sendBackward', 'CmdOrCtrl+['),
+        cmd('Group Layers', 'layer.group'),
+        cmd('Ungroup Layers', 'layer.ungroup'),
+        cmd('Bring Forward', 'layer.bringForward'),
+        cmd('Send Backward', 'layer.sendBackward'),
         { type: 'separator' },
-        cmd('Merge Down', 'layer.mergeDown', 'CmdOrCtrl+E'),
-        cmd('Merge Visible', 'layer.mergeVisible', 'CmdOrCtrl+Shift+E'),
+        cmd('Merge Down', 'layer.mergeDown'),
+        cmd('Merge Visible', 'layer.mergeVisible'),
         cmd('Flatten Image', 'layer.flatten'),
         cmd('Rasterize Type', 'layer.rasterizeType'),
         cmd('Rasterize Shape', 'layer.rasterizeShape'),
@@ -212,7 +215,7 @@ export function menuTemplate(
           label: 'Layer Style',
           submenu: [cmd('Layer Style…', 'layer.style'), cmd('Clear Layer Style', 'layer.styleClear')],
         },
-        cmd('Create Clipping Mask', 'layer.clip', 'CmdOrCtrl+Alt+G'),
+        cmd('Create Clipping Mask', 'layer.clip'),
         cmd('Release Clipping Mask', 'layer.unclip'),
         {
           label: 'Layer Mask',
@@ -260,10 +263,10 @@ export function menuTemplate(
     {
       label: 'Select',
       submenu: [
-        cmd('All', 'select.all', 'CmdOrCtrl+A'),
-        cmd('Deselect', 'select.deselect', 'CmdOrCtrl+D'),
-        cmd('Reselect', 'select.reselect', 'CmdOrCtrl+Shift+D'),
-        cmd('Inverse', 'select.inverse', 'CmdOrCtrl+Shift+I'),
+        cmd('All', 'select.all'),
+        cmd('Deselect', 'select.deselect'),
+        cmd('Reselect', 'select.reselect'),
+        cmd('Inverse', 'select.inverse'),
         { type: 'separator' },
         cmd('Color Range…', 'select.colorRange'),
         cmd('Subject', 'select.subject'),
@@ -274,7 +277,7 @@ export function menuTemplate(
             cmd('Smooth…', 'select.smooth'),
             cmd('Expand…', 'select.expand'),
             cmd('Contract…', 'select.contract'),
-            cmd('Feather…', 'select.feather', 'Shift+F6'),
+            cmd('Feather…', 'select.feather'),
           ],
         },
       ],
@@ -282,7 +285,7 @@ export function menuTemplate(
     {
       label: 'Filter',
       submenu: [
-        cmd('Last Filter', 'filter.last', 'CmdOrCtrl+Alt+F'),
+        cmd('Last Filter', 'filter.last'),
         { type: 'separator' },
         {
           label: 'Blur',
@@ -311,18 +314,18 @@ export function menuTemplate(
     {
       label: 'View',
       submenu: [
-        cmd('Zoom In', 'view.zoomIn', 'CmdOrCtrl+='),
-        cmd('Zoom Out', 'view.zoomOut', 'CmdOrCtrl+-'),
-        cmd('Fit on Screen', 'view.fit', 'CmdOrCtrl+0'),
-        cmd('100 %', 'view.actualSize', 'CmdOrCtrl+1'),
+        cmd('Zoom In', 'view.zoomIn'),
+        cmd('Zoom Out', 'view.zoomOut'),
+        cmd('Fit on Screen', 'view.fit'),
+        cmd('100 %', 'view.actualSize'),
         { type: 'separator' },
         cmd('Pixel Grid', 'view.pixelGrid'),
         { type: 'separator' },
-        cmd('Rulers', 'view.rulers', 'CmdOrCtrl+R'),
-        cmd('Grid', 'view.grid', "CmdOrCtrl+'"),
-        cmd('Guides', 'view.guides', 'CmdOrCtrl+;'),
-        cmd('Snap', 'view.snap', 'CmdOrCtrl+Shift+;'),
-        cmd('Lock Guides', 'view.lockGuides', 'CmdOrCtrl+Alt+;'),
+        cmd('Rulers', 'view.rulers'),
+        cmd('Grid', 'view.grid'),
+        cmd('Guides', 'view.guides'),
+        cmd('Snap', 'view.snap'),
+        cmd('Lock Guides', 'view.lockGuides'),
         cmd('Clear Guides', 'view.clearGuides'),
         cmd('New Guide…', 'view.newGuide'),
       ],

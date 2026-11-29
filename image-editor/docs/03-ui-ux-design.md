@@ -188,7 +188,10 @@ Defaults follow Photoshop where applicable. Ctrl = ⌘ on macOS, Alt = ⌥.
 | Toggle panels (hide UI) | Tab |
 | Command palette (search every command) | Ctrl+K (our addition, helps discoverability) |
 
-Shortcuts are defined in one keymap file. The customisation UI arrives in M4 and flags conflicts.
+Shortcuts are defined in one keymap file (`shared/keymap.ts`). Preferences › Keyboard (M4) changes
+them: search, add a shortcut by pressing it, remove one, reset one or all. A shortcut another command
+already has is offered to move to the new one; the keys above that keep their meaning (Enter, Esc, Tab,
+Space, arrows, [ ], 0–9) cannot be given to a command. The menus show the shortcuts in use.
 
 ## 7. Accessibility
 
