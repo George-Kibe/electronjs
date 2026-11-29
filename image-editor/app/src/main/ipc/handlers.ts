@@ -1,4 +1,6 @@
-import type { BrowserWindow, Dialog, WebContents } from 'electron';
+import type { BrowserWindow, Dialog, OpenDialogOptions, WebContents } from 'electron';
+import { BATCH_INPUT_EXTENSIONS } from '@shared/batch';
+import { BatchError, type BatchService } from '../services/batch';
 import { ModelError, type ModelStore } from '../services/models';
 import type { MovedDocument } from '@shared/ipc-contract';
 import { readFile, stat } from 'node:fs/promises';
@@ -51,6 +53,12 @@ export type HandlerDeps = {
   updates: Pick<UpdateService, 'getStatus' | 'check' | 'install'>;
   crash: Pick<CrashReporter, 'rendererError'>;
   models: Pick<ModelStore, 'status' | 'download' | 'cancel' | 'remove' | 'read'>;
+  batch: Pick<
+    BatchService,
+    'addFiles' | 'addFolder' | 'register' | 'run' | 'cancel' | 'presets' | 'savePreset' | 'removePreset'
+  >;
+  /** Opens the Batch window (or brings it to the front). */
+  openBatchWindow(): void;
 };
 
 const OPEN_FILTERS = [
@@ -89,6 +97,14 @@ export function createHandlers(deps: HandlerDeps): Handlers {
     return path;
   };
 
+  /** Paths from an open dialog on the sender's window (none if cancelled). */
+  const pick = async (sender: WebContents, options: OpenDialogOptions): Promise<string[]> => {
+    const win = deps.window(sender);
+    const result = win
+      ? await deps.dialog.showOpenDialog(win, options)
+      : await deps.dialog.showOpenDialog(options);
+    return result.canceled ? [] : result.filePaths;
+  };
   return {
     'app.getInfo': () => deps.appInfo,
 
@@ -245,12 +261,61 @@ export function createHandlers(deps: HandlerDeps): Handlers {
     // Fire and forget: the window must not wait on the network, and a failed send is only logged.
     'crash.report': (report) => void deps.crash.rendererError(report),
 
+    'batch.openWindow': () => deps.openBatchWindow(),
+    'batch.addFiles': async (_req, event) => {
+      const paths = await pick(event.sender, {
+        title: 'Add Images',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Images', extensions: BATCH_INPUT_EXTENSIONS }],
+      });
+      return deps.batch.addFiles(paths);
+    },
+    'batch.addFolder': async ({ recursive }, event) => {
+      const [dir] = await pick(event.sender, { title: 'Add Folder', properties: ['openDirectory'] });
+      return dir ? deps.batch.addFolder(dir, recursive) : [];
+    },
+    'batch.chooseFolder': async (_req, event) => {
+      const [dir] = await pick(event.sender, {
+        title: 'Output Folder',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      return dir ? deps.batch.register(dir, 'folder') : null;
+    },
+    'batch.chooseWatermark': async (_req, event) => {
+      const [file] = await pick(event.sender, {
+        title: 'Watermark Image',
+        properties: ['openFile'],
+        filters: [{ name: 'Images', extensions: BATCH_INPUT_EXTENSIONS }],
+      });
+      return file ? deps.batch.register(file, 'file') : null;
+    },
+    'batch.run': (spec, event) =>
+      batchCall(() =>
+        deps.batch.run(spec, (p) => {
+          if (!event.sender.isDestroyed()) event.sender.send('batch.progress', p);
+        }),
+      ),
+    'batch.cancel': ({ batchId }) => deps.batch.cancel(batchId),
+    'batch.presets': () => deps.batch.presets(),
+    'batch.savePreset': (preset) => batchCall(() => deps.batch.savePreset(preset)),
+    'batch.removePreset': ({ id }) => batchCall(() => deps.batch.removePreset(id)),
+
     'models.status': () => deps.models.status(),
     'models.download': ({ id }) => modelCall(() => deps.models.download(id)),
     'models.cancel': ({ id }) => deps.models.cancel(id),
     'models.remove': ({ id }) => modelCall(() => deps.models.remove(id)),
     'models.read': ({ id }) => modelCall(() => deps.models.read(id)),
   };
+}
+
+/** Batch errors as the renderer's error codes; their messages are written for the user. */
+async function batchCall<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (err) {
+    if (err instanceof BatchError) throw new HandlerError(err.code, err.message);
+    throw err;
+  }
 }
 
 /** Model errors as the renderer's error codes; their messages are written for the user. */

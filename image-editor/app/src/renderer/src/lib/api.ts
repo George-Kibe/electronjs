@@ -56,6 +56,18 @@ export const api: ImageEditorApi = {
     install: () => unwrap(bridge.update.install()),
   },
   crash: { report: (report) => unwrap(bridge.crash.report(report)) },
+  batch: {
+    openWindow: () => unwrap(bridge.batch.openWindow()),
+    addFiles: () => unwrap(bridge.batch.addFiles()),
+    addFolder: (recursive) => unwrap(bridge.batch.addFolder(recursive)),
+    chooseFolder: () => unwrap(bridge.batch.chooseFolder()),
+    chooseWatermark: () => unwrap(bridge.batch.chooseWatermark()),
+    run: (spec) => unwrap(bridge.batch.run(spec)),
+    cancel: (batchId) => unwrap(bridge.batch.cancel(batchId)),
+    presets: () => unwrap(bridge.batch.presets()),
+    savePreset: (preset) => unwrap(bridge.batch.savePreset(preset)),
+    removePreset: (id) => unwrap(bridge.batch.removePreset(id)),
+  },
   models: {
     status: () => unwrap(bridge.models.status()),
     download: (id) => unwrap(bridge.models.download(id)),

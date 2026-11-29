@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import type { BatchProgress } from '@shared/batch';
 import type { ModelStatus } from '@shared/models';
 import { CODEC_PORT_MESSAGE } from '../shared/constants';
 import type { Channel, ImageEditorBridge, IpcResult, RequestOf, ResponseOf } from '../shared/ipc-contract';
@@ -72,6 +73,18 @@ const api: ImageEditorBridge = {
   crash: {
     report: (report) => call('crash.report', report),
   },
+  batch: {
+    openWindow: () => call('batch.openWindow'),
+    addFiles: () => call('batch.addFiles'),
+    addFolder: (recursive) => call('batch.addFolder', { recursive }),
+    chooseFolder: () => call('batch.chooseFolder'),
+    chooseWatermark: () => call('batch.chooseWatermark'),
+    run: (spec) => call('batch.run', spec),
+    cancel: (batchId) => call('batch.cancel', { batchId }),
+    presets: () => call('batch.presets'),
+    savePreset: (preset) => call('batch.savePreset', preset),
+    removePreset: (id) => call('batch.removePreset', { id }),
+  },
   models: {
     status: () => call('models.status'),
     download: (id) => call('models.download', { id }),
@@ -96,6 +109,8 @@ const api: ImageEditorBridge = {
     onUpdateStatus: (cb) => on('update.status', (_e, status) => cb(status as UpdateStatus)),
     // Built by main from the ModelStatus schema.
     onModelStatus: (cb) => on('models.status', (_e, status) => cb(status as ModelStatus)),
+    // Built by main from the BatchProgress schema.
+    onBatchProgress: (cb) => on('batch.progress', (_e, progress) => cb(progress as BatchProgress)),
   },
 };
 

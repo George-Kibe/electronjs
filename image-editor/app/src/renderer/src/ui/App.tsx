@@ -319,6 +319,7 @@ export function App() {
           'file.exportAs': actions.exportAs,
           'file.quickExport': actions.quickExport,
           'file.exportPsd': () => void files.exportPsd(),
+          'file.batch': () => void api.batch.openWindow(),
           'file.revert': () => void files.revert(),
           'file.close': () => void files.closeDocument(),
           'app.preferences': () => setPreferencesOpen(true),

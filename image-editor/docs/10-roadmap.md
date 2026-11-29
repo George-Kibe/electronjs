@@ -477,7 +477,22 @@ codec-host (batch) and the `.iep` format (selection channels).
         the first time, which loads the model) and 5.1–6.2 s on WebAssembly; U²-Net small 1.6–2.5 s and
         2.3 s. The WebAssembly file adds 28.7 MB to the app. E2E green on 3 OSes (run 46258726190).
 - [ ] Slice 2 ⚑ — batch processing (FR-BAT-01..04), T-BAT-01: the batch window and action chain, a batch
-      job in codec-host, progress, cancel, the report, presets, concurrency.
+      job in codec-host, progress, cancel, the report, presets, concurrency. As built: File › Automate ›
+      Batch… opens the Batch window (the same page with `?window=batch`, the same security baseline; one
+      at a time, and closing it stops its run). 1. Inputs from main's dialogs (images, or a folder,
+      optionally with subfolders; links and hidden files skipped; up to 10,000), 2. an ordered chain
+      (Auto-Orient, Resize fit / fill / exact by px or %, Rotate, Flip, Strip Metadata, Text and Image
+      Watermark with position and opacity, Convert format and quality), 3. the output folder, a name
+      pattern (`{name}`, `{n}`, `{date}`), skip / replace / keep both, images at once. Main plans the names
+      (never two inputs to one output; case-insensitive on Windows and macOS) and codec-host runs the chain
+      (`codec-host/batch.ts`): sharp in the user's order, materialising the pixels only when sharp would
+      reorder the next action, then the export encoder (sRGB, GPS removed unless Strip Metadata), written
+      to a `.part` file renamed into place, so a cancel or a crash never leaves a partial file; files run
+      within a 200 MP budget at once. Every output is checked to be directly in the output folder and not
+      a link. Per-file status, a summary and Copy Report; presets (actions without watermark images, the
+      output settings) in `<userData>/batch-presets.json`. T-BAT-01 (50 images with a corrupt one → 49
+      outputs and one error; cancel leaves nothing partial) and FR-BAT-04 (≥ 80 % of plain sharp on 4.3 MP
+      photos) run against real sharp; E2E drives the window.
 - [ ] Slice 3 — Fade the last filter (FR-FLT-02), Rotate View (R, FR-NAV-03), Distort and Perspective
       (FR-TRF-05).
 - [ ] Slice 4 — custom keyboard shortcuts (FR-GEN-03), floating panels.

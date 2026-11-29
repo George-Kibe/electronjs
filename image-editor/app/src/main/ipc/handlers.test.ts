@@ -9,6 +9,7 @@ import { RecoveryStore } from '../services/recovery';
 import { SettingsStore } from '../services/settings-store';
 import { UpdateBlockedError } from '../services/updater';
 import { ModelError } from '../services/models';
+import { BatchError } from '../services/batch';
 import { createHandlers, type HandlerDeps } from './handlers';
 
 const dir = mkdtempSync(join(tmpdir(), 'ie-handlers-'));
@@ -63,6 +64,21 @@ function setup(over: Partial<HandlerDeps> = {}, launchPaths: string[] = []) {
       remove: vi.fn(async () => undefined),
       read: vi.fn(async () => new Uint8Array([1, 2, 3])),
     },
+    batch: {
+      addFiles: vi.fn(() => []),
+      addFolder: vi.fn(async () => []),
+      register: vi.fn((path: string) => ({
+        id: '00000000-0000-4000-8000-000000000009',
+        name: path,
+        folder: '',
+      })),
+      run: vi.fn(async () => ({ batchId: 'b1' })),
+      cancel: vi.fn(),
+      presets: vi.fn(async () => []),
+      savePreset: vi.fn(async () => undefined),
+      removePreset: vi.fn(async () => undefined),
+    },
+    openBatchWindow: vi.fn(),
     ...over,
   };
   return { refs, codec, dialog, deps, handlers: createHandlers(deps), event: { sender: { id: 1 } } as never };
@@ -186,6 +202,43 @@ describe('IPC handlers', () => {
     );
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
     expect(await handlers['dialog.saveAs']({ suggestedName: 'x', kind: 'jpeg' }, event)).toBeNull();
+  });
+
+  it('batch: dialogs register refs, progress goes to the sender only, errors keep their codes (FR-BAT-01/02)', async () => {
+    const { handlers, deps, dialog, event } = setup();
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await handlers['batch.addFolder']({ recursive: true }, event)).toEqual([]);
+    expect(deps.batch.addFolder).not.toHaveBeenCalled();
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/pics'] });
+    await handlers['batch.addFolder']({ recursive: true }, event);
+    expect(deps.batch.addFolder).toHaveBeenCalledWith('/pics', true);
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/out'] });
+    expect(await handlers['batch.chooseFolder'](undefined, event)).toMatchObject({ name: '/out' });
+    expect(deps.batch.register).toHaveBeenCalledWith('/out', 'folder');
+
+    const send = vi.fn();
+    const sender = { id: 1, send, isDestroyed: () => false };
+    const run = vi.fn(async (_spec: unknown, onProgress: (p: unknown) => void) => {
+      onProgress({ batchId: 'b1', index: 0, status: 'done' });
+      return { batchId: 'b1' };
+    });
+    deps.batch.run = run as never;
+    const spec = {
+      inputs: ['00000000-0000-4000-8000-000000000001'],
+      actions: [],
+      output: {
+        folder: '00000000-0000-4000-8000-000000000002',
+        pattern: '{name}',
+        overwrite: 'skip' as const,
+      },
+      concurrency: 2,
+    };
+    expect(await handlers['batch.run'](spec, { sender } as never)).toEqual({ batchId: 'b1' });
+    expect(send).toHaveBeenCalledWith('batch.progress', { batchId: 'b1', index: 0, status: 'done' });
+    deps.batch.run = vi.fn(async () => {
+      throw new BatchError('NOT_FOUND', 'Add the files again.');
+    }) as never;
+    await expect(handlers['batch.run'](spec, event)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('AI models: passes model ids through and turns model errors into their codes (FR-AI-04)', async () => {

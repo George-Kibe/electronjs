@@ -82,7 +82,11 @@ with these specifics:
 - IPC: refs instead of paths. `writeAtomic` only accepts refs created by a save dialog (or the document's
   own file ref for "Save"), so a compromised renderer cannot write arbitrary paths.
 - Batch output directory is chosen through a dialog in main. codec-host validates that every output path
-  is inside it (normalised, no symlink escape) before writing.
+  is inside it (normalised, no symlink escape) before writing. *As built (M4):* the renderer holds only
+  ids for inputs, the output folder and watermark images; main plans file names (no folders, no
+  characters a file system rejects); codec-host resolves the folder through links once and refuses any
+  output that is not directly in it, starts with a dot, or is a link, writes to an exclusive `.part`
+  file and renames it into place.
 
 ## 5. Privacy
 

@@ -1,4 +1,5 @@
 import type { ExportOptions } from './export-options';
+import type { BatchRun } from './batch';
 import type { CodecErrorCode } from './schemas';
 
 /**
@@ -41,4 +42,9 @@ export type EncodeReply =
 /** main → codec host (over process.parentPort), with one MessagePort attached. */
 export type CodecJob =
   | { type: 'decode'; requestId: string; path: string; limitInputPixels: number }
-  | { type: 'encode'; requestId: string };
+  | { type: 'encode'; requestId: string }
+  /**
+   * A batch run (FR-BAT-01..04) planned by main: paths it resolved and output names it chose. Events go back
+   * over the port; main may send `{ type: 'cancel' }` on it.
+   */
+  | { type: 'batch'; requestId: string; run: BatchRun };
