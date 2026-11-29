@@ -1,4 +1,5 @@
 import { filterReach } from '../engine/ops/filters';
+import { runSegment } from './ai';
 import type { LayerTiles, OpsJob } from '../engine/ops/jobs';
 import { parseTileKey, TILE_SIZE, tileKeysInRect, type TileKey } from '../engine/tiles/tile';
 import type { OpsResponse } from '../workers/ops.worker';
@@ -37,6 +38,7 @@ function ops(): Worker {
 export function runOps(job: OpsJob, onProgress?: (p: number) => void): Promise<LayerTiles[]> {
   if (job.op === 'filter') return inBands(job, Math.ceil(filterReach(job.filter) / TILE_SIZE), onProgress);
   if (job.op === 'gradient') return inBands(job, 0, onProgress);
+  if (job.op === 'segment') return runSegment(job, onProgress);
   return post(ops(), job, onProgress);
 }
 

@@ -71,6 +71,8 @@ import { useRecovery } from './useRecovery';
 import { useSettings } from './useSettings';
 import { useUpdates } from './useUpdates';
 import { useModels } from './useModels';
+import { useAi } from './useAi';
+import { AiModelDialog } from './components/AiModelDialog';
 import { useWorkspace } from './useWorkspace';
 import { applyPreset, toggleVisible } from './workspace';
 import { useSwatches } from './useSwatches';
@@ -233,6 +235,7 @@ export function App() {
   useEffect(() => editor?.setGrid(gridSpacing, gridSubdivisions), [editor, gridSpacing, gridSubdivisions]);
   const updates = useUpdates();
   const models = useModels();
+  const ai = useAi(editor, models);
   const autosaveMs =
     appInfo.autosaveSecondsOverride !== null
       ? appInfo.autosaveSecondsOverride * 1000
@@ -385,6 +388,7 @@ export function App() {
           'layer.mergeDown': () => editor?.mergeDown(),
           'layer.rasterizeType': () => editor?.rasterizeType(),
           'layer.rasterizeShape': () => editor?.rasterizeShape(),
+          'layer.removeBackground': () => void ai.start('removeBackground'),
           'layer.style': () => editor?.beginLayerStyle(),
           'layer.styleClear': () => editor?.clearLayerStyle(),
           'layer.mergeVisible': () => editor?.mergeVisible(),
@@ -424,6 +428,7 @@ export function App() {
           'image.trim': () => setImageDialog('trim'),
           'image.revealAll': () => editor?.revealAll(),
           'select.colorRange': () => setSelectDialog('colorRange'),
+          'select.subject': () => void ai.start('selectSubject'),
           'layer.clip': () => editor?.setClipped(true),
           'layer.unclip': () => editor?.setClipped(false),
           'layer.maskRevealAll': () => editor?.addLayerMask('reveal'),
@@ -442,7 +447,7 @@ export function App() {
         };
         run[id]();
       }),
-    [actions, files, editor, clipboard, workspace, setWorkspace, updates.check],
+    [actions, files, editor, clipboard, workspace, setWorkspace, updates.check, ai],
   );
 
   const onDrop = async (e: DragEvent) => {
@@ -808,6 +813,7 @@ export function App() {
           onCancel={() => editor.cancelFilter()}
         />
       )}
+      <AiModelDialog ai={ai} models={models} />
       {snap?.styling && editor && (
         <LayerStyleDialog
           styling={snap.styling}

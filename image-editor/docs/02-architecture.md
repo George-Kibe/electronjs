@@ -378,6 +378,15 @@ encode steps.
   infer → alpha matte → upscale (guided by the original image) → Mask tiles → `AddMaskCommand` or selection.
 - Models are downloaded by main (after consent), verified by SHA-256, stored in `<userData>/models/`, and
   served to the renderer through `app://models/<name>` (read-only).
+- *As built (M4 slice 1):* `workers/ai.worker.ts` with onnxruntime-web 1.31's WebGPU bundle (WebGPU on
+  Windows and macOS only; Linux uses WebAssembly, see ADR-0006); WebAssembly runs on up to 4 threads (ORT starts them as workers of the same chunk, named `em-pthread`), and a WebGPU
+  failure mid-run reloads the model on WebAssembly. The pipeline is `engine/ai/segment.ts`: the snapshot
+  composited per tile in the worker and box-sampled to the model's square, normalised as rembg does for
+  the same model, then the output (min-max stretched) sampled back bilinearly over the canvas as mask
+  tiles (`SetLayerMaskCommand`) or selection tiles (`SetSelectionCommand`); no guided upscaling yet.
+  Segmentation is an ops-job variant (`op: 'segment'`) that `lib/ops.ts` routes to `lib/ai.ts`, so the
+  editor's job, progress and cancellation handling is shared. The model's bytes come from main once per
+  worker through `models.read` (IPC), not through `app://`.
 
 ## 9. Proposed folder structure (`app/`)
 

@@ -45,6 +45,14 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm format:check
+      # T-AI-01 runs both AI models on the fixtures (WASM); pinned in src/shared/models.ts, SHA-256 checked.
+      - name: Cache AI models for tests
+        uses: actions/cache@v4
+        with:
+          path: image-editor/app/test/fixtures/models/.cache
+          key: ai-models-all-${{ hashFiles('image-editor/app/src/shared/models.ts') }}
+      - name: Fetch AI models for tests
+        run: node test/fixtures/models/fetch.mjs
       - name: Unit tests (engine core, codec host with real sharp, main process)
         run: pnpm test:coverage
       - name: Install Chromium for GPU conformance tests
@@ -101,7 +109,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: image-editor/app/test/fixtures/models/.cache
-          key: ai-models-${{ hashFiles('image-editor/app/src/shared/models.ts') }}
+          key: ai-models-u2netp-${{ hashFiles('image-editor/app/src/shared/models.ts') }}
       - name: Fetch AI models for tests
         run: node test/fixtures/models/fetch.mjs u2netp
       - name: Build and package (electron-builder --dir)

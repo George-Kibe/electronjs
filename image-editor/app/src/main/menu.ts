@@ -200,6 +200,7 @@ export function menuTemplate(
         cmd('Flatten Image', 'layer.flatten'),
         cmd('Rasterize Type', 'layer.rasterizeType'),
         cmd('Rasterize Shape', 'layer.rasterizeShape'),
+        cmd('Remove Background', 'layer.removeBackground'),
         { type: 'separator' },
         {
           label: 'Layer Style',
@@ -259,6 +260,7 @@ export function menuTemplate(
         cmd('Inverse', 'select.inverse', 'CmdOrCtrl+Shift+I'),
         { type: 'separator' },
         cmd('Color Range…', 'select.colorRange'),
+        cmd('Subject', 'select.subject'),
         {
           label: 'Modify',
           submenu: [

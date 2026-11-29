@@ -61,9 +61,11 @@ All notable changes to ImageEditor are documented here. The format follows
 - View › Grid (Ctrl+') shows a grid that things snap to. The Navigator panel (Window › Navigator) shows
   the whole image with the part in view outlined; click or drag in it to move around, and use its slider
   to zoom.
-- Preferences › AI models: download the background-removal models (BiRefNet lite, 115 MB, or U²-Net small,
-  4.6 MB) when you choose, with the size shown first and a progress bar; cancel or remove them at any time.
-  Each file is checked before it is kept. No image ever leaves your computer.
+- Layer › Remove Background hides the background of a layer with a layer mask you can paint on, and
+  Select › Subject selects the main subject. Both run on your computer: no image ever leaves it. The first
+  time, you choose a model to download once (IS-Net, 179 MB, best edges; or U²-Net small, 4.6 MB, fast).
+- Preferences › AI models: download the background-removal models when you choose, with the size shown
+  first and a progress bar; cancel or remove them at any time. Each file is checked before it is kept.
 - File › Export as PSD… saves a copy as a Photoshop file: layers, groups, masks, blend modes, opacity,
   adjustment layers, layer styles and text (still editable) go with it, plus the flattened image. Shapes
   are saved as pixels.
