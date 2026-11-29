@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Editor, EditorSnapshot } from '../../engine/editor';
+import { uprightBounds } from '../../engine/render/viewport';
 
 /** Guides across the canvas (FR-NAV-04), and the one being dragged. Display only; the editor handles input. */
 export function GuidesOverlay(props: {
@@ -8,7 +9,10 @@ export function GuidesOverlay(props: {
   drag: EditorSnapshot['guideDrag'];
   shown: boolean;
 }) {
-  const { zoom, panX, panY } = useSyncExternalStore(props.editor.subscribeView, props.editor.getView);
+  const view = useSyncExternalStore(props.editor.subscribeView, props.editor.getView);
+  const { zoom, panX, panY } = view;
+  // Guides run across all the (possibly turned, FR-NAV-03) view shows.
+  const b = uprightBounds(view);
   const { guides, drag } = props;
   const lines: Array<{ key: string; vertical: boolean; at: number; moving: boolean }> = [];
   if (props.shown) {
@@ -38,18 +42,18 @@ export function GuidesOverlay(props: {
           <line
             key={key}
             x1={p}
-            y1={0}
+            y1={b.y0}
             x2={p}
-            y2="100%"
+            y2={b.y1}
             stroke={moving ? '#4dabf7' : '#22b8cf'}
             strokeWidth={1}
           />
         ) : (
           <line
             key={key}
-            x1={0}
+            x1={b.x0}
             y1={p}
-            x2="100%"
+            x2={b.x1}
             y2={p}
             stroke={moving ? '#4dabf7' : '#22b8cf'}
             strokeWidth={1}

@@ -25,7 +25,10 @@ const GROUPS: ToolInfo[][] = [
     { id: 'gradient', label: 'Gradient', key: 'G', icon: '▦' },
   ],
   [{ id: 'eyedropper', label: 'Eyedropper', key: 'I', icon: '💧' }],
-  [{ id: 'hand', label: 'Hand', key: 'H', icon: '✋' }],
+  [
+    { id: 'hand', label: 'Hand', key: 'H', icon: '✋' },
+    { id: 'rotate', label: 'Rotate View', key: 'R', icon: '⟳' },
+  ],
   [{ id: 'zoom', label: 'Zoom', key: 'Z', icon: '🔍' }],
 ];
 

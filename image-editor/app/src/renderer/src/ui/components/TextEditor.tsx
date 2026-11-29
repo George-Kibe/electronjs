@@ -182,7 +182,7 @@ export function TextEditor({ editor, edit }: { editor: Editor; edit: TextEditSta
       contentEditable
       suppressContentEditableWarning
       spellCheck={false}
-      className="absolute outline-dashed outline-1"
+      className="pointer-events-auto absolute outline-dashed outline-1"
       style={{
         left: panX + edit.origin.x * zoom,
         top: panY + edit.origin.y * zoom,

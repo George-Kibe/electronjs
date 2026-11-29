@@ -171,6 +171,8 @@ test(`[${target}] type tool: colour some characters, keep the rest; the font lis
   await options.getByRole('combobox', { name: 'Font' }).click();
   const fonts = win.getByRole('listbox', { name: 'Fonts' });
   await expect(fonts.getByRole('option').first()).toBeVisible();
+  // The installed fonts replace the suggestions when they arrive: read the list once it has settled.
+  await expect(fonts).toHaveAttribute('aria-busy', 'false');
   const first = await fonts.getByRole('option').first().textContent();
   await options.getByRole('combobox', { name: 'Font' }).press('Enter');
   await expect(options.getByRole('combobox', { name: 'Font' })).toHaveValue(first!);

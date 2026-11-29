@@ -34,6 +34,9 @@ type Props = {
   };
   onFit: () => void;
   onActualSize: () => void;
+  /** Rotate View (FR-NAV-03): the view's angle (radians, clockwise) and setting it. */
+  rotation: number;
+  onRotateView: (radians: number) => void;
   /** Opens the colour picker for the Type tool's colour. */
   onEditTextColor?: () => void;
   /** Opens the colour picker for the Shape tool's fill or stroke. */
@@ -62,6 +65,7 @@ const TOOL_NAMES: Record<Tool, string> = {
   text: 'Type',
   shape: 'Shape',
   hand: 'Hand',
+  rotate: 'Rotate View',
   zoom: 'Zoom',
 };
 
@@ -411,6 +415,38 @@ function TransformOptions({
       </Button>
       <Button variant="primary" title="Apply the transform (Enter)" onClick={onTransform.commit}>
         ✓ Apply
+      </Button>
+    </>
+  );
+}
+
+/** Rotate View (R, FR-NAV-03): the angle as a number, and back to upright. The pixels do not change. */
+function RotateViewOptions({ rotation, onRotateView }: Pick<Props, 'rotation' | 'onRotateView'>) {
+  return (
+    <>
+      <label className="flex items-center gap-1" title="Rotation angle of the view">
+        <span className="text-ui-muted">∠</span>
+        <input
+          type="number"
+          aria-label="View rotation"
+          step={1}
+          min={-180}
+          max={180}
+          value={tenth(rotation * DEG)}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (e.target.value !== '' && Number.isFinite(v)) onRotateView(v / DEG);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') onRotateView(0); // as Esc on the canvas
+          }}
+          className="bg-ui-bg border-ui-border w-16 rounded border px-1 py-0.5 tabular-nums"
+        />
+        <span className="text-ui-muted">°</span>
+      </label>
+      <Button title="Upright again (Esc)" onClick={() => onRotateView(0)}>
+        Reset View
       </Button>
     </>
   );
@@ -968,12 +1004,14 @@ export function OptionsBar({
   onCrop,
   onFit,
   onActualSize,
+  rotation,
+  onRotateView,
   onEditTextColor,
   onEditShapeColor,
   transform,
   onTransform,
 }: Props) {
-  const resettable = tool === 'hand' || tool === 'zoom' ? null : tool;
+  const resettable = tool === 'hand' || tool === 'zoom' || tool === 'rotate' ? null : tool;
   if (transform)
     return (
       <div
@@ -1093,7 +1131,8 @@ export function OptionsBar({
           </span>
         </>
       )}
-      {(tool === 'hand' || tool === 'zoom') && (
+      {tool === 'rotate' && <RotateViewOptions rotation={rotation} onRotateView={onRotateView} />}
+      {(tool === 'hand' || tool === 'zoom' || tool === 'rotate') && (
         <>
           <Button onClick={onFit}>Fit on screen</Button>
           <Button onClick={onActualSize}>100 %</Button>

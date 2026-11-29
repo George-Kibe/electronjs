@@ -24,7 +24,7 @@ import { renderText } from '../lib/text-render';
 import { renderShape } from '../lib/shape-render';
 import { TextEditor, textSelection } from './components/TextEditor';
 import { HANDLE_CURSORS } from '../engine/tools/crop';
-import { transformCursor } from '../engine/tools/transform';
+import { transformCursor, turnResizeCursor } from '../engine/tools/transform';
 import { ADJUSTMENT_KINDS, type AdjustmentKind } from '../engine/ops/adjust';
 import { BrushCursor } from './components/BrushCursor';
 import { Button } from './components/Button';
@@ -55,6 +55,7 @@ import { PreferencesDialog } from './components/PreferencesDialog';
 import { Scrollbars } from './components/Scrollbars';
 import { SelectionOverlay } from './components/SelectionOverlay';
 import { TransformOverlay } from './components/TransformOverlay';
+import { ViewTurn } from './components/ViewTurn';
 import { ColorRangeDialog, ModifyDialog, type ModifyKind } from './components/SelectionDialogs';
 import { StatusBar } from './components/StatusBar';
 import { SwatchesPanel } from './components/SwatchesPanel';
@@ -83,6 +84,7 @@ const noSubscribe = () => () => undefined;
 const CURSORS: Partial<Record<Tool, string>> = {
   move: 'cursor-move',
   hand: 'cursor-grab',
+  rotate: 'cursor-grab',
   zoom: 'cursor-zoom-in',
   eyedropper: 'cursor-crosshair',
   bucket: 'cursor-crosshair',
@@ -489,14 +491,16 @@ export function App() {
   // The crop tool shows the handle under the pointer (resize arrows, move).
   const t = snap?.transform;
   const guideCursor = snap?.guideDrag ?? (snap?.guideHover ? { orientation: snap.guideHover } : null);
+  // Under Rotate View (FR-NAV-03) a guide nearer a quarter turn runs the other way on screen.
+  const turned = snap ? Math.abs(Math.sin(snap.rotation)) > Math.abs(Math.cos(snap.rotation)) : false;
   const cropCursor = t
-    ? transformCursor(t.box, t.params, t.hover ?? 'rotate')
+    ? transformCursor(t.box, t.params, t.hover ?? 'rotate', snap?.rotation ?? 0)
     : guideCursor
-      ? guideCursor.orientation === 'vertical'
+      ? (guideCursor.orientation === 'vertical') !== turned
         ? 'col-resize'
         : 'row-resize'
       : active === 'crop' && snap?.crop?.hover
-        ? HANDLE_CURSORS[snap.crop.hover]
+        ? turnResizeCursor(HANDLE_CURSORS[snap.crop.hover], snap.rotation)
         : undefined;
   const toast = files.error ?? prefs.error ?? files.busy ?? engineNotice ?? files.notice;
   return (
@@ -545,6 +549,8 @@ export function App() {
           onEditTextColor={() => setPicking('text')}
           onEditShapeColor={(which) => setPicking(which === 'fill' ? 'shapeFill' : 'shapeStroke')}
           onActualSize={() => editor.zoomTo(1)}
+          rotation={snap.rotation}
+          onRotateView={(radians) => editor.rotateView(radians)}
           transform={snap.transform}
           onTransform={{
             params: (patch) => editor.setTransformParams(patch),
@@ -596,23 +602,47 @@ export function App() {
               style={{ touchAction: 'none', cursor: cropCursor }}
             />
             {hasDoc && <BrushCursor host={canvasHost} diameter={outline} />}
-            {snap?.crop && editor && <CropOverlay crop={snap.crop} editor={editor} />}
-            {snap?.transform && editor && <TransformOverlay transform={snap.transform} editor={editor} />}
-            {snap?.doc && editor && snap.view.grid && (
-              <GridOverlay
-                editor={editor}
-                doc={snap.doc}
-                spacing={prefs.settings.general.gridSpacing}
-                subdivisions={prefs.settings.general.gridSubdivisions}
-              />
-            )}
-            {snap?.doc && editor && (
-              <GuidesOverlay
-                editor={editor}
-                guides={snap.guides}
-                drag={snap.guideDrag}
-                shown={snap.view.guides}
-              />
+            {editor && (
+              <ViewTurn editor={editor}>
+                {snap?.crop && <CropOverlay crop={snap.crop} editor={editor} />}
+                {snap?.transform && <TransformOverlay transform={snap.transform} editor={editor} />}
+                {snap?.doc && snap.view.grid && (
+                  <GridOverlay
+                    editor={editor}
+                    doc={snap.doc}
+                    spacing={prefs.settings.general.gridSpacing}
+                    subdivisions={prefs.settings.general.gridSubdivisions}
+                  />
+                )}
+                {snap?.doc && (
+                  <GuidesOverlay
+                    editor={editor}
+                    guides={snap.guides}
+                    drag={snap.guideDrag}
+                    shown={snap.view.guides}
+                  />
+                )}
+                {(snap?.selection ||
+                  snap?.marquee ||
+                  snap?.lasso ||
+                  snap?.gradientLine ||
+                  snap?.cloneSource ||
+                  snap?.textBox ||
+                  snap?.shapeOutline) && (
+                  <SelectionOverlay
+                    editor={editor}
+                    // In Quick Mask the red overlay shows the selection instead of the ants.
+                    selection={snap.quickMask ? null : snap.selection}
+                    marquee={snap.marquee}
+                    lasso={snap.lasso}
+                    gradientLine={snap.gradientLine}
+                    cloneSource={snap.cloneSource}
+                    textBox={snap.textBox}
+                    shapeOutline={snap.shapeOutline}
+                  />
+                )}
+                {snap?.textEdit && <TextEditor editor={editor} edit={snap.textEdit} />}
+              </ViewTurn>
             )}
             {snap?.doc && editor && snap.view.rulers && (
               <Rulers
@@ -623,27 +653,6 @@ export function App() {
                 onUnits={(rulerUnits) => void prefs.update({ general: { rulerUnits } })}
               />
             )}
-            {editor &&
-              (snap?.selection ||
-                snap?.marquee ||
-                snap?.lasso ||
-                snap?.gradientLine ||
-                snap?.cloneSource ||
-                snap?.textBox ||
-                snap?.shapeOutline) && (
-                <SelectionOverlay
-                  editor={editor}
-                  // In Quick Mask the red overlay shows the selection instead of the ants.
-                  selection={snap.quickMask ? null : snap.selection}
-                  marquee={snap.marquee}
-                  lasso={snap.lasso}
-                  gradientLine={snap.gradientLine}
-                  cloneSource={snap.cloneSource}
-                  textBox={snap.textBox}
-                  shapeOutline={snap.shapeOutline}
-                />
-              )}
-            {editor && snap?.textEdit && <TextEditor editor={editor} edit={snap.textEdit} />}
             {snap?.doc && editor && (
               <Scrollbars editor={editor} docWidth={snap.doc.width} docHeight={snap.doc.height} />
             )}

@@ -1583,6 +1583,135 @@ describe('Free Transform (FR-TRF-04, T-TRF-01)', () => {
   });
 });
 
+describe('Rotate View (FR-NAV-03)', () => {
+  /** A 40 × 30 gradient on a 100 × 100 canvas at 100 %, the view turned by `radians`. */
+  function render(radians: number, pixelGrid = false, zoom = 1) {
+    const w = 100;
+    const gl = context(w, w);
+    const compositor = new Compositor(gl);
+    const rgba = new Uint8ClampedArray(40 * 30 * 4);
+    for (let y = 0; y < 30; y++)
+      for (let x = 0; x < 40; x++) rgba.set([x * 6, y * 8, 100, 255], (y * 40 + x) * 4);
+    const doc = new Document(40, 30, createRasterLayer('bg', TileGrid.fromRgba(40, 30, rgba)));
+    const viewport = new Viewport();
+    viewport.resize(w, w);
+    viewport.zoom = zoom;
+    viewport.panX = 30;
+    viewport.panY = 35;
+    viewport.rotateTo(radians);
+    compositor.render(
+      doc,
+      viewport,
+      { cssWidth: w, cssHeight: w, width: w, height: w, dpr: 1 },
+      undefined,
+      undefined,
+      { pixelGrid },
+    );
+    const px = new Uint8Array(w * w * 4);
+    gl.readPixels(0, 0, w, w, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const at = (x: number, y: number) => [
+      ...px.subarray(((w - 1 - y) * w + x) * 4, ((w - 1 - y) * w + x) * 4 + 3),
+    ];
+    return { at, viewport, doc };
+  }
+
+  it('a quarter turn shows exactly the turned pixels; the pixels themselves do not change', () => {
+    const { at, viewport, doc } = render(Math.PI / 2);
+    let checked = 0;
+    for (let sy = 0; sy < 100; sy += 3)
+      for (let sx = 0; sx < 100; sx += 3) {
+        const [dx, dy] = viewport.screenToDoc(sx + 0.5, sy + 0.5);
+        if (dx < 0 || dy < 0 || dx >= 40 || dy >= 30) continue;
+        expect(at(sx, sy), `${sx},${sy}`).toEqual([Math.floor(dx) * 6, Math.floor(dy) * 8, 100]);
+        checked++;
+      }
+    expect(checked).toBeGreaterThan(50);
+    expect(doc.raster(doc.layers[0]!.id).tiles.pixel(5, 7)).toEqual([30, 56, 100, 255]);
+  });
+
+  it('an isolated Dissolve group turned a quarter shows the same noise on the same pixels', () => {
+    const size = 120;
+    const { backdrop, source } = gradients(size);
+    const doc = new Document(size, size, [
+      createRasterLayer('bg', TileGrid.fromRgba(size, size, backdrop)),
+      createGroupLayer('g', [createRasterLayer('a', TileGrid.fromRgba(size, size, source))], {
+        passThrough: false,
+        blendMode: 'dissolve',
+        opacity: 0.6,
+      }),
+    ]);
+    const render = (radians: number) => {
+      const gl = context(size, size);
+      const compositor = new Compositor(gl);
+      compositor.targetFormat = new StrokeBuffer(gl, compositor.quad).format;
+      const viewport = new Viewport();
+      viewport.resize(size, size);
+      viewport.rotateTo(radians);
+      compositor.render(doc, viewport, {
+        cssWidth: size,
+        cssHeight: size,
+        width: size,
+        height: size,
+        dpr: 1,
+      });
+      const px = new Uint8Array(size * size * 4);
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const at = (x: number, y: number) => [
+        ...px.subarray(((size - 1 - y) * size + x) * 4, ((size - 1 - y) * size + x) * 4 + 4),
+      ];
+      return { at, viewport };
+    };
+    const upright = render(0);
+    const turned = render(Math.PI / 2);
+    // The CPU reference's Dissolve, from document pixel coordinates (flatten.ts), as a sanity bound.
+    const offCpu = (r: typeof upright) => {
+      let off = 0;
+      let n = 0;
+      for (let sy = 1; sy < size; sy += 4)
+        for (let sx = 2; sx < size; sx += 4) {
+          const [dx, dy] = r.viewport.screenToDoc(sx + 0.5, sy + 0.5);
+          const [cr, cg, cb, ca] = compositePixel(liveLayers(doc.layers), Math.floor(dx), Math.floor(dy));
+          const [r0, g0, b0, a0] = r.at(sx, sy);
+          // Premultiplied, so translucent pixels are not amplified.
+          const pre = (c: number) => (c * ca!) / 255;
+          if (
+            Math.abs(r0! - pre(cr!)) > 4 ||
+            Math.abs(g0! - pre(cg!)) > 4 ||
+            Math.abs(b0! - pre(cb!)) > 4 ||
+            Math.abs(a0! - ca!) > 4
+          )
+            off++;
+          n++;
+        }
+      return off / n;
+    };
+    let compared = 0;
+    for (let sy = 0; sy < size; sy += 3)
+      for (let sx = 0; sx < size; sx += 3) {
+        const [dx, dy] = turned.viewport.screenToDoc(sx + 0.5, sy + 0.5);
+        // Each turned pixel is the upright one at the same document pixel: the noise turned with it.
+        expect(turned.at(sx, sy), `${sx},${sy}`).toEqual(upright.at(Math.floor(dx), Math.floor(dy)));
+        compared++;
+      }
+    expect(compared).toBeGreaterThan(1000);
+    // As close to the CPU as upright (other pixels are sampled, so the share differs a little).
+    expect(Math.abs(offCpu(turned) - offCpu(upright))).toBeLessThan(0.03);
+  });
+
+  it('upright, the view is as before; the pixel grid turns with the pixels', () => {
+    const upright = render(0);
+    expect(upright.at(30 + 5, 35 + 7)).toEqual([30, 56, 100]);
+    // At 800 %, turned 90°: grid lines along the document's pixel edges, interiors untouched.
+    const { at, viewport } = render(Math.PI / 2, true, 8);
+    const [ex, ey] = viewport.docToScreen(2, 1.5); // on the vertical edge x = 2, inside row 1
+    const [ix, iy] = viewport.docToScreen(2.5, 1.5); // the middle of pixel (2, 1)
+    const edge = at(Math.round(ex), Math.round(ey));
+    const inside = at(Math.floor(ix), Math.floor(iy));
+    expect(inside).toEqual([12, 8, 100]);
+    expect(edge[2]).not.toBe(100); // the grey line
+  });
+});
+
 describe('pixel grid (FR-NAV-01)', () => {
   function renderWhite(zoom: number, pixelGrid: boolean): Uint8Array {
     const w = 64;

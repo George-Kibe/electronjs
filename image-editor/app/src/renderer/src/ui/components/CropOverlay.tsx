@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Editor, EditorSnapshot } from '../../engine/editor';
+import { uprightBounds } from '../../engine/render/viewport';
 
 type Props = { crop: NonNullable<EditorSnapshot['crop']>; editor: Editor };
 
@@ -9,7 +10,11 @@ type Props = { crop: NonNullable<EditorSnapshot['crop']>; editor: Editor };
  */
 export function CropOverlay({ crop, editor }: Props) {
   // Subscribes to the view store itself, so panning re-renders only this overlay.
-  const { zoom, panX, panY } = useSyncExternalStore(editor.subscribeView, editor.getView);
+  const view = useSyncExternalStore(editor.subscribeView, editor.getView);
+  const { zoom, panX, panY } = view;
+  // The shade covers all the (possibly turned, FR-NAV-03) view shows.
+  const b = uprightBounds(view);
+  const all = { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0 };
   const { rect } = crop;
   const x = rect.x * zoom + panX;
   const y = rect.y * zoom + panY;
@@ -30,11 +35,11 @@ export function CropOverlay({ crop, editor }: Props) {
     <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full overflow-visible">
       <defs>
         <mask id="crop-cut">
-          <rect width="100%" height="100%" fill="white" />
+          <rect {...all} fill="white" />
           <rect x={x} y={y} width={w} height={h} fill="black" />
         </mask>
       </defs>
-      <rect width="100%" height="100%" fill="rgba(0,0,0,0.55)" mask="url(#crop-cut)" />
+      <rect {...all} fill="rgba(0,0,0,0.55)" mask="url(#crop-cut)" />
       {crop.dragging &&
         [1 / 3, 2 / 3].map((t) => (
           <g key={t} stroke="rgba(255,255,255,0.6)" strokeWidth={1}>

@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { MAX_ZOOM, nextZoomStep, scrollGeometry, Viewport } from './viewport';
+import { MAX_ZOOM, nextZoomStep, scrollGeometry, uprightBounds, Viewport } from './viewport';
 
 describe('Viewport', () => {
   it('round-trips screen and document coordinates', () => {
@@ -53,6 +53,96 @@ describe('Viewport', () => {
     };
     close(clip(0, 0), [-1, 1]);
     close(clip(800, 600), [1, -1]);
+  });
+});
+
+describe('Rotate View (FR-NAV-03)', () => {
+  const close = ([x, y]: readonly number[], [ex, ey]: readonly number[], digits = 6) => {
+    expect(x).toBeCloseTo(ex!, digits);
+    expect(y).toBeCloseTo(ey!, digits);
+  };
+  const turned = (deg: number) => {
+    const v = new Viewport();
+    v.resize(800, 600);
+    v.zoom = 2;
+    v.panX = 100;
+    v.panY = 50;
+    v.rotateTo((deg * Math.PI) / 180);
+    return v;
+  };
+
+  it('turns about the view centre, round-trips, and leaves the upright frame alone', () => {
+    fc.assert(
+      fc.property(fc.double({ min: -720, max: 720, noNaN: true }), (deg) => {
+        const v = turned(deg);
+        close(v.screenToDoc(...v.docToScreen(123.5, 456.25)), [123.5, 456.25]);
+        // The doc point at the centre stays at the centre whatever the angle.
+        close(v.docToScreen(150, 125), [400, 300]);
+        expect(v.rotation).toBeGreaterThan(-Math.PI - 1e-9);
+        expect(v.rotation).toBeLessThanOrEqual(Math.PI);
+      }),
+    );
+    // A quarter turn clockwise: right of the centre on the document is below it on screen.
+    close(turned(90).docToScreen(160, 125), [400, 320]);
+  });
+
+  it('zooms at the cursor and pans along the screen when turned', () => {
+    const v = turned(30);
+    const before = v.screenToDoc(500, 200);
+    v.zoomAt(1.7, 500, 200);
+    close(v.screenToDoc(500, 200), before);
+    const at = v.docToScreen(10, 20);
+    v.panBy(15, -8);
+    close(v.docToScreen(10, 20), [at[0] + 15, at[1] - 8]);
+  });
+
+  it('the screen ↔ document affine and the clip matrix agree with the mapping', () => {
+    const v = turned(-50);
+    const [a, b, c, d, e, f] = v.screenToDocAffine();
+    close([a * 321 + c * 123 + e, b * 321 + d * 123 + f], v.screenToDoc(321, 123));
+    const m = v.docToClip(800, 600);
+    const [sx, sy] = v.docToScreen(70, 40);
+    close(
+      [m[0]! * 70 + m[3]! * 40 + m[6]!, m[1]! * 70 + m[4]! * 40 + m[7]!],
+      [sx / 400 - 1, 1 - sy / 300],
+      5,
+    );
+  });
+
+  it('the visible rectangle and the upright bounds cover the turned view', () => {
+    const v = turned(45);
+    const r = v.visibleDocRect(800, 600);
+    for (const [x, y] of [
+      [0, 0],
+      [800, 0],
+      [0, 600],
+      [800, 600],
+    ] as const) {
+      const [dx, dy] = v.screenToDoc(x, y);
+      expect(dx).toBeGreaterThanOrEqual(r.x0 - 1e-9);
+      expect(dx).toBeLessThanOrEqual(r.x1 + 1e-9);
+      expect(dy).toBeGreaterThanOrEqual(r.y0 - 1e-9);
+      expect(dy).toBeLessThanOrEqual(r.y1 + 1e-9);
+    }
+    expect(uprightBounds({ width: 800, height: 600, rotation: 0 })).toEqual({
+      x0: 0,
+      y0: 0,
+      x1: 800,
+      y1: 600,
+    });
+    const u = uprightBounds({ width: 800, height: 600, rotation: Math.PI / 2 });
+    close([u.x0, u.y0], [100, -100]);
+    close([u.x1, u.y1], [700, 700]);
+  });
+
+  it('fits the turned document; a full turn is no turn', () => {
+    const v = new Viewport();
+    v.resize(1248, 848);
+    v.rotateTo(Math.PI / 2);
+    v.fit(6000, 4000, 1248, 848);
+    expect(v.zoom).toBeCloseTo(800 / 6000); // its 6000 px now run up the screen
+    v.rotateTo(2 * Math.PI);
+    expect(v.rotation).toBe(0);
   });
 });
 

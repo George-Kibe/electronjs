@@ -9,6 +9,7 @@ import {
   transformCursor,
   transformedHandles,
   transformMatrix,
+  turnResizeCursor,
   type Box,
 } from './transform';
 
@@ -206,5 +207,15 @@ describe('Distort keeps the position fields in step (FR-TRF-05)', () => {
       ctrl: true,
     });
     expect(pulled.tx).toBeCloseTo(10, 6); // one corner 40 px right: the middle moves 10 px
+  });
+});
+
+describe('cursors under Rotate View (FR-NAV-03)', () => {
+  it('resize cursors turn with the view', () => {
+    expect(transformCursor(box, NO_TRANSFORM, 'e')).toBe('ew-resize');
+    expect(transformCursor(box, NO_TRANSFORM, 'e', Math.PI / 2)).toBe('ns-resize');
+    expect(turnResizeCursor('ew-resize', Math.PI / 4)).toBe('nwse-resize');
+    expect(turnResizeCursor('nesw-resize', -Math.PI / 2)).toBe('nwse-resize');
+    expect(turnResizeCursor('move', 1)).toBe('move');
   });
 });

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Editor } from '../../engine/editor';
+import { uprightBounds } from '../../engine/render/viewport';
 
 /**
  * View › Grid (FR-NAV-04): gridlines every `spacing` px with fainter subdivisions, over the visible part of
@@ -11,17 +12,17 @@ export function GridOverlay(props: {
   spacing: number;
   subdivisions: number;
 }) {
-  const { zoom, panX, panY, width, height } = useSyncExternalStore(
-    props.editor.subscribeView,
-    props.editor.getView,
-  );
+  const view = useSyncExternalStore(props.editor.subscribeView, props.editor.getView);
+  const { zoom, panX, panY } = view;
+  // What the (possibly turned, FR-NAV-03) view shows of the upright frame.
+  const b = uprightBounds(view);
   const { doc } = props;
   const step = props.spacing / props.subdivisions;
   const show = (s: number) => s * zoom >= 6;
-  const left = Math.max(0, -panX / zoom);
-  const top = Math.max(0, -panY / zoom);
-  const right = Math.min(doc.width, (width - panX) / zoom);
-  const bottom = Math.min(doc.height, (height - panY) / zoom);
+  const left = Math.max(0, (b.x0 - panX) / zoom);
+  const top = Math.max(0, (b.y0 - panY) / zoom);
+  const right = Math.min(doc.width, (b.x1 - panX) / zoom);
+  const bottom = Math.min(doc.height, (b.y1 - panY) / zoom);
   if (right <= left || bottom <= top) return null;
   const lines: Array<{ key: string; d: string; major: boolean }> = [];
   const each = (s: number, from: number, to: number, f: (v: number) => void) => {
@@ -51,7 +52,11 @@ export function GridOverlay(props: {
   add(props.spacing, true);
   if (props.subdivisions > 1) add(step, false);
   return (
-    <svg aria-hidden data-testid="grid" className="pointer-events-none absolute inset-0 h-full w-full">
+    <svg
+      aria-hidden
+      data-testid="grid"
+      className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+    >
       {lines.map((l) => (
         <path
           key={l.key}

@@ -140,6 +140,16 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
 1. The viewport determines the visible tile range at the current zoom level. Below 50 % zoom, the
    compositor uses **mip levels** (per-tile downsampled textures generated lazily) to cap the texture
    bandwidth.
+   *Rotate View (FR-NAV-03, M4 slice 3b):* zoom and pan place the document in an upright frame
+   (u = doc · zoom + pan), and the rotation turns that frame about the view's centre
+   (screen = C + R · (u − C)); with no rotation the mapping is the old one exactly. The turn is folded
+   into `docToClip`, the visible tile range is the bounds of the turned view, and Dissolve's noise and the
+   pixel grid get a screen → document affine with cross terms. Scrollbars, rulers and the Navigator keep
+   working in the upright frame, which the turn leaves alone. The DOM overlays (ants, guides, grid, crop,
+   transform box, text editor) are drawn in it too and turned as one layer with a CSS rotation about the
+   same centre (`ViewTurn`); what spans the whole view (guides, grid lines, the crop shade) spans the turned
+   view's bounds. The pixels never change, and the rotation is not an undo step. Each open document keeps
+   its own rotation; a newly opened one is upright.
 2. It walks the layer tree bottom-up per visible region, rendering into a ping-pong framebuffer pair:
    - Raster/Text/Shape: sample the layer texture → apply the mask → apply opacity → blend-mode shader against the backdrop.
    - Adjustment: a fullscreen pass applying the adjustment (a LUT texture for Levels/Curves/Hue-Sat, uniforms

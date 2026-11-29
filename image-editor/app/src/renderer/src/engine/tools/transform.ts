@@ -308,11 +308,19 @@ const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
 )}") 12 12, crosshair`;
 
 /** The CSS cursor for what a press would grab: resize arrows follow the box's rotation. */
-export function transformCursor(box: Box, p: TransformParams, hit: TransformHit): string {
+export function transformCursor(box: Box, p: TransformParams, hit: TransformHit, viewRotation = 0): string {
   if (hit === 'move') return 'move';
   if (hit === 'rotate') return ROTATE_CURSOR;
   const [hx, hy] = transformedHandles(box, p)[hit];
   const [cx, cy] = centre(box);
-  const octant = Math.round(Math.atan2(hy - cy - p.ty, hx - cx - p.tx) / (Math.PI / 4));
+  const octant = Math.round((Math.atan2(hy - cy - p.ty, hx - cx - p.tx) + viewRotation) / (Math.PI / 4));
   return RESIZE_CURSORS[((octant % 4) + 4) % 4]!;
+}
+
+/** A resize cursor as it points once the view is turned by `radians` (Rotate View, FR-NAV-03). */
+export function turnResizeCursor(cursor: string, radians: number): string {
+  const i = (RESIZE_CURSORS as readonly string[]).indexOf(cursor);
+  if (i < 0 || radians === 0) return cursor;
+  const steps = Math.round(radians / (Math.PI / 4));
+  return RESIZE_CURSORS[(((i + steps) % 4) + 4) % 4]!;
 }
