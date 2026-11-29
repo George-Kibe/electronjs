@@ -442,7 +442,9 @@ export class TreeCommand implements Command {
   }
 
   sizeBytes(): number {
-    return 512 + (this.after?.newTileBytes ?? 0);
+    // The channels a canvas edit replaced are kept for undo: they count too (the new ones are in newTileBytes).
+    const replaced = this.after?.channels && this.before ? channelBytes(this.before.channels) : 0;
+    return 512 + (this.after?.newTileBytes ?? 0) + replaced;
   }
 
   *tileHolders(): Iterable<TileHolder> {
@@ -455,6 +457,8 @@ export class TreeCommand implements Command {
  * Replaces the selection (marquee, lasso, wand, Select All/None/Inverse, Reselect; FR-SEL-01..05). Masks are
  * immutable, so before/after are references. Selection changes are history steps, as in Photoshop.
  */
+const channelBytes = (list: readonly Channel[]) => list.reduce((n, c) => n + c.grid.size * TILE_BYTES, 0);
+
 /**
  * Select › Save Selection / deleting a saved selection (FR-SEL-07): replaces the document's channels, one
  * undo step. Channels are immutable (their tiles are shared), so do/undo just swap the lists.
@@ -479,9 +483,15 @@ export class ChannelsCommand implements Command {
   }
 
   sizeBytes(): number {
-    // The added channel's tiles (a deleted one is still held by the steps before).
-    const old = new Set(this.before ?? []);
-    return 64 + this.after.filter((c) => !old.has(c)).reduce((n, c) => n + c.grid.size * TILE_BYTES, 0);
+    // Every channel this step holds that the other side does not: an added one, and a deleted one kept for
+    // undo (after a reopen, or once the step that made it is gone, this step is its only owner).
+    const before = new Set(this.before ?? []);
+    const after = new Set(this.after);
+    const only = [
+      ...this.after.filter((c) => !before.has(c)),
+      ...(this.before ?? []).filter((c) => !after.has(c)),
+    ];
+    return 64 + channelBytes(only);
   }
 }
 

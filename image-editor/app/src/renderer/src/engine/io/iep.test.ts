@@ -744,6 +744,25 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       expect(partial.readOnlyReason).toMatch(/1 saved selection is missing/);
       const both = open({ 'channels/0/tiles.bin': good, 'channels/1/tiles.bin': good });
       expect(both.readOnlyReason).toBeNull();
+      // Two channels with one id: the second is damage (left out, read-only).
+      const twice = readIep(
+        zip(
+          manifest({
+            document: {
+              width: 256,
+              height: 256,
+              channels: [
+                { id: 'a', name: 'First', tiles: 'channels/0/tiles.bin' },
+                { id: 'a', name: 'Again', tiles: 'channels/1/tiles.bin' },
+              ],
+            },
+          }),
+          { 'layers/0/tiles.bin': oneTile(), 'channels/0/tiles.bin': good, 'channels/1/tiles.bin': good },
+        ),
+        BUDGET,
+      );
+      expect(twice.doc.channels?.map((c) => c.name)).toEqual(['First']);
+      expect(twice.readOnlyReason).toMatch(/1 saved selection is missing/);
       // Garbage or off-canvas tiles count as missing.
       expect(open({ 'channels/0/tiles.bin': new Uint8Array([1, 2]) }).readOnlyReason).toMatch(
         /2 saved selections/,

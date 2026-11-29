@@ -1,4 +1,4 @@
-import { tileRange } from '@shared/iep-schema';
+import { tileRange, MAX_CHANNELS } from '@shared/iep-schema';
 import {
   accumulateDabs,
   applyMaskStroke,
@@ -3124,6 +3124,8 @@ export class Editor {
     if (!doc) return;
     if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
     if (!doc.selection) return this.notice('Make a selection to save first.');
+    if (doc.channels.length >= MAX_CHANNELS)
+      return this.notice(`A document keeps up to ${MAX_CHANNELS} saved selections. Delete one first.`);
     const channel = {
       id: `C${crypto.randomUUID().slice(0, 8)}`,
       name: name.trim().slice(0, 255) || nextChannelName(doc.channels.map((c) => c.name)),

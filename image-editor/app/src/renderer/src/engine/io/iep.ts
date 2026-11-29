@@ -487,8 +487,9 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
   const channelIds = new Set<string>();
   for (const c of manifest.document.channels ?? []) {
     const bin = entries[c.tiles];
+    // A second channel with the same id is damage too: it is left out and the file opens read-only.
     if (!bin || channelIds.has(c.id)) {
-      missingChannels += bin ? 0 : 1;
+      missingChannels++;
       continue;
     }
     try {
@@ -502,9 +503,10 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
     reasons.push(
       `${missingChannels} saved selection${missingChannels === 1 ? ' is' : 's are'} missing from this file.`,
     );
+  // In memory the selection stays one byte a pixel; channels become RGBA grids, like layer masks.
   const selectionBytes =
-    ((selectionIndex?.index.length ?? 0) + channelIndexes.reduce((n, c) => n + c.index.length, 0)) *
-    MASK_TILE_BYTES;
+    (selectionIndex?.index.length ?? 0) * MASK_TILE_BYTES +
+    channelIndexes.reduce((n, c) => n + c.index.length, 0) * TILE_BYTES;
   if (tileCount * TILE_BYTES + selectionBytes > opts.maxTileBytes)
     throw new IepError('This project is too large to open with the current memory budget.');
 

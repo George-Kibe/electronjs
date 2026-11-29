@@ -919,7 +919,11 @@ export function App() {
           channels={snap.channels}
           hasSelection={editor.hasSelection}
           onCancel={() => setSelectDialog(null)}
-          onDelete={(id) => editor.deleteChannel(id)}
+          onDelete={(id) => {
+            editor.deleteChannel(id);
+            // The last one gone: the dialog closes (and does not come back on undo).
+            if (snap.channels.length <= 1) setSelectDialog(null);
+          }}
           onApply={(id, op, invert) => {
             setSelectDialog(null);
             editor.loadSelection(id, op, invert);
