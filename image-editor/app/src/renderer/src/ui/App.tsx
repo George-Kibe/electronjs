@@ -74,6 +74,7 @@ import { useUpdates } from './useUpdates';
 import { useModels } from './useModels';
 import { useAi } from './useAi';
 import { AiModelDialog } from './components/AiModelDialog';
+import { FadeDialog } from './components/FadeDialog';
 import { useWorkspace } from './useWorkspace';
 import { applyPreset, toggleVisible } from './workspace';
 import { useSwatches } from './useSwatches';
@@ -375,6 +376,8 @@ export function App() {
           'edit.undo': () => editor?.undo(),
           'edit.freeTransform': () => editor?.beginTransform(),
           'edit.flipHorizontal': () => editor?.transformStep('flipHorizontal'),
+          'edit.transformDistort': () => editor?.transformMode('distort'),
+          'edit.transformPerspective': () => editor?.transformMode('perspective'),
           'edit.flipVertical': () => editor?.transformStep('flipVertical'),
           'edit.rotate180': () => editor?.transformStep('rotate180'),
           'edit.rotate90cw': () => editor?.transformStep('rotate90cw'),
@@ -427,6 +430,7 @@ export function App() {
           'select.reselect': () => editor?.reselect(),
           'select.inverse': () => editor?.invertSelection(),
           'edit.clear': () => editor?.clearSelection(),
+          'edit.fade': () => editor?.beginFade(),
           'image.cropToSelection': () => editor?.cropToSelection(),
           'image.trim': () => setImageDialog('trim'),
           'image.revealAll': () => editor?.revealAll(),
@@ -824,6 +828,14 @@ export function App() {
         />
       )}
       <AiModelDialog ai={ai} models={models} />
+      {snap?.fading && editor && (
+        <FadeDialog
+          fading={snap.fading}
+          onChange={(opacity, mode) => editor.setFade(opacity, mode)}
+          onApply={() => void editor.commitFade()}
+          onCancel={() => editor.cancelFade()}
+        />
+      )}
       {snap?.styling && editor && (
         <LayerStyleDialog
           styling={snap.styling}

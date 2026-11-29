@@ -367,6 +367,11 @@ function TransformOptions({
   ];
   return (
     <>
+      {p.corners && (
+        <span className="text-ui-muted" title="Distort / Perspective (FR-TRF-05): drag the corners">
+          Distorted
+        </span>
+      )}
       {fields.map(([label, name, value, unit, set]) => (
         <label key={name} className="flex items-center gap-1" title={name}>
           <span className="text-ui-muted">{label}</span>
@@ -375,6 +380,8 @@ function TransformOptions({
             aria-label={name}
             step={unit === 'px' ? 1 : 0.1}
             value={value}
+            // Once the corners are free only the position still means something.
+            disabled={Boolean(p.corners) && unit !== 'px'}
             onChange={(e) => {
               const v = Number(e.target.value);
               if (e.target.value !== '' && Number.isFinite(v)) set(v);
@@ -389,10 +396,18 @@ function TransformOptions({
           <span className="text-ui-muted">{unit}</span>
         </label>
       ))}
-      <Button title="Flip horizontally" onClick={() => onTransform.params({ sx: -p.sx })}>
+      <Button
+        disabled={Boolean(p.corners)}
+        title="Flip horizontally"
+        onClick={() => onTransform.params({ sx: -p.sx })}
+      >
         ⇋ Flip H
       </Button>
-      <Button title="Flip vertically" onClick={() => onTransform.params({ sy: -p.sy })}>
+      <Button
+        disabled={Boolean(p.corners)}
+        title="Flip vertically"
+        onClick={() => onTransform.params({ sy: -p.sy })}
+      >
         ⇵ Flip V
       </Button>
       <Button className="ml-auto" title="Cancel the transform (Esc)" onClick={onTransform.cancel}>
@@ -1003,7 +1018,13 @@ export function OptionsBar({
         aria-label="Tool options"
         className="bg-ui-panel border-ui-border flex h-9 items-center gap-3 overflow-x-auto border-b px-3 whitespace-nowrap [scrollbar-width:thin]"
       >
-        <span className="font-semibold">Free Transform</span>
+        <span className="font-semibold">
+          {transform.mode === 'perspective'
+            ? 'Perspective'
+            : transform.mode === 'distort'
+              ? 'Distort'
+              : 'Free Transform'}
+        </span>
         <TransformOptions transform={transform} onTransform={onTransform} />
       </div>
     );

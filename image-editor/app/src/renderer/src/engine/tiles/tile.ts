@@ -70,6 +70,13 @@ export class TileGrid {
     return this.tiles.entries();
   }
 
+  /** Another grid with the same tiles (tiles are immutable, so this costs references only). */
+  copy(): TileGrid {
+    const g = new TileGrid();
+    for (const [k, t] of this.tiles) g.tiles.set(k, t);
+    return g;
+  }
+
   get size(): number {
     return this.tiles.size;
   }

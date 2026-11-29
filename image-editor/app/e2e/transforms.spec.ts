@@ -190,6 +190,54 @@ test(`[${target}] Free Transform: rotate by number, drag to move, cancel, apply,
   await close();
 });
 
+test(`[${target}] Distort and Perspective: drag the corners, apply as one step (FR-TRF-05)`, async () => {
+  const { app, win, close } = await launch();
+  await newDocument(win, 300, 200);
+  const at = await docToPage(win, 300, 200);
+  await win.getByRole('button', { name: 'New layer', exact: true }).click();
+  const options = win.getByRole('toolbar', { name: 'Tool options' });
+  await options.getByRole('slider', { name: 'Size' }).fill('40');
+  await paintLine(win, at(60, 80), at(140, 80)); // a bar about (40, 60)–(160, 100) with round ends
+  await black(win, at(140, 80));
+  const handle = async (k: string): Promise<[number, number]> => {
+    const b = (await win.getByTestId('transform-box').locator(`[data-handle="${k}"]`).boundingBox())!;
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const drag = async (from: [number, number], to: [number, number]) => {
+    await win.mouse.move(...from);
+    await win.mouse.down();
+    await win.mouse.move(...to, { steps: 10 });
+    await win.mouse.up();
+  };
+
+  // Distort: the bottom-right corner alone goes to (260, 180); the bar's right end follows it.
+  await menu(app, ['Edit', 'Transform', 'Distort']);
+  await expect(options).toContainText('Distort');
+  await drag(await handle('se'), at(260, 180));
+  await expect(options).toContainText('Distorted');
+  await black(win, at(167, 133)); // where the right end's lower part went (white before)
+  await win.keyboard.press('Enter');
+  await expect(history(win)).toContainText('Distort', { timeout: 30_000 });
+  await expect(win.getByTestId('transform-box')).toHaveCount(0);
+  await black(win, at(167, 133));
+  await black(win, at(126, 91));
+  await win.keyboard.press('ControlOrMeta+z');
+  await white(win, at(167, 133));
+  await black(win, at(140, 80));
+
+  // Perspective: the bottom-right corner down 30 px takes the top-right one up 30 px.
+  await menu(app, ['Edit', 'Transform', 'Perspective']);
+  await expect(options).toContainText('Perspective');
+  const se = await handle('se');
+  await drag(se, [se[0], se[1] + 30]); // at 100 %, one document pixel is one CSS pixel
+  await win.keyboard.press('Enter');
+  await expect(history(win)).toContainText('Perspective', { timeout: 30_000 });
+  await black(win, at(120, 110)); // the right end, taller: below and above where the bar was
+  await black(win, at(120, 50));
+  await white(win, at(40, 110)); // the left end stays as it was
+  await close();
+});
+
 test(`[${target}] Image › Trim and Reveal All (FR-TRF-06)`, async () => {
   const { app, win, close } = await launch();
   await newDocument(win, 300, 200);

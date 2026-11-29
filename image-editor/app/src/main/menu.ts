@@ -85,6 +85,7 @@ export function menuTemplate(
       submenu: [
         cmd('Undo', 'edit.undo', 'CmdOrCtrl+Z'),
         cmd('Redo', 'edit.redo', 'CmdOrCtrl+Shift+Z'),
+        cmd('Fade…', 'edit.fade', 'CmdOrCtrl+Shift+F'),
         { type: 'separator' },
         // Text fields in dialogs need the native clipboard roles.
         // Native roles: text fields keep working, and on the canvas the renderer handles the DOM
@@ -100,6 +101,9 @@ export function menuTemplate(
         {
           label: 'Transform',
           submenu: [
+            cmd('Distort', 'edit.transformDistort'),
+            cmd('Perspective', 'edit.transformPerspective'),
+            { type: 'separator' },
             cmd('Rotate 180°', 'edit.rotate180'),
             cmd('Rotate 90° Clockwise', 'edit.rotate90cw'),
             cmd('Rotate 90° Counter Clockwise', 'edit.rotate90ccw'),
