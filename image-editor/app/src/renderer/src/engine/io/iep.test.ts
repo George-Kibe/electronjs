@@ -672,6 +672,90 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
     });
   });
 
+  describe('saved selections as channels (FR-SEL-07, docs/05 §2)', () => {
+    const channelOf = (doc: Document, name: string, mask: Mask) => {
+      const grid = new TileGrid();
+      for (const [key, t] of mask.entries()) {
+        const rgba = new Uint8ClampedArray(TILE_BYTES);
+        for (let i = 0; i < t.data.length; i++) rgba[i * 4 + 3] = t.data[i]!;
+        grid.set(key, createTile(rgba));
+      }
+      return { id: `C-${name}`, name, grid };
+    };
+    const alpha = (grid: TileGrid, x: number, y: number) => grid.pixel(x, y)[3];
+
+    it('round-trips named channels exactly, one-channel tiles at index paths', () => {
+      const doc = sampleDoc();
+      const soft = ellipseMask({ x0: 10.5, y0: 15.5, x1: 200, y1: 150 }, doc.width, doc.height);
+      doc.channels = [
+        channelOf(doc, 'Alpha 1', soft),
+        channelOf(
+          doc,
+          'Sky “ü” 🎨',
+          rectMask({ x0: 0, y0: 0, x1: doc.width, y1: 40 }, doc.width, doc.height),
+        ),
+      ];
+      const { doc: back, readOnlyReason } = roundTrip(doc);
+      expect(readOnlyReason).toBeNull();
+      expect(back.channels.map((c) => [c.id, c.name])).toEqual([
+        ['C-Alpha 1', 'Alpha 1'],
+        ['C-Sky “ü” 🎨', 'Sky “ü” 🎨'],
+      ]);
+      for (const [x, y] of [
+        [100, 80],
+        [12, 20],
+        [150, 30],
+        [299, 199],
+      ] as const)
+        expect(alpha(back.channels[0]!.grid, x, y), `${x},${y}`).toBe(soft.value(x, y));
+      expect(alpha(back.channels[1]!.grid, 5, 39)).toBe(255);
+      expect(alpha(back.channels[1]!.grid, 5, 41)).toBe(0);
+      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      expect(files['channels/1/tiles.bin']![6]).toBe(1); // one channel, named by index
+      const manifest = JSON.parse(strFromU8(files['manifest.json']!));
+      expect(manifest.document.channels[1]).toEqual({
+        id: 'C-Sky “ü” 🎨',
+        name: 'Sky “ü” 🎨',
+        tiles: 'channels/1/tiles.bin',
+      });
+    });
+
+    it('a channel missing from the file (re-saved by an older version) opens read-only without it', () => {
+      const good = encodeTiles([['0,0', new Uint8Array(256 * 256).fill(255)]], 1);
+      const open = (extra: Record<string, Uint8Array>) =>
+        readIep(
+          zip(
+            manifest({
+              document: {
+                width: 256,
+                height: 256,
+                channels: [
+                  { id: 'a', name: 'Kept', tiles: 'channels/0/tiles.bin' },
+                  { id: 'b', name: 'Gone', tiles: 'channels/1/tiles.bin' },
+                ],
+              },
+            }),
+            { 'layers/0/tiles.bin': oneTile(), ...extra },
+          ),
+          BUDGET,
+        );
+      const partial = open({ 'channels/0/tiles.bin': good });
+      expect(partial.doc.channels?.map((c) => c.name)).toEqual(['Kept']);
+      expect(partial.readOnlyReason).toMatch(/1 saved selection is missing/);
+      const both = open({ 'channels/0/tiles.bin': good, 'channels/1/tiles.bin': good });
+      expect(both.readOnlyReason).toBeNull();
+      // Garbage or off-canvas tiles count as missing.
+      expect(open({ 'channels/0/tiles.bin': new Uint8Array([1, 2]) }).readOnlyReason).toMatch(
+        /2 saved selections/,
+      );
+      // A file without channels stays as it was, and a stale reference is never written back.
+      const doc = sampleDoc();
+      doc.meta.extra = { document: { channels: [{ id: 'x', name: 'x', tiles: 'channels/0/tiles.bin' }] } };
+      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      expect(JSON.parse(strFromU8(files['manifest.json']!)).document.channels).toBeUndefined();
+    });
+  });
+
   describe('layer masks (FR-LAY-04, docs/05 §2.1)', () => {
     const masked = () => {
       const doc = sampleDoc();

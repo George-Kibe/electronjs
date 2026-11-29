@@ -522,7 +522,12 @@ codec-host (batch) and the `.iep` format (selection channels).
         panel, and docks again with ⇥ or by dropping its header on the dock, before the panel under the
         pointer. Its place is saved with the workspace (`PanelState.float`) and kept inside the window
         when it shrinks; a preset docks everything. E2E green on 3 OSes (run 46303472179).
-- [ ] Slice 5 ⚑ — selections saved as channels in the document (FR-SEL-07): a new `.iep` entry.
+- [ ] Slice 5 ⚑ — selections saved as channels in the document (FR-SEL-07): a new `.iep` entry. As
+      built: Select › Save Selection… (named Alpha 1, Alpha 2, …) and Load Selection… (New, Add, Subtract,
+      Intersect, Invert; Delete) with `ChannelsCommand` as one undo step each. `Document.channels` holds
+      RGBA coverage grids that every canvas edit transforms like layer masks (`#channel:<id>` in the
+      geometry paths and pixel jobs). In `.iep`, `document.channels` lists them with one-channel tiles at
+      `channels/<n>/tiles.bin`; a missing one opens the file read-only (docs/05 §2.1).
 - [ ] Slice 6 ⚑ — batch background removal (FR-BAT-05) and the offline installer variant with the models
       bundled (Q3).
 

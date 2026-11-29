@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { History } from '../history/history';
 import { TileGrid } from '../tiles/tile';
-import { SetSelectionCommand } from './commands';
+import { ChannelsCommand, SetSelectionCommand } from './commands';
 import { createRasterLayer, Document } from './document';
 import { cropDocument, rotateCanvas } from './geometry';
 import { ellipseMask, Mask, rectMask } from './selection';
@@ -65,5 +65,23 @@ describe('canvas changes drop the selection', () => {
     expect(d.selection).toBeNull();
     history.undo();
     expect(d.selection).toBe(sel);
+  });
+});
+
+describe('ChannelsCommand (FR-SEL-07)', () => {
+  it('adds and removes saved selections as single undo steps', () => {
+    const d = new Document(64, 64, createRasterLayer('bg', TileGrid.filled(64, 64, [255, 255, 255, 255])));
+    const history = new History(d);
+    const a = { id: 'A', name: 'Alpha 1', grid: TileGrid.filled(64, 64, [0, 0, 0, 255]) };
+    history.execute(new ChannelsCommand('Save Selection', [a]));
+    expect(d.channels).toEqual([a]);
+    history.execute(new ChannelsCommand('Delete Channel', []));
+    expect(d.channels).toEqual([]);
+    history.undo();
+    expect(d.channels).toEqual([a]);
+    history.undo();
+    expect(d.channels).toEqual([]);
+    history.redo();
+    expect(d.channels[0]).toBe(a);
   });
 });

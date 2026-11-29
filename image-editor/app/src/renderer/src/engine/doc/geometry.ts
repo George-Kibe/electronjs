@@ -74,11 +74,21 @@ function transformRasters(
             : { ...rasterize(l), tiles, mask };
         return { ...l, tiles, mask };
       });
+    const root = visit(cloneTree(d.layers));
+    // Saved selections (FR-SEL-07) follow the canvas like layer masks, under `#channel:<id>`, and keep
+    // only what is on the new canvas.
+    const channels = d.channels.map((c) => {
+      const moved = transform(createRasterLayer(c.name, c.grid, { id: `#channel:${c.id}` }), range, old);
+      const grid = clipGrid(moved, geometry.width, geometry.height);
+      newTileBytes += grid.size * TILE_BYTES;
+      return { ...c, grid };
+    });
     return {
-      root: visit(cloneTree(d.layers)),
+      root,
       activeLayerId: d.activeLayerId,
       newTileBytes,
       canvas: geometry,
+      ...(d.channels.length ? { channels } : {}),
     };
   });
 }

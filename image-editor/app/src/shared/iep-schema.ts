@@ -357,6 +357,11 @@ export const DocumentEntry = z.looseObject({
   exif: EntryPath.optional(),
   /** The saved selection (docs/05 §2): one-channel tiles. Optional; a missing or damaged entry is ignored. */
   selection: EntryPath.optional(),
+  /** Saved selections (FR-SEL-07, docs/05 §2): named, one-channel tiles each. Optional. */
+  channels: z
+    .array(z.object({ id: z.string().min(1).max(128), name: z.string().max(255), tiles: EntryPath }))
+    .max(100)
+    .optional(),
 });
 export type DocumentEntry = z.infer<typeof DocumentEntry>;
 
