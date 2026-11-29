@@ -476,7 +476,7 @@ codec-host (batch) and the `.iep` format (selection channels).
         in CI. NFR-PERF-06 on a 12 MP photo on the development laptop: IS-Net 2.4–2.5 s on WebGPU (4.3 s
         the first time, which loads the model) and 5.1–6.2 s on WebAssembly; U²-Net small 1.6–2.5 s and
         2.3 s. The WebAssembly file adds 28.7 MB to the app. E2E green on 3 OSes (run 46258726190).
-- [ ] Slice 2 ⚑ — batch processing (FR-BAT-01..04), T-BAT-01: the batch window and action chain, a batch
+- [x] Slice 2 ⚑ — batch processing (FR-BAT-01..04), T-BAT-01: the batch window and action chain, a batch
       job in codec-host, progress, cancel, the report, presets, concurrency. As built: File › Automate ›
       Batch… opens the Batch window (the same page with `?window=batch`, the same security baseline; one
       at a time, and closing it stops its run). 1. Inputs from main's dialogs (images, or a folder,
@@ -492,7 +492,7 @@ codec-host (batch) and the `.iep` format (selection channels).
       a link. Per-file status, a summary and Copy Report; presets (actions without watermark images, the
       output settings) in `<userData>/batch-presets.json`. T-BAT-01 (50 images with a corrupt one → 49
       outputs and one error; cancel leaves nothing partial) and FR-BAT-04 (≥ 80 % of plain sharp on 4.3 MP
-      photos) run against real sharp; E2E drives the window.
+      photos) run against real sharp; E2E drives the window. E2E green on 3 OSes (run 46261044732).
 - [ ] Slice 3 — Fade the last filter (FR-FLT-02), Rotate View (R, FR-NAV-03), Distort and Perspective
       (FR-TRF-05).
 - [ ] Slice 4 — custom keyboard shortcuts (FR-GEN-03), floating panels.
