@@ -28,6 +28,8 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (fami
   const [draft, setDraft] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [fonts, setFonts] = useState<string[]>(SUGGESTIONS);
+  // The installed fonts arrive after the list opens; until then it shows the suggestions (aria-busy).
+  const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
   const text = draft ?? value;
@@ -41,7 +43,11 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (fami
   };
   const load = () => {
     setOpen(true);
-    void installedFonts().then((list) => list?.length && setFonts(list));
+    setLoading(true);
+    void installedFonts().then((list) => {
+      if (list?.length) setFonts(list);
+      setLoading(false);
+    });
   };
   return (
     <span className="relative flex items-center gap-1">
@@ -78,6 +84,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (fami
           id={listId}
           role="listbox"
           aria-label="Fonts"
+          aria-busy={loading}
           className="bg-ui-panel border-ui-border absolute top-full left-8 z-50 max-h-72 w-60 overflow-y-auto rounded border shadow-lg"
         >
           {matches.map((f, i) => (

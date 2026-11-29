@@ -67,6 +67,9 @@ All notable changes to ImageEditor are documented here. The format follows
 - Edit › Transform › Distort and Perspective: drag a corner of the transform box anywhere (Distort), or
   drag a corner and its neighbour moves the opposite way (Perspective). In Free Transform, Ctrl-drag a
   corner to distort and Ctrl+Alt+Shift-drag to add perspective. The preview shows it live; Enter applies.
+- Rotate View (R, with the Hand tool): drag to turn the canvas about its centre (Shift for 15° steps), or
+  type the angle in the options bar; Reset View or Esc puts it upright. Only the view turns: the pixels
+  stay as they are, and you can paint, select and transform while it is turned.
 - Batch (File › Automate › Batch…): resize, convert, rotate, flip, auto-orient, strip metadata and
   watermark (text or image) many images at once, from files or whole folders, into a folder you choose,
   named by a pattern. Each image's progress is shown, one broken file doesn't stop the rest, Cancel

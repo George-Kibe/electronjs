@@ -504,7 +504,11 @@ codec-host (batch) and the `.iep` format (selection channels).
         with the kernel widened by the local scale. The history names the step Distort or Perspective.
         E2E green on 3 OSes (run 46287426830).
   - [ ] 3b Rotate View (R): the viewport gains an angle, and every overlay and pointer mapping goes through
-        it.
+        it. As built: the R tool (grouped with the Hand) turns the view by dragging about its centre (Shift:
+        15° steps) or by the angle in the options bar; Reset View or Esc puts it upright. The viewport turns
+        its upright frame about the view's centre, so with no rotation the mapping is exactly the old one and
+        scrollbars, rulers and the Navigator are unchanged; the overlays turn as one CSS layer (docs/02
+        §5.2). Resize cursors turn with the view. Each document keeps its own rotation.
 - [ ] Slice 4 — custom keyboard shortcuts (FR-GEN-03), floating panels.
 - [ ] Slice 5 ⚑ — selections saved as channels in the document (FR-SEL-07): a new `.iep` entry.
 - [ ] Slice 6 ⚑ — batch background removal (FR-BAT-05) and the offline installer variant with the models
