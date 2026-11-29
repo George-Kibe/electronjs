@@ -61,6 +61,10 @@ All notable changes to ImageEditor are documented here. The format follows
 - View › Grid (Ctrl+') shows a grid that things snap to. The Navigator panel (Window › Navigator) shows
   the whole image with the part in view outlined; click or drag in it to move around, and use its slider
   to zoom.
+- Batch (File › Automate › Batch…): resize, convert, rotate, flip, auto-orient, strip metadata and
+  watermark (text or image) many images at once, from files or whole folders, into a folder you choose,
+  named by a pattern. Each image's progress is shown, one broken file doesn't stop the rest, Cancel
+  leaves no half-written files, and a report can be copied. Save the settings as presets.
 - Layer › Remove Background hides the background of a layer with a layer mask you can paint on, and
   Select › Subject selects the main subject. Both run on your computer: no image ever leaves it. The first
   time, you choose a model to download once (IS-Net, 179 MB, best edges; or U²-Net small, 4.6 MB, fast).

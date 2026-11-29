@@ -122,6 +122,7 @@ test(`[${target}] runs cross-origin isolated with the security baseline`, async 
     process: 'undefined',
     apiKeys: [
       'app',
+      'batch',
       'codec',
       'crash',
       'dialog',

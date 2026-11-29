@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BatchPreset, BatchRef, BatchSpec, type BatchProgress } from './batch';
 import { ModelId, ModelStatus } from './models';
 import { ExportFormat } from './export-options';
 import type { MenuCommandId } from './menu';
@@ -132,6 +133,21 @@ export const ipcContract = {
   'models.remove': { request: z.object({ id: ModelId }), response: z.void() },
   /** The installed model file, for the renderer's AI worker. */
   'models.read': { request: z.object({ id: ModelId }), response: Bytes },
+  /**
+   * Batch processing (FR-BAT-01..03, docs/02 §7.3): main's dialogs register inputs, the output folder and
+   * watermark images and return ids; `batch.run` plans names and runs the chain in codec-host, with
+   * progress as 'batch.progress' events to the window that started it.
+   */
+  'batch.openWindow': { request: z.void(), response: z.void() },
+  'batch.addFiles': { request: z.void(), response: z.array(BatchRef) },
+  'batch.addFolder': { request: z.object({ recursive: z.boolean() }), response: z.array(BatchRef) },
+  'batch.chooseFolder': { request: z.void(), response: BatchRef.nullable() },
+  'batch.chooseWatermark': { request: z.void(), response: BatchRef.nullable() },
+  'batch.run': { request: BatchSpec, response: z.object({ batchId: z.string() }) },
+  'batch.cancel': { request: z.object({ batchId: z.string().uuid() }), response: z.void() },
+  'batch.presets': { request: z.void(), response: z.array(BatchPreset) },
+  'batch.savePreset': { request: BatchPreset, response: z.void() },
+  'batch.removePreset': { request: z.object({ id: z.string().uuid() }), response: z.void() },
   /** An uncaught renderer error for an opt-in crash report (FR-GEN-07); dropped when reports are off. */
   'crash.report': { request: CrashReportInput, response: z.void() },
 } as const;
@@ -157,6 +173,8 @@ export interface ImageEditorEvents {
   onUpdateStatus(cb: (status: UpdateStatus) => void): () => void;
   /** An AI model's download progressed or ended, or it was removed (FR-AI-04). */
   onModelStatus(cb: (status: ModelStatus) => void): () => void;
+  /** A batch run started from this window progressed or finished (FR-BAT-02). */
+  onBatchProgress(cb: (progress: BatchProgress) => void): () => void;
 }
 
 /** Unwrapped API used by renderer code (renderer/src/lib/api.ts). */
@@ -207,6 +225,18 @@ export interface ImageEditorApi {
     install(): Promise<void>;
   };
   crash: { report(report: CrashReportInput): Promise<void> };
+  batch: {
+    openWindow(): Promise<void>;
+    addFiles(): Promise<BatchRef[]>;
+    addFolder(recursive: boolean): Promise<BatchRef[]>;
+    chooseFolder(): Promise<BatchRef | null>;
+    chooseWatermark(): Promise<BatchRef | null>;
+    run(spec: BatchSpec): Promise<{ batchId: string }>;
+    cancel(batchId: string): Promise<void>;
+    presets(): Promise<BatchPreset[]>;
+    savePreset(preset: BatchPreset): Promise<void>;
+    removePreset(id: string): Promise<void>;
+  };
   models: {
     status(): Promise<ModelStatus[]>;
     download(id: ModelId): Promise<void>;

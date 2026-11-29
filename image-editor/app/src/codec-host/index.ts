@@ -4,6 +4,7 @@ import type { CodecJob, CodecToRenderer, EncodeReply, RendererToCodec } from '@s
 import { ExportOptions } from '@shared/export-options';
 import { CodecError, decodeToRgba, toCodecError } from './decode';
 import { encodeRgba } from './encode';
+import { runBatch } from './batch';
 
 /**
  * Codec host utilityProcess (ADR-0008). Parses untrusted image bytes away from main and the renderer, and
@@ -86,10 +87,32 @@ function encode(port: MessagePortMain): void {
   port.start();
 }
 
+/** A batch run: events go back over the port until `finished`; `{ type: 'cancel' }` on it stops it. */
+function batch(job: Extract<CodecJob, { type: 'batch' }>, port: MessagePortMain): void {
+  let cancelled = false;
+  port.on('message', (event) => {
+    if ((event.data as { type?: string })?.type === 'cancel') cancelled = true;
+  });
+  port.start();
+  runBatch(
+    job.run,
+    (e) => port.postMessage(e),
+    () => cancelled,
+  )
+    .catch((err: unknown) => {
+      console.error('[codec-host] batch failed', err);
+      port.postMessage({
+        finished: { done: 0, failed: job.run.items.length, skipped: 0, cancelled: 0, ms: 0 },
+      });
+    })
+    .finally(() => port.close());
+}
+
 process.parentPort.on('message', (event) => {
   const job = event.data as CodecJob;
   const port = event.ports[0];
   if (!port) return;
   if (job?.type === 'decode') void decode(job, port);
   else if (job?.type === 'encode') encode(port);
+  else if (job?.type === 'batch') batch(job, port);
 });

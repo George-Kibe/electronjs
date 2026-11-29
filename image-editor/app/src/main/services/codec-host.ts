@@ -2,6 +2,7 @@ import { MessageChannelMain, utilityProcess, type UtilityProcess, type WebConten
 import { randomUUID } from 'node:crypto';
 import { MAX_INPUT_PIXELS } from '@shared/constants';
 import type { CodecJob } from '@shared/codec-protocol';
+import type { BatchEvent, BatchRun } from '@shared/batch';
 
 /**
  * Owns the codec utilityProcess (docs/02 §2). Started lazily and restarted after a crash, so a malformed
@@ -44,6 +45,48 @@ export class CodecHost {
     this.process().postMessage(job, [port1]);
     target.postMessage('codec.port', { requestId }, [port2]);
     return requestId;
+  }
+
+  /**
+   * Runs a batch (FR-BAT-01..04): main keeps the port's other end, so events come here (and through
+   * `onEvent`, to the Batch window) and cancel goes back on it. If codec-host dies mid-run, the files not
+   * finished are reported failed.
+   */
+  batch(run: BatchRun, onEvent: (e: BatchEvent) => void): { cancel(): void; done: Promise<void> } {
+    const { port1, port2 } = new MessageChannelMain();
+    const child = this.process();
+    const reported = new Set<number>();
+    const counts = { done: 0, failed: 0, skipped: 0, cancelled: 0 };
+    let finished = false;
+    const done = new Promise<void>((resolve) => {
+      const finish = (e: BatchEvent) => {
+        if (finished) return;
+        finished = true;
+        child.off('exit', onExit);
+        port2.close();
+        onEvent(e);
+        resolve();
+      };
+      const onExit = () => {
+        const lost = run.items.filter((i) => !reported.has(i.index));
+        for (const i of lost)
+          onEvent({ index: i.index, status: 'failed', message: 'The image codec stopped.' });
+        finish({ finished: { ...counts, failed: counts.failed + lost.length, ms: 0 } });
+      };
+      child.once('exit', onExit);
+      port2.on('message', (event) => {
+        const e = event.data as BatchEvent;
+        if ('finished' in e) return finish(e);
+        if (e.status === 'done' || e.status === 'failed' || e.status === 'cancelled') {
+          reported.add(e.index);
+          counts[e.status]++;
+        }
+        onEvent(e);
+      });
+      port2.start();
+    });
+    child.postMessage({ type: 'batch', requestId: run.batchId, run } satisfies CodecJob, [port1]);
+    return { cancel: () => !finished && port2.postMessage({ type: 'cancel' }), done };
   }
 
   stop(): void {

@@ -366,7 +366,11 @@ sequenceDiagram
 ### 7.3 Batch
 
 A separate **Batch window** (its own renderer) builds a pipeline spec. Main hands it to codec-host, which
-runs sharp pipelines with a concurrency of `min(cores − 1, 4)` and streams progress events back. The AI
+runs sharp pipelines with a concurrency of `min(cores − 1, 4)` and streams progress events back.
+*As built (M4 slice 2):* `main/services/batch.ts` (refs, folder walk, name plan, presets) and
+`codec-host/batch.ts` (the chain, one sharp pipeline per file where sharp's fixed operation order allows,
+the export encoder, `.part` then rename), over a MessagePort that main keeps (`CodecHost.batch`); if
+codec-host dies mid-run, the files not finished are reported failed. The AI
 batch step (background removal) runs in the Batch window's AI worker, per image, between the decode and
 encode steps.
 

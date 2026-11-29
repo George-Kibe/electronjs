@@ -23,6 +23,7 @@ import { logger } from './services/logger';
 import { RecentFiles } from './services/recent-files';
 import { RecoveryStore } from './services/recovery';
 import { fileFetch, ModelStore } from './services/models';
+import { BatchService } from './services/batch';
 import { SettingsStore } from './services/settings-store';
 import { UpdateService } from './services/updater';
 
@@ -256,6 +257,38 @@ if (!app.requestSingleInstanceLock()) {
       },
     });
 
+    // Batch runs (FR-BAT-01..03) in codec-host; presets in userData. Names that differ only in case collide
+    // on Windows' and macOS's default file systems.
+    const batch = new BatchService({
+      codec,
+      presetsPath: join(app.getPath('userData'), 'batch-presets.json'),
+      writeAtomic,
+      caseInsensitive: process.platform !== 'linux',
+    });
+    let batchWindow: BrowserWindow | null = null;
+    const openBatchWindow = () => {
+      if (batchWindow && !batchWindow.isDestroyed()) return void batchWindow.focus();
+      const win = new BrowserWindow({
+        width: 960,
+        height: 720,
+        minWidth: 640,
+        minHeight: 480,
+        title: `Batch — ${PRODUCT_NAME}`,
+        backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1f22' : '#f3f3f4',
+        show: false,
+        webPreferences: secureWebPreferences(join(import.meta.dirname, '../preload/index.cjs')),
+      });
+      batchWindow = win;
+      win.once('ready-to-show', () => win.show());
+      win.webContents.on('did-finish-load', () => applyAppearance(settings.get(), [win]));
+      // Closing the window stops its run (what finished stays; nothing partial is left).
+      win.on('closed', () => {
+        batch.cancelAll();
+        batchWindow = null;
+      });
+      void win.loadURL(isDev ? `${devServerUrl!}?window=batch` : `${APP_ORIGIN}/index.html?window=batch`);
+    };
+
     registerIpc(
       ipcMain,
       createHandlers({
@@ -300,6 +333,8 @@ if (!app.requestSingleInstanceLock()) {
         updates,
         crash,
         models,
+        batch,
+        openBatchWindow,
       }),
       makeSenderCheck(() => (isDev ? devServerUrl! : APP_ORIGIN)),
       (channel, err) => logger.error(`IPC ${channel} failed`, err),
