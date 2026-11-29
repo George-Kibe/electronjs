@@ -26,7 +26,7 @@ import { Editor } from '../editor';
 import { Viewport } from '../render/viewport';
 import { createTile, TILE_SIZE, TileGrid } from '../tiles/tile';
 import { tileRange } from '@shared/iep-schema';
-import { affineGrid, sourceOver, type Affine } from '../ops/affine';
+import { affineGrid, homographyFromQuads, sourceOver, type Transform2D } from '../ops/affine';
 import { floatingPreview, liftedId, splitBySelection } from '../doc/float';
 import { contentBounds } from '../ops/canvas';
 import { Compositor, type TransformPreview } from './compositor';
@@ -771,6 +771,90 @@ describe('Image › Adjustments: destructive, previewed (FR-ADJ-01)', () => {
   });
 });
 
+describe('Edit › Fade (FR-FLT-02)', () => {
+  function editorCanvas(): HTMLCanvasElement {
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'width:400px;height:300px;display:block';
+    document.body.append(canvas);
+    return canvas;
+  }
+  const previewOf = (editor: Editor) =>
+    (editor as unknown as { fadePreview(): Document | null }).fadePreview();
+  const samples = [
+    [100, 50],
+    [72, 50],
+    [85, 30],
+    [60, 45],
+    [125, 70],
+  ] as const;
+
+  /** Invert, then Fade to 40 % Multiply: the preview (the worker's `fade` job) is what OK applies. */
+  async function fadeMatchesCommit(setup: (editor: Editor, id: string) => void): Promise<void> {
+    const editor = new Editor(editorCanvas(), {});
+    editor.newDocument(200, 100);
+    const rgba = new Uint8Array(80 * 60 * 4);
+    for (let y = 0; y < 60; y++)
+      for (let x = 0; x < 80; x++) rgba.set([x * 3, 200 - y * 2, 90, 255], (y * 80 + x) * 4);
+    editor.pasteAsLayer(80, 60, rgba);
+    const doc = () => editor.exportState().doc!;
+    const id = doc().activeLayerId;
+    editor.setLayerProps(id, { opacity: 0.8, blendMode: 'screen' });
+    setup(editor, id);
+    editor.applyAdjustmentNow({ kind: 'invert' });
+    await vi.waitFor(() => expect(editor.getSnapshot().job).toBeNull());
+    const inverted = doc().raster(id).tiles;
+    // Opening a filter and cancelling it changes nothing: Fade is still offered.
+    editor.beginFilter('gaussian-blur');
+    editor.cancelFilter();
+    editor.beginFade();
+    expect(editor.getSnapshot().fading).toMatchObject({ label: 'Invert', opacity: 1, mode: 'normal' });
+    editor.setFade(0.4, 'multiply');
+    await vi.waitFor(() => expect(previewOf(editor)).not.toBeNull());
+    const shown = previewOf(editor)!;
+    const previewed = samples.map(([x, y]) => compositePixel(liveLayers(shown.layers), x, y));
+    await editor.commitFade();
+    expect(editor.getSnapshot().history.entries.at(-1)!.label).toBe('Fade Invert');
+    expect(editor.getSnapshot().fading).toBeNull();
+    samples.forEach(([x, y], i) => {
+      const committed = compositePixel(liveLayers(doc().layers), x, y);
+      committed.forEach((v, c) =>
+        expect(Math.abs(v - previewed[i]![c]!), `${x},${y}`).toBeLessThanOrEqual(1),
+      );
+    });
+    editor.undo();
+    expect(doc().raster(id).tiles).toBe(inverted);
+    // Undo while Fade is open: what it fades is gone, so it closes (and can open again after a redo).
+    editor.beginFade();
+    expect(editor.getSnapshot().fading).not.toBeNull();
+    editor.undo();
+    expect(editor.getSnapshot().fading).toBeNull();
+    editor.redo();
+    editor.beginFade();
+    expect(editor.getSnapshot().fading).toMatchObject({ opacity: 1, mode: 'normal' });
+    editor.cancelFade();
+    // Anything else done after the adjustment ends the offer.
+    editor.addLayer();
+    editor.beginFade();
+    expect(editor.getSnapshot().fading).toBeNull();
+    editor.dispose();
+  }
+
+  it('a plain layer: the preview is what OK applies, as one more undo step', async () => {
+    await fadeMatchesCommit(() => undefined);
+  });
+
+  it('a masked layer with locked transparency: the preview is what OK applies', async () => {
+    await fadeMatchesCommit((editor, id) => {
+      const doc = editor.exportState().doc!;
+      doc.selection = ellipseMask({ x0: 70, y0: 25, x1: 130, y1: 75 }, 200, 100);
+      editor.addLayerMask('revealSelection');
+      editor.editLayerMask(false); // back to the pixels (adding a mask targets it)
+      doc.selection = null;
+      editor.setLayerProps(id, { locks: { ...doc.layer(id).locks, transparency: true } });
+    });
+  });
+});
+
 describe('Filter › … (FR-FLT-01)', () => {
   function editorCanvas(): HTMLCanvasElement {
     const canvas = document.createElement('canvas');
@@ -1261,7 +1345,7 @@ describe('Free Transform (FR-TRF-04, T-TRF-01)', () => {
   }
 
   /** Live preview vs the committed result; with a selection, only the selected pixels float (3b). */
-  function preview(matrix: Affine, selection?: (size: number) => Mask, size = 300) {
+  function preview(matrix: Transform2D, selection?: (size: number) => Mask, size = 300) {
     const gl = context(size, size);
     const compositor = new Compositor(gl);
     const stroke = new StrokeBuffer(gl, compositor.quad);
@@ -1333,6 +1417,46 @@ describe('Free Transform (FR-TRF-04, T-TRF-01)', () => {
     // About the canvas centre (150, 150).
     const { mean } = preview([c, n, -n, c, 150 - c * 150 + n * 150, 150 - n * 150 - c * 150]);
     expect(mean).toBeLessThan(1.5); // bilinear preview vs bicubic commit: edges differ slightly
+  });
+
+  it('a perspective (Distort, FR-TRF-05) previews close to the commit', () => {
+    // The image's box (40, 60)–(260, 240) onto a trapezoid narrowing upwards, one corner pulled out.
+    const H = homographyFromQuads(
+      [
+        [40, 60],
+        [260, 60],
+        [260, 240],
+        [40, 240],
+      ],
+      [
+        [90, 40],
+        [210, 70],
+        [280, 250],
+        [20, 230],
+      ],
+    );
+    const { mean } = preview(H);
+    expect(mean).toBeLessThan(1.5); // bilinear, perspective-correct preview vs the commit's resampling
+  });
+
+  it('a strong perspective whose horizon cuts the tiles previews like the commit (no division at w = 0)', () => {
+    // The top edge shrinks from 220 to 40 px: w reaches 0 at source y = 280, inside the tiles (to 512).
+    const H = homographyFromQuads(
+      [
+        [40, 60],
+        [260, 60],
+        [260, 240],
+        [40, 240],
+      ],
+      [
+        [130, 60],
+        [170, 60],
+        [260, 240],
+        [40, 240],
+      ],
+    );
+    const { mean } = preview(H);
+    expect(mean).toBeLessThan(2.5); // the far edge is reduced 5×: bilinear preview vs the filtered commit
   });
 
   it('Ctrl+T: drag-free numeric entry, apply as one undo step, cancel and undo leave pixels alone', async () => {

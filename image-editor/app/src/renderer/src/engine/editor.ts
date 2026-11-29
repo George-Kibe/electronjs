@@ -157,13 +157,14 @@ import { History, type HistoryEntry } from './history/history';
 import { captureState, collectTileIds, restoreState, type DocState } from './history/snapshots';
 import { TileVault, type SpillStore } from './history/spill';
 import { clipGrid, contentBounds, type Turns } from './ops/canvas';
-import { invert, isIdentity, snapExact, type Affine } from './ops/affine';
+import { asAffine, invertH, isIdentity, snapExact, toHomography, type Transform2D } from './ops/affine';
 import {
   dragTransform,
   hitTransform,
   NO_TRANSFORM,
   transformedHandles,
   transformMatrix,
+  type Quad,
   type Box,
   type TransformHandle,
   type TransformHit,
@@ -452,6 +453,8 @@ export type EditorSnapshot = {
   filtering: { layerId: string; filter: Filter; preview: boolean; updating: boolean } | null;
   /** Filter › Last Filter (Ctrl+Alt+F) has something to repeat. */
   canRepeatFilter: boolean;
+  /** Edit › Fade open (FR-FLT-02): what it fades and its settings. */
+  fading: { label: string; opacity: number; mode: BlendMode } | null;
   /** Layer › Layer Style… open (FR-LAY-07): the layer and the styles tried so far (shown live). */
   styling: { layerId: string; layerName: string; styles: LayerStyles } | null;
   /** View › Rulers / Guides / Lock Guides / Snap (FR-NAV-04). */
@@ -473,6 +476,8 @@ export type EditorSnapshot = {
     handles: Record<TransformHandle, [number, number]>;
     hover: TransformHit | null;
     dragging: boolean;
+    /** Edit › Transform › Distort / Perspective (FR-TRF-05): what a plain corner drag does. */
+    mode: 'distort' | 'perspective' | null;
   } | null;
   options: ToolOptions;
   colors: Colors;
@@ -560,10 +565,12 @@ type ActiveTransform = TransformTarget & {
   params: TransformParams;
   drag: { pointerId: number; hit: TransformHit; start: TransformParams; from: [number, number] } | null;
   hover: TransformHit | null;
+  /** Edit › Transform › Distort / Perspective (FR-TRF-05): corner drags work that way without keys. */
+  mode?: 'distort' | 'perspective';
 };
 
 /** What the canvas draws for a transform: these layers through the matrix, in `doc` if not the document. */
-type TransformShown = { layerIds: ReadonlySet<string>; matrix: Affine; doc: Document | null };
+type TransformShown = { layerIds: ReadonlySet<string>; matrix: Transform2D; doc: Document | null };
 
 /** The id of the selection in a transform job's layers (the app's layer ids never start with '#'). */
 const SELECTION_JOB_ID = '#selection';
@@ -1059,6 +1066,8 @@ export class Editor {
     this.filtering = null;
     this.filterPreview = null;
     this.styling = null;
+    this.endFade();
+    this.fadeable = null;
     this.sampling = null;
     this.cropDrag = null;
     this.strokeBuffer.clear();
@@ -1210,6 +1219,8 @@ export class Editor {
     this.filtering = null;
     this.filterPreview = null;
     this.styling = null;
+    this.endFade();
+    this.fadeable = null;
     this.strokeBuffer.clear();
     this.doc = doc;
     this.history = new History(
@@ -1237,6 +1248,8 @@ export class Editor {
 
   private onHistoryChange(): void {
     this.version++;
+    // Undo or any other step while Fade is open: what it fades is gone, so it closes (FR-FLT-02).
+    if (this.fading && !this.fadeTarget) this.endFade();
     // Crop, image/canvas size and rotation change the canvas size: show the whole new canvas.
     const doc = this.doc;
     if (doc && (doc.width !== this.shownSize.width || doc.height !== this.shownSize.height)) {
@@ -1351,6 +1364,10 @@ export class Editor {
         updating: this.filtering.running || this.filtering.timer !== 0,
       },
       canRepeatFilter: this.lastFilter !== null,
+      fading:
+        this.fading && this.fadeTarget
+          ? { label: this.fadeTarget.label, opacity: this.fading.opacity, mode: this.fading.mode }
+          : null,
       styling:
         this.styling && doc?.has(this.styling.layerId)
           ? {
@@ -1370,6 +1387,7 @@ export class Editor {
         handles: transformedHandles(this.transform.box, this.transform.params),
         hover: this.transform.hover,
         dragging: this.transform.drag !== null,
+        mode: this.transform.mode ?? null,
       },
       options: this.optionsShown(),
       colors: this.colors,
@@ -2286,7 +2304,11 @@ export class Editor {
       selection,
     };
     try {
-      await this.runJob(label, job, (grids) => replaceLayers(label, grids));
+      await this.runJobFor(label, job, (result) => {
+        const before = this.doc!.raster(layerId).tiles.copy();
+        this.exec(replaceLayers(label, new Map(result.map((l) => [l.id, toGrid(l.tiles)]))));
+        this.rememberFade(layerId, label, before);
+      });
     } finally {
       this.adjustPreview = null;
       this.changed();
@@ -2544,6 +2566,155 @@ export class Editor {
     await this.runFilterJob(doc.activeLayerId, filter);
   }
 
+  // ---- Edit › Fade (FR-FLT-02) ---------------------------------------------------------------------------
+
+  /** The last filter or adjustment: the layer's pixels before and after it, while it is the last step. */
+  private fadeable: {
+    layerId: string;
+    label: string;
+    before: TileGrid;
+    after: TileGrid;
+    command: Command;
+  } | null = null;
+  /** Edit › Fade open: its settings, previewed live. */
+  private fading: { opacity: number; mode: BlendMode } | null = null;
+
+  private rememberFade(layerId: string, label: string, before: TileGrid): void {
+    const command = this.history?.top;
+    const doc = this.doc;
+    if (!command || !doc?.has(layerId)) return;
+    this.fadeable = { layerId, label, before, after: doc.raster(layerId).tiles.copy(), command };
+  }
+
+  /** Fade is offered right after a filter or adjustment, until anything else changes the document. */
+  private get fadeTarget() {
+    const f = this.fadeable;
+    return f && this.history?.top === f.command && this.doc?.has(f.layerId) ? f : null;
+  }
+
+  /** Edit › Fade… (Shift+Ctrl+F): blend the last filter or adjustment back by opacity and blend mode. */
+  beginFade(): void {
+    if (!this.doc || this.fading) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    if (!this.fadeTarget) return this.notice('Fade works right after a filter or an adjustment.');
+    this.endFade(); // a fresh session: earlier previews are stale
+    this.fading = { opacity: 1, mode: 'normal' };
+    this.changed();
+  }
+
+  setFade(opacity: number, mode: BlendMode): void {
+    if (!this.fading) return;
+    this.fading = { opacity: Math.min(1, Math.max(0, opacity)), mode };
+    this.scheduleFadePreview();
+    this.changed();
+  }
+
+  cancelFade(): void {
+    this.endFade();
+    this.changed();
+  }
+
+  /** Closes Fade: its settings, its preview and any preview still being computed. */
+  private endFade(): void {
+    this.fading = null;
+    this.fadeComputed = null;
+    this.fadeSeq++;
+    window.clearTimeout(this.fadeTimer);
+  }
+
+  /** OK: the faded pixels replace the layer's, as one more step ("Fade <filter>"). */
+  async commitFade(): Promise<void> {
+    const f = this.fadeTarget;
+    const settings = this.fading;
+    this.endFade();
+    if (!f || !settings || (settings.opacity === 1 && settings.mode === 'normal')) return this.changed();
+    const label = `Fade ${f.label}`;
+    await this.runJob(label, this.fadeJob(f, settings), (grids) => replaceLayers(label, grids));
+  }
+
+  private fadeJob(
+    f: NonNullable<Editor['fadeable']>,
+    settings: { opacity: number; mode: BlendMode },
+    pick: (grid: TileGrid) => TileGrid = (grid) => grid,
+  ): OpsJob {
+    return {
+      op: 'fade',
+      layerId: f.layerId,
+      before: fromGrid('before', pick(f.before)),
+      after: fromGrid('after', pick(f.after)),
+      opacity: settings.opacity,
+      mode: settings.mode,
+      preserveAlpha: this.doc!.raster(f.layerId).locks.transparency,
+    };
+  }
+
+  /** Fade's preview: the `fade` job's result for the tiles that were visible, over the layer's other tiles. */
+  private fadeComputed: { doc: Document; keys: ReadonlySet<TileKey>; preview: Document } | null = null;
+  private fadeSeq = 0;
+  private fadeTimer = 0;
+
+  private scheduleFadePreview(): void {
+    window.clearTimeout(this.fadeTimer);
+    const seq = ++this.fadeSeq;
+    this.fadeTimer = window.setTimeout(() => {
+      this.fadeTimer = 0;
+      void this.runFadePreview(seq);
+    }, 40);
+  }
+
+  private visibleTileKeys(doc: Document): TileKey[] {
+    const { width, height } = this.cssSize();
+    const view = this.viewport.visibleDocRect(width, height);
+    return tileKeysInRect(
+      Math.max(0, Math.floor(view.x0)),
+      Math.max(0, Math.floor(view.y0)),
+      Math.min(doc.width, Math.ceil(view.x1)),
+      Math.min(doc.height, Math.ceil(view.y1)),
+    );
+  }
+
+  private async runFadePreview(seq: number): Promise<void> {
+    const f = this.fadeTarget;
+    const doc = this.doc;
+    const settings = this.fading;
+    if (!f || !doc || !settings || seq !== this.fadeSeq) return;
+    const keys = this.visibleTileKeys(doc);
+    const pick = (grid: TileGrid) => {
+      const out = new TileGrid();
+      for (const k of keys) out.set(k, grid.get(k));
+      return out;
+    };
+    const run = this.options.runOps ?? ((j: OpsJob) => Promise.resolve(runOpsJob(j)));
+    try {
+      const [result] = await run(this.fadeJob(f, settings, pick), () => undefined);
+      if (seq !== this.fadeSeq || this.doc !== doc || !this.fading || !result) return;
+      const tiles = f.after.copy();
+      for (const k of keys) tiles.set(k, undefined);
+      for (const [k, t] of toGrid(result.tiles).entries()) tiles.set(k, t);
+      this.fadeComputed = { doc, keys: new Set(keys), preview: withLayerTiles(doc, f.layerId, tiles) };
+      this.changed();
+    } catch (err) {
+      if (seq === this.fadeSeq) this.notice(err instanceof Error ? err.message : 'The preview failed.');
+    }
+  }
+
+  /**
+   * The canvas while Fade is open: the `fade` job's result, the same computation OK commits. At Normal
+   * 100 % that is the document as it is. When the view shows tiles the last preview did not compute (a
+   * pan, a zoom, a resized window), they are computed too.
+   */
+  private fadePreview(): Document | null {
+    const f = this.fadeTarget;
+    const doc = this.doc;
+    if (!f || !this.fading || !doc) return null;
+    const { opacity, mode } = this.fading;
+    if (opacity === 1 && mode === 'normal') return null;
+    const shown = this.fadeComputed?.doc === doc ? this.fadeComputed : null;
+    if (shown && this.visibleTileKeys(doc).some((k) => !shown.keys.has(k)) && !this.fadeTimer)
+      this.scheduleFadePreview();
+    return shown?.preview ?? null;
+  }
+
   /** Filter › Last Filter (Ctrl+Alt+F): the last filter again, with the same settings. */
   repeatLastFilter(): void {
     if (this.lastFilter) void this.applyFilterNow(this.lastFilter);
@@ -2579,7 +2750,9 @@ export class Editor {
     this.lastFilter = filter;
     try {
       await this.runJobFor(label, this.filterJob(layerId, filter, null), (result) => {
+        const before = this.doc!.raster(layerId).tiles.copy();
         this.exec(replaceLayers(label, new Map([[layerId, this.filtered(layerId, result)]])));
+        this.rememberFade(layerId, label, before);
       });
     } finally {
       if (this.doc === doc) this.filterPreview = null;
@@ -4483,9 +4656,34 @@ export class Editor {
   setTransformParams(patch: Partial<TransformParams>): void {
     const t = this.transform;
     if (!t || t.drag) return;
+    const corners = t.params.corners;
+    if (corners) {
+      // Distorted: the position moves the corners; the other numbers do not apply any more.
+      const dx = (patch.tx ?? t.params.tx) - t.params.tx;
+      const dy = (patch.ty ?? t.params.ty) - t.params.ty;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      const moved = corners.map(([x, y]) => [x + dx, y + dy] as const) as unknown as Quad;
+      this.transform = {
+        ...t,
+        params: { ...t.params, tx: t.params.tx + dx, ty: t.params.ty + dy, corners: moved },
+      };
+      return this.changed();
+    }
     const next = { ...t.params, ...patch };
-    if (!Object.values(next).every(Number.isFinite) || next.sx === 0 || next.sy === 0) return;
+    const { corners: _c, ...numbers } = next;
+    if (!Object.values(numbers).every(Number.isFinite) || next.sx === 0 || next.sy === 0) return;
     this.transform = { ...t, params: next };
+    this.changed();
+  }
+
+  /**
+   * Edit › Transform › Distort / Perspective (FR-TRF-05): opens Free Transform if needed; corner drags then
+   * move one corner (Distort) or two in mirror (Perspective) without holding keys.
+   */
+  transformMode(mode: 'distort' | 'perspective'): void {
+    if (!this.transform) this.beginTransform();
+    if (!this.transform) return;
+    this.transform = { ...this.transform, mode };
     this.changed();
   }
 
@@ -4501,7 +4699,7 @@ export class Editor {
     const t = this.transform;
     if (!t || t.drag) return;
     this.transform = null;
-    await this.applyTransform('Free Transform', t, transformMatrix(t.box, t.params));
+    await this.applyTransform(transformLabel(t), t, transformMatrix(t.box, t.params));
   }
 
   /**
@@ -4516,6 +4714,21 @@ export class Editor {
         : step === 'flipVertical'
           ? { ...p, sy: -p.sy }
           : { ...p, angle: p.angle + turn[step] };
+    if (this.transform?.params.corners) {
+      // Distorted: flips and turns apply to the corners, about their middle.
+      const q = this.transform.params.corners;
+      const mx = q.reduce((n, c) => n + c[0], 0) / 4;
+      const my = q.reduce((n, c) => n + c[1], 0) / 4;
+      const a = step === 'flipHorizontal' || step === 'flipVertical' ? 0 : turn[step];
+      const corners = q.map(([x, y]) => {
+        const [u, v] = [x - mx, y - my];
+        if (step === 'flipHorizontal') return [mx - u, my + v] as const;
+        if (step === 'flipVertical') return [mx + u, my - v] as const;
+        return [mx + u * Math.cos(a) - v * Math.sin(a), my + u * Math.sin(a) + v * Math.cos(a)] as const;
+      }) as unknown as Quad;
+      this.transform = { ...this.transform, params: { ...this.transform.params, corners } };
+      return this.changed();
+    }
     if (this.transform) return this.setTransformParams(change(this.transform.params));
     if (!this.doc) return;
     if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
@@ -4531,12 +4744,14 @@ export class Editor {
     void this.applyTransform(labels[step], target, transformMatrix(target.box, change(NO_TRANSFORM)));
   }
 
-  private async applyTransform(label: string, target: TransformTarget, m: Affine): Promise<void> {
+  private async applyTransform(label: string, target: TransformTarget, m: Transform2D): Promise<void> {
     const doc = this.doc;
-    const matrix = snapExact(m);
-    if (!doc || isIdentity(matrix)) return this.changed();
+    // Affine transforms snap to whole pixels where they can; a perspective is used as it is.
+    const affine = asAffine(m);
+    const matrix: Transform2D = affine ? snapExact(affine) : m;
+    if (!doc || (affine && isIdentity(snapExact(affine)))) return this.changed();
     try {
-      invert(matrix);
+      invertH(toHomography(matrix));
     } catch {
       this.notice('The transform has no area. Nothing was changed.');
       return this.changed();
@@ -4594,7 +4809,7 @@ export class Editor {
     const p = this.docPoint(e);
     const at: [number, number] = [p.x, p.y];
     if (t.drag && e.pointerId === t.drag.pointerId) {
-      const mods = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey };
+      const mods = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, mode: t.mode };
       const params = dragTransform(t.box, t.drag.start, t.drag.hit, t.drag.from, at, mods);
       this.transform = { ...t, params };
       this.changed();
@@ -4946,6 +5161,7 @@ export class Editor {
         this.textEditPreview() ??
         this.adjustPreview ??
         this.filterPreview ??
+        this.fadePreview() ??
         this.stylePreview() ??
         this.doc,
       this.viewport,
@@ -5082,4 +5298,13 @@ function layerRows(layers: Layer[]): LayerRow[] {
   };
   visit(layers, 0, null);
   return rows;
+}
+
+/** The history name of a transform: what its corners became (FR-TRF-05), else Free Transform. */
+export function transformLabel(t: {
+  params: TransformParams;
+  mode?: 'distort' | 'perspective' | null;
+}): string {
+  if (!t.params.corners) return 'Free Transform';
+  return t.mode === 'perspective' ? 'Perspective' : 'Distort';
 }

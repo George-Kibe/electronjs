@@ -2,7 +2,7 @@ import { tileRange } from '@shared/iep-schema';
 import { createTile, TILE_BYTES, TileGrid, type TileKey } from '../tiles/tile';
 import { snapshotLayers, type LayerSnapshot } from '../io/snapshot';
 import { resampleGrid, rotateArbitraryGrid, type ResampleFilter } from './resample';
-import { affineGrid, invertAlpha, sourceOver, type Affine } from './affine';
+import { affineGrid, invertAlpha, sourceOver, type Transform2D } from './affine';
 import { modifySelection, type ClipTiles, type ModifyOp } from './modify';
 import { adjustTiles, prepareAdjustment, type Adjustment } from './adjust';
 import { applyFilter, type Filter } from './filters';
@@ -12,7 +12,8 @@ import { colorRange, magicWand, type WandOptions } from './wand';
 import { fillRegion } from './fill';
 import { paintGradient, type GradientFill } from './gradient';
 import { computeEffects } from './effects';
-import type { LayerStyles } from '../doc/document';
+import type { BlendMode, LayerStyles } from '../doc/document';
+import { compositeTile, type FlatLayer } from '../doc/flatten';
 import type { ModelId } from '@shared/models';
 
 /**
@@ -44,7 +45,7 @@ export type OpsJob =
       op: 'affine';
       layers: LayerTiles[];
       size: Size;
-      matrix: Affine;
+      matrix: Transform2D;
       inverted?: string[];
       beneath?: LayerTiles[];
     }
@@ -119,6 +120,20 @@ export type OpsJob =
    * tiles ('mask') or one-byte selection tiles ('selection').
    */
   | { op: 'segment'; model: ModelId; layers: LayerSnapshot[]; size: Size; output: 'mask' | 'selection' }
+  /**
+   * Edit › Fade (FR-FLT-02): the last filter's or adjustment's result (`after`) blended back over the
+   * pixels before it by `opacity` and `mode`, as the compositor previews it. The result is the whole
+   * layer, id `layerId`. With `preserveAlpha`, the alpha stays the one before.
+   */
+  | {
+      op: 'fade';
+      layerId: string;
+      before: LayerTiles;
+      after: LayerTiles;
+      opacity: number;
+      mode: BlendMode;
+      preserveAlpha: boolean;
+    }
   /** Image › Trim (FR-TRF-06): the composite pixels to keep, as a mask. */
   | { op: 'trim'; layers: LayerSnapshot[]; size: Size; basis: TrimBasis }
   /** Select › Color Range (FR-SEL-05). */
@@ -163,6 +178,68 @@ export function runOpsJob(job: OpsJob, onProgress?: (p: number) => void): LayerT
             : colorRange(snapshotLayers(job.layers), job.size, job.color, job.fuzziness);
     onProgress?.(1);
     return [{ id: 'mask', tiles }];
+  }
+  if (job.op === 'fade') {
+    // Edit › Fade (FR-FLT-02): the target is the result (Normal) or the result blended over the earlier
+    // pixels by the mode; the faded pixel is a mix of the earlier pixel and that target by opacity, in
+    // premultiplied alpha. A pixel the filter left as it was therefore stays exactly as it was.
+    const before = new Map(job.before.tiles);
+    const after = new Map(job.after.tiles);
+    const blended: FlatLayer[] = [
+      {
+        kind: 'raster',
+        visible: true,
+        opacity: 1,
+        fillOpacity: 1,
+        blendMode: 'normal',
+        tile: (k) => before.get(k),
+      },
+      {
+        kind: 'raster',
+        visible: true,
+        opacity: 1,
+        fillOpacity: 1,
+        blendMode: job.mode,
+        tile: (k) => after.get(k),
+      },
+    ];
+    const o = job.opacity;
+    const tiles: Array<[TileKey, Uint8Array]> = [];
+    for (const key of new Set([...before.keys(), ...after.keys()])) {
+      const b = before.get(key);
+      const target = job.mode === 'normal' ? after.get(key) : compositeTile(blended, key);
+      const t = new Uint8Array(TILE_BYTES);
+      let any = false;
+      for (let i = 0; i < t.length; i += 4) {
+        const ba = b ? b[i + 3]! : 0;
+        const ta = target ? target[i + 3]! : 0;
+        let r: number, g: number, bl: number, a: number;
+        if (
+          ba === ta &&
+          (ba === 0 || (b![i] === target![i] && b![i + 1] === target![i + 1] && b![i + 2] === target![i + 2]))
+        ) {
+          [r, g, bl, a] = ba === 0 ? [0, 0, 0, 0] : [b![i]!, b![i + 1]!, b![i + 2]!, ba];
+        } else {
+          const af = ba + o * (ta - ba); // 0..255
+          const mix = (c: number) => {
+            const pb = b ? b[i + c]! * ba : 0;
+            const pt = target ? target[i + c]! * ta : 0;
+            return af > 0 ? (pb + o * (pt - pb)) / af : 0;
+          };
+          [r, g, bl, a] = [mix(0), mix(1), mix(2), af];
+        }
+        if (job.preserveAlpha) a = ba;
+        if (Math.round(a) === 0) continue;
+        t[i] = Math.round(r);
+        t[i + 1] = Math.round(g);
+        t[i + 2] = Math.round(bl);
+        t[i + 3] = Math.round(a);
+        any = true;
+      }
+      if (any) tiles.push([key, t]);
+    }
+    onProgress?.(1);
+    return [{ id: job.layerId, tiles }];
   }
   if (job.op === 'effects') {
     const m = job.mask ? new Map(job.mask.tiles) : null;

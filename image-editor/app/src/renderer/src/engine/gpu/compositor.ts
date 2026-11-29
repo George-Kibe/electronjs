@@ -47,8 +47,10 @@ export type TransformPreview = { layerIds: ReadonlySet<string>; matrix: readonly
 
 const IDENTITY3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
-/** An affine [a, b, c, d, e, f] as a column-major mat3. */
+/** An affine [a, b, c, d, e, f], or a row-major homography (9 values), as a column-major mat3. */
 function mat3(m: readonly number[]): Float32Array {
+  if (m.length === 9)
+    return new Float32Array([m[0]!, m[3]!, m[6]!, m[1]!, m[4]!, m[7]!, m[2]!, m[5]!, m[8]!]);
   return new Float32Array([m[0]!, m[1]!, 0, m[2]!, m[3]!, 0, m[4]!, m[5]!, 1]);
 }
 

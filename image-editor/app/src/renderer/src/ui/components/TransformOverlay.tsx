@@ -13,7 +13,11 @@ export function TransformOverlay({ transform, editor }: Props) {
   const at = ([x, y]: [number, number]): [number, number] => [x * zoom + panX, y * zoom + panY];
   const h = transform.handles;
   const outline = [h.nw, h.ne, h.se, h.sw].map((p) => at(p).join(',')).join(' ');
-  const [cx, cy] = at([(h.nw[0] + h.se[0]) / 2, (h.nw[1] + h.se[1]) / 2]);
+  // The centre: the corners' average (the box's centre, or near the middle of a distorted shape).
+  const [cx, cy] = at([
+    (h.nw[0] + h.ne[0] + h.se[0] + h.sw[0]) / 4,
+    (h.nw[1] + h.ne[1] + h.se[1] + h.sw[1]) / 4,
+  ]);
   return (
     <svg
       aria-hidden
@@ -27,6 +31,7 @@ export function TransformOverlay({ transform, editor }: Props) {
         return (
           <rect
             key={k}
+            data-handle={k}
             x={x - 4}
             y={y - 4}
             width={8}

@@ -61,6 +61,12 @@ All notable changes to ImageEditor are documented here. The format follows
 - View › Grid (Ctrl+') shows a grid that things snap to. The Navigator panel (Window › Navigator) shows
   the whole image with the part in view outlined; click or drag in it to move around, and use its slider
   to zoom.
+- Edit › Fade… (Shift+Ctrl+F) right after a filter or an adjustment blends its result back over the
+  pixels it changed, with an opacity and a blend mode, shown on the canvas as you change them. It is one
+  more undo step.
+- Edit › Transform › Distort and Perspective: drag a corner of the transform box anywhere (Distort), or
+  drag a corner and its neighbour moves the opposite way (Perspective). In Free Transform, Ctrl-drag a
+  corner to distort and Ctrl+Alt+Shift-drag to add perspective. The preview shows it live; Enter applies.
 - Batch (File › Automate › Batch…): resize, convert, rotate, flip, auto-orient, strip metadata and
   watermark (text or image) many images at once, from files or whole folders, into a folder you choose,
   named by a pattern. Each image's progress is shown, one broken file doesn't stop the rest, Cancel

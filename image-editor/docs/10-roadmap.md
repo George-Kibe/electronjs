@@ -494,7 +494,17 @@ codec-host (batch) and the `.iep` format (selection channels).
       outputs and one error; cancel leaves nothing partial) and FR-BAT-04 (≥ 80 % of plain sharp on 4.3 MP
       photos) run against real sharp; E2E drives the window. E2E green on 3 OSes (run 46261044732).
 - [ ] Slice 3 — Fade the last filter (FR-FLT-02), Rotate View (R, FR-NAV-03), Distort and Perspective
-      (FR-TRF-05).
+      (FR-TRF-05), in parts:
+  - [x] 3a Edit › Fade… (Shift+Ctrl+F) and Edit › Transform › Distort / Perspective. As built: Fade works
+        while the filter's or adjustment's step is the last one; the `fade` job mixes the layer before and
+        the result (blended by the mode) by opacity, its preview runs the same job on the visible tiles, and
+        OK is one more undo step. Distort and Perspective free the
+        box's four corners (Ctrl-drag a corner in Free Transform; Ctrl+Alt+Shift for perspective) and the
+        transform becomes a homography: `tile.vert` divides by w, and the commit resamples projectively
+        with the kernel widened by the local scale. The history names the step Distort or Perspective.
+        E2E green on 3 OSes (run 46287426830).
+  - [ ] 3b Rotate View (R): the viewport gains an angle, and every overlay and pointer mapping goes through
+        it.
 - [ ] Slice 4 — custom keyboard shortcuts (FR-GEN-03), floating panels.
 - [ ] Slice 5 ⚑ — selections saved as channels in the document (FR-SEL-07): a new `.iep` entry.
 - [ ] Slice 6 ⚑ — batch background removal (FR-BAT-05) and the offline installer variant with the models

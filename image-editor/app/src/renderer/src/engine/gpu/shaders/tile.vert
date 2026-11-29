@@ -8,8 +8,11 @@ uniform mat3 u_transform; // Free Transform preview (FR-TRF-04); identity otherw
 out vec2 v_uv;
 
 void main() {
-  vec2 doc = (u_transform * vec3(u_tileOrigin + a_unit * u_tileSize, 1.0)).xy;
+  // A perspective (Distort, FR-TRF-05) leaves w ≠ 1. The position stays homogeneous (u_docToClip is affine,
+  // so it keeps w): the GPU interpolates the tile's coordinates perspective-correctly and clips what lies
+  // beyond the horizon (w ≤ 0) without a division here. Affine transforms have w = 1, as before.
+  vec3 p = u_transform * vec3(u_tileOrigin + a_unit * u_tileSize, 1.0);
   v_uv = a_unit;
-  vec3 clip = u_docToClip * vec3(doc, 1.0);
-  gl_Position = vec4(clip.xy, 0.0, 1.0);
+  vec3 clip = u_docToClip * p;
+  gl_Position = vec4(clip.xy, 0.0, clip.z);
 }
