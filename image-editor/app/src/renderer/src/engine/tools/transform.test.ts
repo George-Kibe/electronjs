@@ -7,6 +7,7 @@ import {
   transformCursor,
   transformedHandles,
   transformMatrix,
+  turnResizeCursor,
   type Box,
 } from './transform';
 
@@ -106,5 +107,15 @@ describe('Free Transform geometry (FR-TRF-04)', () => {
     const p = dragTransform(box, NO_TRANSFORM, 's', [200, 150], [250, 150], { shift: false, ctrl: true });
     expect(p.skewX).toBeCloseTo(Math.atan2(50, 50), 6);
     expect(p.sx).toBe(1);
+  });
+});
+
+describe('cursors under Rotate View (FR-NAV-03)', () => {
+  it('resize cursors turn with the view', () => {
+    expect(transformCursor(box, NO_TRANSFORM, 'e')).toBe('ew-resize');
+    expect(transformCursor(box, NO_TRANSFORM, 'e', Math.PI / 2)).toBe('ns-resize');
+    expect(turnResizeCursor('ew-resize', Math.PI / 4)).toBe('nwse-resize');
+    expect(turnResizeCursor('nesw-resize', -Math.PI / 2)).toBe('nwse-resize');
+    expect(turnResizeCursor('move', 1)).toBe('move');
   });
 });

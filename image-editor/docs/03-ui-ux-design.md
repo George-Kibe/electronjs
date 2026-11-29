@@ -174,7 +174,8 @@ Defaults follow Photoshop where applicable. Ctrl = ⌘ on macOS, Alt = ⌥.
 | New layer / Duplicate (layer via copy) / Group / Merge down | Ctrl+Shift+N / Ctrl+J / Ctrl+G / Ctrl+E |
 | Levels / Curves / Hue-Sat / Invert | Ctrl+L / Ctrl+M / Ctrl+U / Ctrl+I |
 | Image size / Canvas size | Ctrl+Alt+I / Ctrl+Alt+C |
-| Tools: Move / Crop / Brush ↔ Pencil / Eraser / Eyedropper / Hand / Zoom | V / C / B (Shift+B switches) / E / I / H / Z |
+| Tools: Move / Crop / Brush ↔ Pencil / Eraser / Eyedropper / Hand / Rotate view / Zoom | V / C / B (Shift+B switches) / E / I / H / R / Z |
+| Rotate view: back upright | Esc (or Reset View in the options bar) |
 | Crop: commit / reset the box | Enter / Esc |
 | Close document / next / previous tab | Ctrl+W / Ctrl+Tab / Ctrl+Shift+Tab |
 | Nudge the layer with the Move tool (Shift = 10 px) | Arrow keys |

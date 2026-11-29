@@ -1459,6 +1459,66 @@ describe('Free Transform (FR-TRF-04, T-TRF-01)', () => {
   });
 });
 
+describe('Rotate View (FR-NAV-03)', () => {
+  /** A 40 × 30 gradient on a 100 × 100 canvas at 100 %, the view turned by `radians`. */
+  function render(radians: number, pixelGrid = false, zoom = 1) {
+    const w = 100;
+    const gl = context(w, w);
+    const compositor = new Compositor(gl);
+    const rgba = new Uint8ClampedArray(40 * 30 * 4);
+    for (let y = 0; y < 30; y++)
+      for (let x = 0; x < 40; x++) rgba.set([x * 6, y * 8, 100, 255], (y * 40 + x) * 4);
+    const doc = new Document(40, 30, createRasterLayer('bg', TileGrid.fromRgba(40, 30, rgba)));
+    const viewport = new Viewport();
+    viewport.resize(w, w);
+    viewport.zoom = zoom;
+    viewport.panX = 30;
+    viewport.panY = 35;
+    viewport.rotateTo(radians);
+    compositor.render(
+      doc,
+      viewport,
+      { cssWidth: w, cssHeight: w, width: w, height: w, dpr: 1 },
+      undefined,
+      undefined,
+      { pixelGrid },
+    );
+    const px = new Uint8Array(w * w * 4);
+    gl.readPixels(0, 0, w, w, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const at = (x: number, y: number) => [
+      ...px.subarray(((w - 1 - y) * w + x) * 4, ((w - 1 - y) * w + x) * 4 + 3),
+    ];
+    return { at, viewport, doc };
+  }
+
+  it('a quarter turn shows exactly the turned pixels; the pixels themselves do not change', () => {
+    const { at, viewport, doc } = render(Math.PI / 2);
+    let checked = 0;
+    for (let sy = 0; sy < 100; sy += 3)
+      for (let sx = 0; sx < 100; sx += 3) {
+        const [dx, dy] = viewport.screenToDoc(sx + 0.5, sy + 0.5);
+        if (dx < 0 || dy < 0 || dx >= 40 || dy >= 30) continue;
+        expect(at(sx, sy), `${sx},${sy}`).toEqual([Math.floor(dx) * 6, Math.floor(dy) * 8, 100]);
+        checked++;
+      }
+    expect(checked).toBeGreaterThan(50);
+    expect(doc.raster(doc.layers[0]!.id).tiles.pixel(5, 7)).toEqual([30, 56, 100, 255]);
+  });
+
+  it('upright, the view is as before; the pixel grid turns with the pixels', () => {
+    const upright = render(0);
+    expect(upright.at(30 + 5, 35 + 7)).toEqual([30, 56, 100]);
+    // At 800 %, turned 90°: grid lines along the document's pixel edges, interiors untouched.
+    const { at, viewport } = render(Math.PI / 2, true, 8);
+    const [ex, ey] = viewport.docToScreen(2, 1.5); // on the vertical edge x = 2, inside row 1
+    const [ix, iy] = viewport.docToScreen(2.5, 1.5); // the middle of pixel (2, 1)
+    const edge = at(Math.round(ex), Math.round(ey));
+    const inside = at(Math.floor(ix), Math.floor(iy));
+    expect(inside).toEqual([12, 8, 100]);
+    expect(edge[2]).not.toBe(100); // the grey line
+  });
+});
+
 describe('pixel grid (FR-NAV-01)', () => {
   function renderWhite(zoom: number, pixelGrid: boolean): Uint8Array {
     const w = 64;

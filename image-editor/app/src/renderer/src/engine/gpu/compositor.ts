@@ -100,6 +100,8 @@ export class Compositor {
   private readonly adjustProgram: Program;
   /** Screen px → document px for this frame (Dissolve in group buffers). */
   private screenToDoc: [number, number, number, number] = [1, 0, -1, 0];
+  /** The cross terms of screenToDoc under Rotate View (FR-NAV-03): doc.x += frag.y·[0], doc.y += frag.x·[1]. */
+  private screenToDocShear: [number, number] = [0, 0];
   /** Each adjustment layer's lookup table, re-uploaded when its adjustment object is replaced. */
   private readonly luts = new Map<string, { adjustment: Adjustment; texture: WebGLTexture }>();
   private readonly grains = new Map<BrushTip, WebGLTexture>();
@@ -231,13 +233,21 @@ export class Compositor {
     };
     const transform = overlays.transform ?? undefined;
     // Dissolve in a group buffer needs the document pixel under each screen pixel (GL y points up).
-    const k = 1 / (size.dpr * viewport.zoom);
-    this.screenToDoc = [
-      k,
-      -viewport.panX / viewport.zoom,
-      -k,
-      (size.cssHeight - viewport.panY) / viewport.zoom,
-    ];
+    if (viewport.rotation === 0) {
+      const k = 1 / (size.dpr * viewport.zoom);
+      this.screenToDoc = [
+        k,
+        -viewport.panX / viewport.zoom,
+        -k,
+        (size.cssHeight - viewport.panY) / viewport.zoom,
+      ];
+      this.screenToDocShear = [0, 0];
+    } else {
+      // css = (frag.x, H − frag.y) / dpr, then the view's screen → document affine.
+      const [a, b, c, d, e, f] = viewport.screenToDocAffine();
+      this.screenToDoc = [a / size.dpr, c * size.cssHeight + e, -d / size.dpr, d * size.cssHeight + f];
+      this.screenToDocShear = [-c / size.dpr, b / size.dpr];
+    }
     const effects = overlays.effects;
     this.drawLayers(doc.layers, main, {
       docToClip,
@@ -285,6 +295,9 @@ export class Compositor {
       gl.uniform2f(grid.uniform('u_pan'), viewport.panX, viewport.panY);
       gl.uniform1f(grid.uniform('u_dpr'), size.dpr);
       gl.uniform1f(grid.uniform('u_height'), size.height);
+      gl.uniform1i(grid.uniform('u_turned'), viewport.rotation === 0 ? 0 : 1);
+      gl.uniform4f(grid.uniform('u_screenToDoc'), ...this.screenToDoc);
+      gl.uniform2f(grid.uniform('u_screenToDocShear'), ...this.screenToDocShear);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
@@ -672,6 +685,7 @@ export class Compositor {
     gl.uniform1f(p.uniform('u_opacity'), opacity);
     gl.uniform1i(p.uniform('u_blendMode'), mode);
     gl.uniform4f(p.uniform('u_screenToDoc'), ...this.screenToDoc);
+    gl.uniform2f(p.uniform('u_screenToDocShear'), ...this.screenToDocShear);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 

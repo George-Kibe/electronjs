@@ -171,6 +171,9 @@ export function useShortcuts(editor: Editor | null, actions: ShortcutActions): v
         if (key === 'g') return run(() => editor.selectFillTool());
         if (key === 'i') return run(() => editor.setTool('eyedropper'));
         if (key === 'h') return run(() => editor.setTool('hand'));
+        // Rotate View (FR-NAV-03); Esc with it puts the view upright again.
+        if (key === 'r') return run(() => editor.setTool('rotate'));
+        if (tool === 'rotate' && e.key === 'Escape') return run(() => editor.resetViewRotation());
         if (key === 'z') return run(() => editor.setTool('zoom'));
         if (key === 'x') return run(() => editor.swapColors());
         if (key === 'd') return run(() => editor.resetColors());

@@ -242,6 +242,7 @@ export type Tool =
   | 'text'
   | 'shape'
   | 'hand'
+  | 'rotate'
   | 'zoom';
 export type PaintTool = 'brush' | 'pencil' | 'eraser';
 export const isPaintTool = (t: Tool): t is PaintTool => t === 'brush' || t === 'pencil' || t === 'eraser';
@@ -360,7 +361,15 @@ const DEFAULT_HISTORY_STEPS = 100;
 const HISTORY_BYTES = 2 * 1024 ** 3;
 
 /** Zoom/pan (CSS px) and the canvas's CSS size. */
-export type ViewState = { zoom: number; panX: number; panY: number; width: number; height: number };
+/** Zoom, pan (the upright frame), Rotate View (radians, FR-NAV-03) and the canvas's CSS size. */
+export type ViewState = {
+  zoom: number;
+  panX: number;
+  panY: number;
+  rotation: number;
+  width: number;
+  height: number;
+};
 
 /** Where the open document lives on disk (a FileRef from main; the engine never sees paths). */
 export type DocumentFile = { id: string; displayName: string; displayDir: string };
@@ -409,6 +418,8 @@ export type EditorSnapshot = {
   /** Pixel grid at ≥ 800 % (View › Pixel Grid). */
   pixelGrid: boolean;
   zoom: number;
+  /** Rotate View (FR-NAV-03), radians clockwise; 0 when upright. */
+  rotation: number;
   tool: Tool;
   /** The tool a click would use now: Alt (eyedropper) and Ctrl/⌘ (move) switch temporarily (docs/03 §4). */
   activeTool: Tool;
@@ -595,7 +606,7 @@ export type EditorState = {
      */
     recovered?: boolean;
   };
-  view: { zoom: number; panX: number; panY: number; autoFit: boolean };
+  view: { zoom: number; panX: number; panY: number; rotation?: number; autoFit: boolean };
   tool: Tool;
   options: ToolOptions;
   colors: Colors;
@@ -717,6 +728,8 @@ export class Editor {
   private transformPreview: TransformShown | null = null;
   private sampling: { pointerId: number; target: 'foreground' | 'background' } | null = null;
   private pan: { x: number; y: number; pointerId: number } | null = null;
+  /** Rotate View drag (R): the pointer's angle about the view centre and the rotation at the start. */
+  private rotating: { pointerId: number; from: number; start: number } | null = null;
   private spaceHeld = false;
   private modifiers = { alt: false, ctrl: false };
   private lastNudge = 0;
@@ -816,7 +829,7 @@ export class Editor {
   /** Kept here too, because a context loss rebuilds the compositor. */
   private surround: [number, number, number] = [0x3a, 0x3a, 0x3a];
   private pixelGrid = true;
-  private view: ViewState = { zoom: 1, panX: 0, panY: 0, width: 0, height: 0 };
+  private view: ViewState = { zoom: 1, panX: 0, panY: 0, rotation: 0, width: 0, height: 0 };
   private readonly viewListeners = new Set<() => void>();
   /** Keep the document fitted on resize until the user zooms or pans (FR-NAV-01). */
   private autoFit = true;
@@ -1033,13 +1046,13 @@ export class Editor {
   /** Keeps the shown document as a background session (before showing another one). */
   private stash(): void {
     if (!this.doc || !this.history) return;
-    const { zoom, panX, panY } = this.viewport;
+    const { zoom, panX, panY, rotation } = this.viewport;
     this.background.set(this.docId, {
       id: this.docId,
       doc: this.doc,
       history: this.history,
       file: this.file,
-      view: { zoom, panX, panY, autoFit: this.autoFit },
+      view: { zoom, panX, panY, rotation, autoFit: this.autoFit },
       snapshots: this.snapshots,
       version: this.version,
     });
@@ -1068,6 +1081,7 @@ export class Editor {
     this.snapshots = s.snapshots;
     this.docId = s.id;
     Object.assign(this.viewport, { zoom: s.view.zoom, panX: s.view.panX, panY: s.view.panY });
+    this.viewport.rotateTo(s.view.rotation ?? 0);
     this.autoFit = s.view.autoFit;
     this.shownSize = { width: s.doc.width, height: s.doc.height };
     if (this.cropRect) this.cropRect = { x: 0, y: 0, width: s.doc.width, height: s.doc.height };
@@ -1143,12 +1157,12 @@ export class Editor {
 
   /** Snapshot of the CPU-side state, to continue on another canvas. */
   exportState(): EditorState {
-    const { zoom, panX, panY } = this.viewport;
+    const { zoom, panX, panY, rotation } = this.viewport;
     return {
       doc: this.doc,
       history: this.history,
       file: this.file,
-      view: { zoom, panX, panY, autoFit: this.autoFit },
+      view: { zoom, panX, panY, rotation, autoFit: this.autoFit },
       tool: this.tool,
       options: this.toolOptions,
       colors: this.colors,
@@ -1166,6 +1180,7 @@ export class Editor {
     this.file = state.file;
     if (this.history) this.bindHistory(this.history);
     Object.assign(this.viewport, { zoom: state.view.zoom, panX: state.view.panX, panY: state.view.panY });
+    this.viewport.rotateTo(state.view.rotation ?? 0);
     this.autoFit = state.view.autoFit;
     this.tool = state.tool;
     this.toolOptions = state.options;
@@ -1223,6 +1238,7 @@ export class Editor {
     this.snapshots = [{ id: `S${++this.snapshotSeq}`, name: doc.meta.name, state: captureState(doc) }];
     this.file = { ...file, savedTop: null };
     this.version++;
+    this.viewport.rotateTo(0); // a new document opens upright
     this.fitToScreen();
   }
 
@@ -1307,6 +1323,7 @@ export class Editor {
       },
       pixelGrid: this.pixelGrid,
       zoom: this.viewport.zoom,
+      rotation: this.viewport.rotation,
       tool: this.tool,
       activeTool: this.effectiveTool(this.modifiers),
       crop: this.cropState(),
@@ -4173,7 +4190,22 @@ export class Editor {
   // ---- view ------------------------------------------------------------------------------------
 
   private cssSize(): { width: number; height: number } {
-    return { width: this.canvas.clientWidth || 1, height: this.canvas.clientHeight || 1 };
+    const size = { width: this.canvas.clientWidth || 1, height: this.canvas.clientHeight || 1 };
+    this.viewport.resize(size.width, size.height); // the pivot of Rotate View
+    return size;
+  }
+
+  /** Rotate View (R, FR-NAV-03): turns the view about its centre; the pixels do not change. */
+  rotateView(radians: number): void {
+    if (!this.doc || !Number.isFinite(radians)) return;
+    this.cssSize();
+    this.viewport.rotateTo(radians);
+    this.changed();
+  }
+
+  /** Rotate View's Reset View (and Esc with the tool): upright again. */
+  resetViewRotation(): void {
+    this.rotateView(0);
   }
 
   fitToScreen(): void {
@@ -4296,6 +4328,10 @@ export class Editor {
       return;
     }
     if (e.button !== 0) return;
+    if (this.tool === 'rotate') {
+      this.rotating = { pointerId: e.pointerId, from: this.viewAngle(e), start: this.viewport.rotation };
+      return;
+    }
     if (this.transform) return this.transformDown(e);
     const ctrl = e.ctrlKey || e.metaKey;
     const tool = this.effectiveTool({ alt: e.altKey, ctrl });
@@ -4618,8 +4654,23 @@ export class Editor {
     else this.setForeground(color);
   }
 
+  /** The pointer's angle about the canvas centre (Rotate View). */
+  private viewAngle(e: PointerEvent): number {
+    const rect = this.canvas.getBoundingClientRect();
+    return Math.atan2(e.clientY - rect.top - rect.height / 2, e.clientX - rect.left - rect.width / 2);
+  }
+
   private onPointerMove(e: PointerEvent): void {
     this.setCursor(this.doc ? this.docPoint(e) : null);
+    if (this.rotating && e.pointerId === this.rotating.pointerId) {
+      let a = this.rotating.start + this.viewAngle(e) - this.rotating.from;
+      // Shift: 15° steps, as for Free Transform.
+      if (e.shiftKey) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
+      // Like the hand tool: a frame now, the panels (the angle field) when the drag ends.
+      this.viewport.rotateTo(a);
+      this.requestRender();
+      return;
+    }
     if (this.pan && e.pointerId === this.pan.pointerId) {
       this.viewport.panBy(e.clientX - this.pan.x, e.clientY - this.pan.y);
       this.autoFit = false;
@@ -4695,6 +4746,10 @@ export class Editor {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (this.rotating && e.pointerId === this.rotating.pointerId) {
+      this.rotating = null;
+      this.changed();
+    }
     if (this.pan && e.pointerId === this.pan.pointerId) {
       this.pan = null;
       this.changed();
@@ -4967,16 +5022,17 @@ export class Editor {
       },
     );
     // Overlays (scrollbars, crop box) follow pans and zooms through the separate view store.
-    const { zoom, panX, panY } = this.viewport;
+    const { zoom, panX, panY, rotation } = this.viewport;
     const v = this.view;
     if (
       v.zoom !== zoom ||
       v.panX !== panX ||
       v.panY !== panY ||
+      v.rotation !== rotation ||
       v.width !== cssWidth ||
       v.height !== cssHeight
     ) {
-      this.view = { zoom, panX, panY, width: cssWidth, height: cssHeight };
+      this.view = { zoom, panX, panY, rotation, width: cssWidth, height: cssHeight };
       for (const l of this.viewListeners) l();
     }
     // NFR-PERF-02: pointer event → frame submitted. Read by the benchmark/E2E via the Performance API.
