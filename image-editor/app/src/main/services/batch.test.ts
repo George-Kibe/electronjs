@@ -27,7 +27,12 @@ beforeAll(async () => {
     .toFile(join(inputs, 'sub', 'deeper', 'd.JPG'));
   writeFileSync(join(inputs, 'notes.txt'), 'not an image');
   writeFileSync(join(inputs, '.hidden.jpg'), 'hidden');
-  symlinkSync(join(inputs, 'a.jpg'), join(inputs, 'link.jpg'));
+  // Windows lets only privileged users make links; the walk must skip them where they exist.
+  try {
+    symlinkSync(join(inputs, 'a.jpg'), join(inputs, 'link.jpg'));
+  } catch {
+    /* no links here */
+  }
 });
 
 /** codec-host's engine in-process, as main would reach it over the utilityProcess. */

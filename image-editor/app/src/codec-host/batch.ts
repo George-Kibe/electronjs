@@ -232,16 +232,26 @@ function pixelGate(budget: number) {
 }
 
 /** `output` is a file directly in `folder` (already resolved through symlinks), and not a symlink itself. */
-async function checkOutput(output: string, folder: string): Promise<void> {
+/**
+ * The file `output` names, checked to be directly in `folder` (both resolved through links, so macOS's
+ * /var → /private/var and Windows' short names compare equal) and not a link or a hidden file. Returns its
+ * real path.
+ */
+async function checkOutput(output: string, folder: string): Promise<string> {
   const out = resolve(output);
-  if (dirname(out) !== folder || basename(out) !== basename(output) || basename(out).startsWith('.'))
-    throw new CodecError('INTERNAL', 'The output path is not in the output folder.');
+  const name = basename(out);
+  const outside = () => new CodecError('INTERNAL', 'The output path is not in the output folder.');
+  if (!name || name.startsWith('.') || name !== basename(output)) throw outside();
+  const dir = await realpath(dirname(out)).catch(() => null);
+  if (dir !== folder) throw outside();
+  const target = join(folder, name);
   try {
-    if ((await lstat(out)).isSymbolicLink())
+    if ((await lstat(target)).isSymbolicLink())
       throw new CodecError('INTERNAL', 'The output path is a link; it was not written.');
   } catch (err) {
     if (err instanceof CodecError) throw err; // ENOENT: a new file
   }
+  return target;
 }
 
 /** Runs the batch; `isCancelled` is checked before each file starts and before each output is kept. */
@@ -277,8 +287,7 @@ export async function runBatch(
       const part = join(folder, `.${basename(item.output)}.${run.batchId}.part`);
       try {
         // As main planned it: anything not directly in the folder is refused, never "repaired".
-        const out = resolve(item.output);
-        await checkOutput(out, folder);
+        const out = await checkOutput(item.output, folder);
         const bytes = await processImage(item, actions, run.watermarks, admit);
         if (isCancelled()) {
           counts.cancelled++;

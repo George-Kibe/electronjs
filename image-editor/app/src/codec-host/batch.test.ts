@@ -200,7 +200,13 @@ describe('batch (FR-BAT-01..04)', () => {
   it('refuses outputs outside the folder or through a link, and keeps going', async () => {
     const folder = join(root, 'out-guard');
     mkdirSync(folder);
-    symlinkSync(join(root, 'elsewhere.png'), join(folder, 'link.png'));
+    // Windows lets only privileged users make links; without one, that case cannot arise there.
+    let linked = true;
+    try {
+      symlinkSync(join(root, 'elsewhere.png'), join(folder, 'link.png'));
+    } catch {
+      linked = false;
+    }
     const r = await batch(
       [
         { input: join(inputs, 'p0.jpg'), output: '../escape.png', format: 'png' },
@@ -210,10 +216,26 @@ describe('batch (FR-BAT-01..04)', () => {
       [],
       { folder },
     );
-    expect(r.finished).toMatchObject({ done: 1, failed: 2 });
+    expect(r.finished).toMatchObject(linked ? { done: 1, failed: 2 } : { done: 2, failed: 1 });
     expect(r.files).toEqual(['fine.png', 'link.png']);
     expect(readdirSync(root)).not.toContain('escape.png');
     expect(readdirSync(root)).not.toContain('elsewhere.png');
+  }, 60_000);
+
+  it('writes through a folder reached by a link (macOS’s /var is /private/var)', async () => {
+    const real = join(root, 'out-real');
+    mkdirSync(real);
+    const via = join(root, 'out-via-link');
+    try {
+      symlinkSync(real, via, 'dir');
+    } catch {
+      return; // Windows without the privilege to make links: no such folder can be chosen there
+    }
+    const r = await batch([{ input: join(inputs, 'p0.jpg'), output: 'through.png', format: 'png' }], [], {
+      folder: via,
+    });
+    expect(r.finished).toMatchObject({ done: 1, failed: 0 });
+    expect(readdirSync(real)).toEqual(['through.png']);
   }, 60_000);
 
   it('FR-BAT-04: throughput is at least 80 % of plain sharp doing the same work', async () => {
