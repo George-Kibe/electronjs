@@ -510,7 +510,12 @@ codec-host (batch) and the `.iep` format (selection channels).
         scrollbars, rulers and the Navigator are unchanged; the overlays turn as one CSS layer (docs/02
         §5.2). Resize cursors turn with the view. Each document keeps its own rotation. E2E green on 3 OSes
         (run 46293643315).
-- [ ] Slice 4 — custom keyboard shortcuts (FR-GEN-03), floating panels.
+- [ ] Slice 4 — custom keyboard shortcuts (FR-GEN-03), floating panels, in parts:
+  - [ ] 4a Custom keyboard shortcuts. As built: `shared/keymap.ts` holds every menu command and tool with
+        its default shortcuts (the menus' accelerators now come from it); Preferences › Keyboard records
+        new ones, refuses reserved keys and reassigns a taken one; settings `keyboard.shortcuts` keeps only
+        the changes, and main rebuilds the menu when they change (docs/04 §2.5).
+  - [ ] 4b Floating panels: a panel can be undocked into a floating palette and docked again.
 - [ ] Slice 5 ⚑ — selections saved as channels in the document (FR-SEL-07): a new `.iep` entry.
 - [ ] Slice 6 ⚑ — batch background removal (FR-BAT-05) and the offline installer variant with the models
       bundled (Q3).

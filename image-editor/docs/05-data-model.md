@@ -204,7 +204,7 @@ const Settings = z.object({
                     metadataPolicy: z.enum(['keep','remove-gps','remove-all']).default('remove-gps') }),
   tools: z.record(z.string(), z.unknown()).default({}),       // per-tool options, validated by each tool's schema
   workspace: z.object({ preset: z.enum(['essentials','photography','custom']).default('essentials'), layout: z.unknown().optional() }),
-  keymap: z.record(z.string(), z.string()).default({}),       // overrides only
+  keyboard: z.object({ shortcuts: z.record(z.string(), z.array(Chord).max(4)).default({}) }), // overrides only (shared/keymap.ts)
   ai: z.object({ installedModels: z.array(z.string()).default([]), provider: z.enum(['auto','webgpu','wasm']).default('auto') }),
   updates: z.object({ channel: z.enum(['latest','beta']).default('latest') }),
   privacy: z.object({ crashReports: z.boolean().default(false) }),

@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { homedir, hostname, totalmem, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { MovedDocument } from '@shared/ipc-contract';
+import { effectiveKeymap } from '@shared/keymap';
 import type { Settings } from '@shared/settings';
 import { APP_HOST, APP_ORIGIN, APP_SCHEME, PRODUCT_NAME } from '@shared/constants';
 import { CloseGuard } from './close-guard';
@@ -231,14 +232,19 @@ if (!app.requestSingleInstanceLock()) {
     const buildMenu = () =>
       Menu.setApplicationMenu(
         Menu.buildFromTemplate(
-          menuTemplate(process.platform, (id) => activeWindow()?.webContents.send('menu.command', id), {
-            items: recent.menuItems(),
-            open: (id) => activeWindow()?.webContents.send('menu.openRecent', id),
-            clear: () => {
-              app.clearRecentDocuments();
-              void recent.clear();
+          menuTemplate(
+            process.platform,
+            (id) => activeWindow()?.webContents.send('menu.command', id),
+            {
+              items: recent.menuItems(),
+              open: (id) => activeWindow()?.webContents.send('menu.openRecent', id),
+              clear: () => {
+                app.clearRecentDocuments();
+                void recent.clear();
+              },
             },
-          }),
+            effectiveKeymap(settings.get().keyboard.shortcuts),
+          ),
         ),
       );
     recent.onChange(() => {
@@ -342,8 +348,15 @@ if (!app.requestSingleInstanceLock()) {
 
     buildMenu();
     applyAppearance(settings.get(), []);
+    // The menu shows the keymap's shortcuts (FR-GEN-03): rebuilt when they change.
+    let shortcuts = JSON.stringify(settings.get().keyboard.shortcuts);
     settings.onChange((s) => {
       applyAppearance(s);
+      const next = JSON.stringify(s.keyboard.shortcuts);
+      if (next !== shortcuts) {
+        shortcuts = next;
+        buildMenu();
+      }
       updates.setChannel(s.updates.channel);
       for (const w of BrowserWindow.getAllWindows()) w.webContents.send('settings.changed', s);
     });

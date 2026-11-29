@@ -29,6 +29,20 @@ describe('settings schema (docs/05 §3)', () => {
     expect(applyPatch(DEFAULT_SETTINGS, { updates: { channel: 'beta' } }).updates.channel).toBe('beta');
   });
 
+  it('keyboard shortcuts (FR-GEN-03): saved and replaced as a whole, chords checked', () => {
+    expect(DEFAULT_SETTINGS.keyboard.shortcuts).toEqual({});
+    const next = applyPatch(DEFAULT_SETTINGS, { keyboard: { shortcuts: { 'layer.new': ['Mod+Alt+N'] } } });
+    expect(next.keyboard.shortcuts).toEqual({ 'layer.new': ['Mod+Alt+N'] });
+    // A patch replaces the map: removing a change brings the default back.
+    expect(applyPatch(next, { keyboard: { shortcuts: {} } }).keyboard.shortcuts).toEqual({});
+    expect(() =>
+      applyPatch(DEFAULT_SETTINGS, { keyboard: { shortcuts: { 'layer.new': ['Ctrl+N'] } } }),
+    ).toThrow();
+    expect(() =>
+      applyPatch(DEFAULT_SETTINGS, { keyboard: { shortcuts: { 'layer.new': ['A', 'B', 'C', 'D', 'E'] } } }),
+    ).toThrow();
+  });
+
   it('keeps fields written by a newer version', () => {
     const s = Settings.parse({ general: { theme: 'light', futureThing: 3 }, futureSection: { a: 1 } });
     expect(s).toMatchObject({ general: { futureThing: 3 }, futureSection: { a: 1 } });

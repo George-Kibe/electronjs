@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ChordSchema } from './keymap';
 
 /**
  * User settings (docs/05 §3, FR-GEN-02/04). Every field has a default, so `Settings.parse({})` is a complete
@@ -86,6 +87,12 @@ export const PrivacySettings = z.looseObject({
   crashReports: z.boolean().default(false),
 });
 
+/** Preferences › Keyboard (FR-GEN-03): the user's changes to the keymap (shared/keymap.ts). */
+export const KeyboardSettings = z.looseObject({
+  /** Command id → its shortcuts, only where they differ from the defaults; [] = none. */
+  shortcuts: z.record(z.string().max(80), z.array(ChordSchema).max(4)).default({}),
+});
+
 export const Settings = z.looseObject({
   schemaVersion: z.number().int().default(SETTINGS_VERSION),
   general: GeneralSettings.default(() => GeneralSettings.parse({})),
@@ -94,6 +101,7 @@ export const Settings = z.looseObject({
   updates: UpdatesSettings.default(() => UpdatesSettings.parse({})),
   privacy: PrivacySettings.default(() => PrivacySettings.parse({})),
   workspace: WorkspaceSettings.default(() => WorkspaceSettings.parse({})),
+  keyboard: KeyboardSettings.default(() => KeyboardSettings.parse({})),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -119,6 +127,7 @@ export const SettingsPatch = z.strictObject({
   updates: patchOf(UpdatesSettings).optional(),
   privacy: patchOf(PrivacySettings).optional(),
   workspace: patchOf(WorkspaceSettings).optional(),
+  keyboard: patchOf(KeyboardSettings).optional(),
 });
 export type SettingsPatch = {
   general?: Partial<Settings['general']>;
@@ -127,6 +136,7 @@ export type SettingsPatch = {
   updates?: Partial<Settings['updates']>;
   privacy?: Partial<Settings['privacy']>;
   workspace?: Partial<Settings['workspace']>;
+  keyboard?: Partial<Settings['keyboard']>;
 };
 
 export const DEFAULT_SETTINGS: Settings = Settings.parse({});
@@ -142,6 +152,7 @@ export function applyPatch(settings: Settings, patch: SettingsPatch): Settings {
     updates: { ...settings.updates, ...p.updates },
     privacy: { ...settings.privacy, ...p.privacy },
     workspace: { ...settings.workspace, ...p.workspace },
+    keyboard: { ...settings.keyboard, ...p.keyboard },
   });
 }
 

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { MENU_COMMANDS } from '@shared/menu';
 import { CloseGuard } from './close-guard';
+import { effectiveKeymap } from '@shared/keymap';
 import { menuTemplate } from './menu';
 import { writeAtomic } from './services/atomic-write';
 import { FileRefRegistry } from './services/file-refs';
@@ -98,6 +99,26 @@ describe('menu', () => {
       ).toEqual([]);
       expect(items.filter((i) => i.accelerator === 'CmdOrCtrl+W').map((i) => i.label)).toEqual(['Close']);
     }
+  });
+
+  it("shows the keymap's first shortcut per command, and the user's once changed (FR-GEN-03)", () => {
+    type Item = ReturnType<typeof menuTemplate>[number];
+    const walk = (list: Item[]): Item[] =>
+      list.flatMap((m) => (Array.isArray(m.submenu) ? [m, ...walk(m.submenu)] : [m]));
+    const accel = (items: Item[], label: string) => items.find((i) => i.label === label)?.accelerator;
+    const plain = walk(menuTemplate('linux', () => undefined));
+    expect(accel(plain, 'New Layer')).toBe('CmdOrCtrl+Shift+N');
+    expect(accel(plain, 'Grid')).toBe("CmdOrCtrl+'");
+    const custom = walk(
+      menuTemplate(
+        'linux',
+        () => undefined,
+        undefined,
+        effectiveKeymap({ 'layer.new': ['Mod+Alt+N'], 'layer.duplicate': [] }),
+      ),
+    );
+    expect(accel(custom, 'New Layer')).toBe('CmdOrCtrl+Alt+N');
+    expect(accel(custom, 'Duplicate Layer')).toBeUndefined();
   });
 
   it('adds the app menu on macOS', () => {
