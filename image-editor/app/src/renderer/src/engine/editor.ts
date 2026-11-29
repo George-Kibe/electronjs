@@ -3504,6 +3504,7 @@ export class Editor {
 
   /** Gestures of the M3 tools never cross documents. */
   private dropToolDrags(): void {
+    this.rotating = null; // a Rotate View drag belongs to the document it started on
     this.gradientDrag = null;
     this.cloneStroke = null;
     this.clonePreview = null;
@@ -4376,8 +4377,9 @@ export class Editor {
     this.changed();
   }
 
-  /** Rotate View's Reset View (and Esc with the tool): upright again. */
+  /** Rotate View's Reset View (and Esc with the tool): upright again, ending a drag in progress. */
   resetViewRotation(): void {
+    this.rotating = null;
     this.rotateView(0);
   }
 

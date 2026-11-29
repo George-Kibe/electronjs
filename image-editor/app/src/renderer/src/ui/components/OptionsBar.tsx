@@ -439,6 +439,7 @@ function RotateViewOptions({ rotation, onRotateView }: Pick<Props, 'rotation' | 
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') onRotateView(0); // as Esc on the canvas
           }}
           className="bg-ui-bg border-ui-border w-16 rounded border px-1 py-0.5 tabular-nums"
         />

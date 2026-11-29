@@ -105,6 +105,12 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (fami
           ))}
         </ul>
       )}
+      {open && loading && matches.length === 0 && (
+        // Nothing matches yet, but the installed fonts are still on their way.
+        <span role="status" className="text-ui-muted absolute top-full left-8 z-50 px-2 py-1">
+          Loading fonts…
+        </span>
+      )}
     </span>
   );
 }
