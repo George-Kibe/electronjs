@@ -1,4 +1,4 @@
-import { tileRange } from '@shared/iep-schema';
+import { tileRange, MAX_CHANNELS } from '@shared/iep-schema';
 import {
   accumulateDabs,
   applyMaskStroke,
@@ -23,6 +23,7 @@ import {
   SetGuidesCommand,
   SetLayerMaskCommand,
   SetSelectionCommand,
+  ChannelsCommand,
   SetShapeCommand,
   SetTextCommand,
   TreeCommand,
@@ -436,6 +437,8 @@ export type EditorSnapshot = {
   } | null;
   /** The selection's outline for the marching ants (doc px SVG path) and its bounds; null = none. */
   selection: { outline: string; bounds: Bounds } | null;
+  /** Saved selections in the document (FR-SEL-07), in the order they were saved. */
+  channels: Array<{ id: string; name: string }>;
   /** A marquee being dragged: the shape it will add (doc px), before it becomes a selection. */
   marquee: { shape: MarqueeShape; rect: Bounds } | null;
   /** The Gradient tool's line being dragged, in document px. */
@@ -1342,6 +1345,7 @@ export class Editor {
       crop: this.cropState(),
       // While selected pixels float, the box shows where they go instead of the marching ants.
       selection: this.transformShown()?.doc ? null : this.selectionState(),
+      channels: (this.doc?.channels ?? []).map((c) => ({ id: c.id, name: c.name })),
       marquee: this.marqueeState(),
       gradientLine: this.gradientDrag && { start: this.gradientDrag.start, end: this.gradientDrag.end },
       cloneSource: this.cloneSourceShown(),
@@ -3112,6 +3116,60 @@ export class Editor {
   }
 
   /** Select › Deselect (Ctrl+D). */
+  // ---- saved selections (FR-SEL-07) -------------------------------------------------------------------
+
+  /** Select › Save Selection…: the selection becomes a channel in the document (one undo step). */
+  saveSelection(name: string): void {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    if (!doc.selection) return this.notice('Make a selection to save first.');
+    if (doc.channels.length >= MAX_CHANNELS)
+      return this.notice(`A document keeps up to ${MAX_CHANNELS} saved selections. Delete one first.`);
+    const channel = {
+      id: `C${crypto.randomUUID().slice(0, 8)}`,
+      name: name.trim().slice(0, 255) || nextChannelName(doc.channels.map((c) => c.name)),
+      grid: maskGridOf(doc.selection, doc, 0),
+    };
+    this.exec(new ChannelsCommand('Save Selection', [...doc.channels, channel]));
+  }
+
+  /**
+   * Select › Load Selection…: a saved selection as the selection, or added to, subtracted from or
+   * intersected with it; `invert` loads what it leaves out.
+   */
+  loadSelection(id: string, op: SelectionOp, invert: boolean): void {
+    const doc = this.doc;
+    if (!doc) return;
+    const channel = doc.channels.find((c) => c.id === id);
+    if (!channel)
+      return this.notice(
+        doc.channels.length ? 'That saved selection is gone.' : 'This document has no saved selections yet.',
+      );
+    if (this.busy) return this.notice(`Wait for ${this.job?.label ?? 'the current action'} to finish.`);
+    let shape = gridToSelection(channel.grid, doc.width, doc.height) ?? Mask.empty(doc.width, doc.height);
+    if (invert) shape = shape.invert();
+    const next =
+      op === 'replace' || !doc.selection
+        ? op === 'subtract' || op === 'intersect'
+          ? null
+          : shape
+        : doc.selection.combine(op, shape);
+    this.exec(new SetSelectionCommand('Load Selection', next && !next.isEmpty ? next : null));
+  }
+
+  /** Removes a saved selection (one undo step). */
+  deleteChannel(id: string): void {
+    const doc = this.doc;
+    if (!doc?.channels.some((c) => c.id === id)) return;
+    this.exec(
+      new ChannelsCommand(
+        'Delete Channel',
+        doc.channels.filter((c) => c.id !== id),
+      ),
+    );
+  }
+
   deselect(): void {
     if (this.doc?.selection) this.setSelection(null, 'Deselect');
   }
@@ -4261,11 +4319,16 @@ export class Editor {
   /** Every raster layer's tiles as plain bytes for the ops worker (structured-cloned, never mutated). */
   /** Every raster layer's tiles for a pixel job, and its mask under `<id>#mask` (resampled the same way). */
   private layerTiles(): LayerTiles[] {
-    return this.doc!.allLayers().flatMap((l) => [
-      ...(hasPixels(l) ? [fromGrid(l.id, l.tiles)] : []),
-      // Adjustment layers have only their mask.
-      ...(l.type !== 'group' && l.mask ? [fromGrid(`${l.id}#mask`, l.mask.grid)] : []),
-    ]);
+    return this.doc!.allLayers()
+      .flatMap((l) => [
+        ...(hasPixels(l) ? [fromGrid(l.id, l.tiles)] : []),
+        // Adjustment layers have only their mask.
+        ...(l.type !== 'group' && l.mask ? [fromGrid(`${l.id}#mask`, l.mask.grid)] : []),
+      ])
+      .concat(
+        // Saved selections (FR-SEL-07) are resampled and turned with the pixels.
+        this.doc!.channels.map((c) => fromGrid(`#channel:${c.id}`, c.grid)),
+      );
   }
 
   /**
@@ -5296,6 +5359,12 @@ function withLayerTiles(doc: Document, id: string, tiles: TileGrid): Document {
 }
 
 /** A layer mask's RGBA grid showing `shown` (coverage in alpha); tiles equal to `background` are left out. */
+/** The next free name for a saved selection: Alpha 1, Alpha 2, … (as in Photoshop). */
+export function nextChannelName(names: readonly string[]): string {
+  const taken = new Set(names);
+  for (let n = 1; ; n++) if (!taken.has(`Alpha ${n}`)) return `Alpha ${n}`;
+}
+
 function maskGridOf(shown: Mask, doc: Document, background: 0 | 255): TileGrid {
   const grid = new TileGrid();
   for (const key of tileKeysInRect(0, 0, doc.width, doc.height)) {

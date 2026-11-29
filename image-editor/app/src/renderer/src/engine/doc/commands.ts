@@ -3,6 +3,7 @@ import { TILE_BYTES, TileGrid } from '../tiles/tile';
 import {
   createRasterLayer,
   hasPixels,
+  type Channel,
   type Document,
   type Layer,
   type LayerMask,
@@ -350,6 +351,8 @@ export type TreeEdit = {
   canvas?: CanvasGeometry;
   /** A new selection (a transformed selection); left out = unchanged, unless the canvas changes. */
   selection?: Mask | null;
+  /** The saved selections after a canvas change (FR-SEL-07); left out = unchanged. */
+  channels?: Channel[];
 };
 
 export type CanvasGeometry = {
@@ -364,8 +367,13 @@ export type CanvasGeometry = {
  * they are exact inverses and cost O(layers), never O(pixels).
  */
 export class TreeCommand implements Command {
-  private before: { root: Layer[]; active: string; canvas: CanvasGeometry; selection: Mask | null } | null =
-    null;
+  private before: {
+    root: Layer[];
+    active: string;
+    canvas: CanvasGeometry;
+    selection: Mask | null;
+    channels: Channel[];
+  } | null = null;
   private after: TreeEdit | null = null;
 
   constructor(
@@ -379,9 +387,11 @@ export class TreeCommand implements Command {
     active: string,
     canvas?: CanvasGeometry,
     selection?: Mask | null,
+    channels?: Channel[],
   ): DirtySet {
     doc.layers.splice(0, doc.layers.length, ...root);
     doc.activeLayerId = active;
+    if (channels) doc.channels = channels;
     if (canvas) {
       doc.width = canvas.width;
       doc.height = canvas.height;
@@ -403,6 +413,7 @@ export class TreeCommand implements Command {
         active: doc.activeLayerId,
         canvas: { width: doc.width, height: doc.height, guides: doc.meta.guides },
         selection: doc.selection,
+        channels: doc.channels,
       };
       this.after = this.build(doc);
       if (this.after.root.length === 0) throw new Error('A document needs at least one layer');
@@ -414,6 +425,7 @@ export class TreeCommand implements Command {
       a.activeLayerId,
       a.canvas,
       this.setsSelection ? (a.selection ?? null) : undefined,
+      a.channels,
     );
   }
 
@@ -425,11 +437,14 @@ export class TreeCommand implements Command {
       b.active,
       this.after?.canvas ? b.canvas : undefined,
       this.setsSelection ? b.selection : undefined,
+      this.after?.channels ? b.channels : undefined,
     );
   }
 
   sizeBytes(): number {
-    return 512 + (this.after?.newTileBytes ?? 0);
+    // The channels a canvas edit replaced are kept for undo: they count too (the new ones are in newTileBytes).
+    const replaced = this.after?.channels && this.before ? channelBytes(this.before.channels) : 0;
+    return 512 + (this.after?.newTileBytes ?? 0) + replaced;
   }
 
   *tileHolders(): Iterable<TileHolder> {
@@ -442,6 +457,44 @@ export class TreeCommand implements Command {
  * Replaces the selection (marquee, lasso, wand, Select All/None/Inverse, Reselect; FR-SEL-01..05). Masks are
  * immutable, so before/after are references. Selection changes are history steps, as in Photoshop.
  */
+const channelBytes = (list: readonly Channel[]) => list.reduce((n, c) => n + c.grid.size * TILE_BYTES, 0);
+
+/**
+ * Select › Save Selection / deleting a saved selection (FR-SEL-07): replaces the document's channels, one
+ * undo step. Channels are immutable (their tiles are shared), so do/undo just swap the lists.
+ */
+export class ChannelsCommand implements Command {
+  private before: Channel[] | null = null;
+
+  constructor(
+    readonly label: string,
+    private readonly after: Channel[],
+  ) {}
+
+  do(doc: Document): DirtySet {
+    this.before ??= doc.channels;
+    doc.channels = this.after;
+    return { layerIds: [], tiles: [] };
+  }
+
+  undo(doc: Document): DirtySet {
+    doc.channels = this.before!;
+    return { layerIds: [], tiles: [] };
+  }
+
+  sizeBytes(): number {
+    // Every channel this step holds that the other side does not: an added one, and a deleted one kept for
+    // undo (after a reopen, or once the step that made it is gone, this step is its only owner).
+    const before = new Set(this.before ?? []);
+    const after = new Set(this.after);
+    const only = [
+      ...this.after.filter((c) => !before.has(c)),
+      ...(this.before ?? []).filter((c) => !after.has(c)),
+    ];
+    return 64 + channelBytes(only);
+  }
+}
+
 export class SetSelectionCommand implements Command {
   private before: Mask | null = null;
 

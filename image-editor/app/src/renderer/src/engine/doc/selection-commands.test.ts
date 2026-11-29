@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { History } from '../history/history';
 import { TileGrid } from '../tiles/tile';
-import { SetSelectionCommand } from './commands';
+import { ChannelsCommand, SetSelectionCommand } from './commands';
 import { createRasterLayer, Document } from './document';
 import { cropDocument, rotateCanvas } from './geometry';
 import { ellipseMask, Mask, rectMask } from './selection';
@@ -65,5 +65,46 @@ describe('canvas changes drop the selection', () => {
     expect(d.selection).toBeNull();
     history.undo();
     expect(d.selection).toBe(sel);
+  });
+});
+
+describe('ChannelsCommand (FR-SEL-07)', () => {
+  it('adds and removes saved selections as single undo steps', () => {
+    const d = new Document(64, 64, createRasterLayer('bg', TileGrid.filled(64, 64, [255, 255, 255, 255])));
+    const history = new History(d);
+    const a = { id: 'A', name: 'Alpha 1', grid: TileGrid.filled(64, 64, [0, 0, 0, 255]) };
+    history.execute(new ChannelsCommand('Save Selection', [a]));
+    expect(d.channels).toEqual([a]);
+    history.execute(new ChannelsCommand('Delete Channel', []));
+    expect(d.channels).toEqual([]);
+    history.undo();
+    expect(d.channels).toEqual([a]);
+    history.undo();
+    expect(d.channels).toEqual([]);
+    history.redo();
+    expect(d.channels[0]).toBe(a);
+    expect(d.channels[0]!.grid.pixel(10, 10)).toEqual([0, 0, 0, 255]); // the pixels came back with it
+    history.redo();
+    expect(d.channels).toEqual([]);
+  });
+
+  it('counts the pixels each step keeps: an added channel, and a deleted one held for undo', () => {
+    const d = new Document(
+      512,
+      512,
+      createRasterLayer('bg', TileGrid.filled(512, 512, [255, 255, 255, 255])),
+    );
+    const a = { id: 'A', name: 'Alpha 1', grid: TileGrid.filled(512, 512, [0, 0, 0, 255]) }; // 4 tiles
+    d.channels = [a]; // as opened from a file: no earlier step owns it
+    const remove = new ChannelsCommand('Delete Channel', []);
+    remove.do(d);
+    expect(remove.sizeBytes()).toBeGreaterThanOrEqual(4 * 256 * 256 * 4);
+    const add = new ChannelsCommand('Save Selection', [a]);
+    add.do(d);
+    expect(add.sizeBytes()).toBeGreaterThanOrEqual(4 * 256 * 256 * 4);
+    // Renaming-free no-op: the same list holds nothing new.
+    const same = new ChannelsCommand('Save Selection', d.channels);
+    same.do(d);
+    expect(same.sizeBytes()).toBeLessThan(1024);
   });
 });

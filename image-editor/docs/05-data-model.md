@@ -107,6 +107,7 @@ project.iep (zip)
 ├── layers/<layerId>/tiles.bin     raster/text/shape cache tiles (see tile encoding)
 ├── masks/<layerId>/tiles.bin      mask tiles (1 channel)
 ├── selection/tiles.bin            optional saved selection (one channel; `document.selection` names it)
+├── channels/<n>/tiles.bin         saved selections (FR-SEL-07; one channel each; `document.channels` lists them)
 └── fonts.json                     fonts referenced by text layers (family/postscript names; fonts are NOT embedded)
 ```
 
@@ -146,6 +147,13 @@ Curves channels default to the identity) and an optional `mask` stored like a ra
 Raster, text and shape layers may carry `styles` (`LayerStyles` in §1, as built in M3; absent = none):
 only the settings are stored, the effects are computed again on open. Out-of-range styles open as none;
 effects the reader does not know are kept and written back.
+The document may carry `channels` (as built in M4 slice 5, FR-SEL-07): `[{ id, name, tiles }]`, the saved
+selections in the order they were saved, each one channel of coverage at `channels/<n>/tiles.bin` (the
+index, never the id or name, makes the path). A channel whose entry is missing or damaged (a file re-saved
+by an older version keeps the list but not the tiles) is left out and the document opens read-only. In
+memory a channel is an RGBA grid with coverage in alpha, like a layer mask, so crop, canvas size,
+rotation, flips, Image Size and straighten transform it with the pixels; it is clipped to the new canvas.
+Channels are not part of history snapshots and are not exported to PSD.
 A layer type the reader does not know is left out and
 the document opens read-only (Save becomes Save As), so it is never silently dropped from the original
 file. The manifest is validated with zod on load. Unknown fields are preserved on save (forward

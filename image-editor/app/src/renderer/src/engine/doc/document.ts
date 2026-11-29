@@ -431,6 +431,9 @@ export const DEFAULT_META: DocumentMeta = {
   exif: null,
 };
 
+/** A saved selection (FR-SEL-07): its coverage in the alpha of an RGBA grid, as a layer mask stores it. */
+export type Channel = { readonly id: string; readonly name: string; readonly grid: TileGrid };
+
 /**
  * Document model (docs/05 §1), M1 subset: a tree of raster layers and groups. `layers` holds the root level
  * (bottom → top). Mutated only by Commands (engine/doc/commands.ts).
@@ -444,6 +447,11 @@ export class Document {
    * SetSelectionCommand and by commands that change the canvas size (which drop it).
    */
   selection: Mask | null = null;
+  /**
+   * Saved selections (FR-SEL-07, Select › Save Selection): canvas-sized, following every canvas change.
+   * Changed only by ChannelsCommand and by the canvas commands (TreeCommand).
+   */
+  channels: Channel[] = [];
 
   constructor(
     /** Canvas size in px. Changed only by commands (crop, image/canvas size, rotate: TreeCommand). */

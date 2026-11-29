@@ -141,3 +141,107 @@ describe('canvas geometry commands (FR-TRF-01..03)', () => {
     expect(state(d)).toEqual(before);
   });
 });
+
+describe('saved selections follow the canvas (FR-SEL-07)', () => {
+  /** A doc with one channel: the 10 × 10 square at (20, 30). */
+  const withChannel = () => {
+    const d = doc();
+    const rgba = new Uint8Array(W * H * 4);
+    for (let y = 30; y < 40; y++) for (let x = 20; x < 30; x++) rgba[(y * W + x) * 4 + 3] = 255;
+    d.channels = [{ id: 'C1', name: 'Alpha 1', grid: TileGrid.fromRgba(W, H, rgba) }];
+    return d;
+  };
+  const covered = (d: Document, x: number, y: number) => d.channels[0]!.grid.pixel(x, y)[3];
+
+  it('crop and canvas size move it, keep only what is on the canvas, and undo exactly', () => {
+    const d = withChannel();
+    const before = d.channels;
+    const history = new History(d);
+    history.execute(cropDocument(d, { x: 25, y: 0, width: 100, height: 100 }, false)!);
+    expect([covered(d, 0, 30), covered(d, 4, 39), covered(d, 5, 30)]).toEqual([255, 255, 0]);
+    expect(d.channels[0]!.grid.pixel(-1, 30)).toEqual([0, 0, 0, 0]); // the part left of the crop is gone
+    history.undo();
+    expect(d.channels).toBe(before);
+    history.execute(resizeCanvas(d, W + 10, H, { x: 1, y: 0 })!);
+    expect(covered(d, 30, 30)).toBe(255);
+    expect(covered(d, 29, 30)).toBe(0);
+  });
+
+  it('turns and flips with the canvas; a canvas edit without channels leaves the list alone', () => {
+    const d = withChannel();
+    new History(d).execute(rotateCanvas(d, 1));
+    // 90° CW: (x, y) → (H − 1 − y, x).
+    expect(covered(d, H - 1 - 30, 20)).toBe(255);
+    expect(covered(d, H - 1 - 40, 20)).toBe(0);
+    const f = withChannel();
+    new History(f).execute(flipCanvas(f, 'horizontal'));
+    expect(covered(f, W - 1 - 20, 30)).toBe(255);
+    const plain = doc();
+    const list = plain.channels;
+    new History(plain).execute(rotateCanvas(plain, 2));
+    expect(plain.channels).toBe(list);
+  });
+
+  it('resampled pixels (Image Size, Rotate) install the channel computed with them', () => {
+    const d = withChannel();
+    const grids = new Map(
+      d.allLayers().flatMap((l) => (l.type === 'raster' ? [[l.id, l.tiles] as const] : [])),
+    );
+    const half = new Uint8Array(150 * 100 * 4);
+    half[(15 * 150 + 10) * 4 + 3] = 255;
+    grids.set('#channel:C1', TileGrid.fromRgba(150, 100, half));
+    new History(d).execute(
+      replacePixels('Image Size', grids, { width: 150, height: 100, guides: d.meta.guides }),
+    );
+    expect(covered(d, 10, 15)).toBe(255);
+    expect(d.channels[0]!.name).toBe('Alpha 1');
+  });
+});
+
+describe('saved selections: every canvas edit is an exact do → undo → redo (FR-SEL-07)', () => {
+  /** A soft-edged channel across the tile edge at x = 256 (the canvas is 300 wide). */
+  const soft = () => {
+    const d = doc();
+    const rgba = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++)
+        rgba[(y * W + x) * 4 + 3] = Math.max(0, 255 - Math.abs(x - 256) * 6 - (y % 7));
+    d.channels = [{ id: 'C1', name: 'Edge', grid: TileGrid.fromRgba(W, H, rgba) }];
+    return d;
+  };
+  /** Every pixel's coverage, with the canvas size. */
+  const coverage = (d: Document) => {
+    const g = d.channels[0]!.grid;
+    const out: number[] = [d.width, d.height];
+    for (let y = 0; y < d.height; y++) for (let x = 0; x < d.width; x++) out.push(g.pixel(x, y)[3]!);
+    return out;
+  };
+  const resampled = (d: Document) => {
+    const grids = new Map(
+      d.allLayers().flatMap((l) => (l.type === 'raster' ? [[l.id, l.tiles] as const] : [])),
+    );
+    const rgba = new Uint8Array(W * H * 4);
+    for (let i = 3; i < rgba.length; i += 16) rgba[i] = 77;
+    grids.set('#channel:C1', TileGrid.fromRgba(W, H, rgba));
+    return replacePixels('Image Size', grids, { width: W, height: H, guides: d.meta.guides });
+  };
+
+  it.each([
+    ['crop', (d: Document) => cropDocument(d, { x: 200, y: 10, width: 90, height: 150 }, true)!],
+    ['canvas size', (d: Document) => resizeCanvas(d, W + 30, H - 20, { x: 0.5, y: 1 })!],
+    ['rotate 90°', (d: Document) => rotateCanvas(d, 3)],
+    ['flip', (d: Document) => flipCanvas(d, 'vertical')],
+    ['resampled pixels', resampled],
+  ] as const)('%s', (_name, make) => {
+    const d = soft();
+    const history = new History(d);
+    const original = coverage(d);
+    history.execute(make(d));
+    const after = coverage(d);
+    expect(after).not.toEqual(original);
+    history.undo();
+    expect(coverage(d)).toEqual(original);
+    history.redo();
+    expect(coverage(d)).toEqual(after);
+  });
+});

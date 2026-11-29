@@ -280,6 +280,9 @@ export function menuTemplate(
             cmd('Feather…', 'select.feather'),
           ],
         },
+        { type: 'separator' },
+        cmd('Load Selection…', 'select.loadSelection'),
+        cmd('Save Selection…', 'select.saveSelection'),
       ],
     },
     {

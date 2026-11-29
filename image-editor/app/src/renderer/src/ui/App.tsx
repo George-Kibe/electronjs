@@ -13,6 +13,7 @@ import type { PanelId } from '@shared/settings';
 import {
   Editor,
   isPaintTool,
+  nextChannelName,
   type EditorSnapshot,
   type EditorState,
   type Tool,
@@ -59,7 +60,13 @@ import { Scrollbars } from './components/Scrollbars';
 import { SelectionOverlay } from './components/SelectionOverlay';
 import { TransformOverlay } from './components/TransformOverlay';
 import { ViewTurn } from './components/ViewTurn';
-import { ColorRangeDialog, ModifyDialog, type ModifyKind } from './components/SelectionDialogs';
+import {
+  ColorRangeDialog,
+  LoadSelectionDialog,
+  ModifyDialog,
+  SaveSelectionDialog,
+  type ModifyKind,
+} from './components/SelectionDialogs';
 import { StatusBar } from './components/StatusBar';
 import { SwatchesPanel } from './components/SwatchesPanel';
 import { TabBar } from './components/TabBar';
@@ -157,7 +164,9 @@ export function App() {
     'imageSize' | 'canvasSize' | 'rotate' | 'trim' | 'newGuide' | null
   >(null);
   /** Select › Modify › … or Select › Color Range (FR-SEL-05). */
-  const [selectDialog, setSelectDialog] = useState<ModifyKind | 'colorRange' | null>(null);
+  const [selectDialog, setSelectDialog] = useState<
+    ModifyKind | 'colorRange' | 'saveSelection' | 'loadSelection' | null
+  >(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const swatches = useSwatches();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -444,6 +453,13 @@ export function App() {
       'select.contract': () => editor?.hasSelection && setSelectDialog('contract'),
       'select.border': () => editor?.hasSelection && setSelectDialog('border'),
       'select.smooth': () => editor?.hasSelection && setSelectDialog('smooth'),
+      // Saved selections (FR-SEL-07).
+      'select.saveSelection': () =>
+        editor?.hasSelection ? setSelectDialog('saveSelection') : editor?.saveSelection(''),
+      'select.loadSelection': () =>
+        editor?.getSnapshot().channels.length
+          ? setSelectDialog('loadSelection')
+          : editor?.loadSelection('', 'replace', false),
     }),
     [actions, files, editor, clipboard, workspace, setWorkspace, updates.check, ai],
   );
@@ -888,16 +904,46 @@ export function App() {
           }}
         />
       )}
-      {selectDialog && selectDialog !== 'colorRange' && editor && (
-        <ModifyDialog
-          kind={selectDialog}
+      {selectDialog === 'saveSelection' && editor && snap && (
+        <SaveSelectionDialog
+          defaultName={nextChannelName(snap.channels.map((c) => c.name))}
           onCancel={() => setSelectDialog(null)}
-          onApply={(op) => {
+          onApply={(name) => {
             setSelectDialog(null);
-            void editor.modifySelection(op);
+            editor.saveSelection(name);
           }}
         />
       )}
+      {selectDialog === 'loadSelection' && editor && snap && snap.channels.length > 0 && (
+        <LoadSelectionDialog
+          channels={snap.channels}
+          hasSelection={editor.hasSelection}
+          onCancel={() => setSelectDialog(null)}
+          onDelete={(id) => {
+            editor.deleteChannel(id);
+            // The last one gone: the dialog closes (and does not come back on undo).
+            if (snap.channels.length <= 1) setSelectDialog(null);
+          }}
+          onApply={(id, op, invert) => {
+            setSelectDialog(null);
+            editor.loadSelection(id, op, invert);
+          }}
+        />
+      )}
+      {selectDialog &&
+        selectDialog !== 'colorRange' &&
+        selectDialog !== 'saveSelection' &&
+        selectDialog !== 'loadSelection' &&
+        editor && (
+          <ModifyDialog
+            kind={selectDialog}
+            onCancel={() => setSelectDialog(null)}
+            onApply={(op) => {
+              setSelectDialog(null);
+              void editor.modifySelection(op);
+            }}
+          />
+        )}
       {preferencesOpen && (
         <PreferencesDialog
           settings={prefs.settings}

@@ -83,3 +83,109 @@ export function ColorRangeDialog(props: {
     </FormDialog>
   );
 }
+
+/** Select › Save Selection… (FR-SEL-07): the selection is kept in the document under a name. */
+export function SaveSelectionDialog(props: {
+  defaultName: string;
+  onApply: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(props.defaultName);
+  return (
+    <FormDialog
+      title="Save Selection"
+      valid={name.trim().length > 0 && name.length <= 255}
+      onApply={() => props.onApply(name.trim())}
+      onCancel={props.onCancel}
+    >
+      <label className="flex items-center gap-2">
+        <span className="text-ui-muted w-20 shrink-0">Name</span>
+        <input
+          aria-label="Name"
+          value={name}
+          autoFocus
+          maxLength={255}
+          onChange={(e) => setName(e.target.value)}
+          className="bg-ui-bg border-ui-border min-w-0 flex-1 rounded border px-1.5 py-1"
+        />
+      </label>
+    </FormDialog>
+  );
+}
+
+const LOAD_OPS = [
+  ['replace', 'New selection'],
+  ['add', 'Add to selection'],
+  ['subtract', 'Subtract from selection'],
+  ['intersect', 'Intersect with selection'],
+] as const;
+export type LoadOp = (typeof LOAD_OPS)[number][0];
+
+/**
+ * Select › Load Selection… (FR-SEL-07): a saved selection as the selection, or combined with it; Invert
+ * loads what it leaves out. Delete removes the saved selection from the document.
+ */
+export function LoadSelectionDialog(props: {
+  channels: Array<{ id: string; name: string }>;
+  hasSelection: boolean;
+  onApply: (id: string, op: LoadOp, invert: boolean) => void;
+  onDelete: (id: string) => void;
+  onCancel: () => void;
+}) {
+  const [id, setId] = useState(props.channels.at(-1)?.id ?? '');
+  const [op, setOp] = useState<LoadOp>('replace');
+  const [invert, setInvert] = useState(false);
+  const chosen = props.channels.find((c) => c.id === id) ?? props.channels.at(-1);
+  return (
+    <FormDialog
+      title="Load Selection"
+      valid={Boolean(chosen)}
+      onApply={() => chosen && props.onApply(chosen.id, props.hasSelection ? op : 'replace', invert)}
+      onCancel={props.onCancel}
+    >
+      <label className="flex items-center gap-2">
+        <span className="text-ui-muted w-20 shrink-0">Channel</span>
+        <select
+          aria-label="Channel"
+          value={chosen?.id ?? ''}
+          onChange={(e) => setId(e.target.value)}
+          className="bg-ui-bg border-ui-border min-w-0 flex-1 rounded border px-1 py-0.5"
+        >
+          {props.channels.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="text-ui-muted hover:text-ui-text px-1"
+          aria-label={`Delete ${chosen?.name ?? 'channel'}`}
+          title="Delete this saved selection"
+          disabled={!chosen}
+          onClick={() => chosen && props.onDelete(chosen.id)}
+        >
+          🗑
+        </button>
+      </label>
+      <label className="flex items-center gap-1.5">
+        <input type="checkbox" checked={invert} onChange={(e) => setInvert(e.target.checked)} />
+        Invert
+      </label>
+      <fieldset className="flex flex-col gap-1" disabled={!props.hasSelection}>
+        <legend className="text-ui-muted pb-1">Operation</legend>
+        {LOAD_OPS.map(([value, label]) => (
+          <label key={value} className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name="load-op"
+              checked={(props.hasSelection ? op : 'replace') === value}
+              onChange={() => setOp(value)}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+    </FormDialog>
+  );
+}

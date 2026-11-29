@@ -67,6 +67,10 @@ All notable changes to ImageEditor are documented here. The format follows
 - Edit › Transform › Distort and Perspective: drag a corner of the transform box anywhere (Distort), or
   drag a corner and its neighbour moves the opposite way (Perspective). In Free Transform, Ctrl-drag a
   corner to distort and Ctrl+Alt+Shift-drag to add perspective. The preview shows it live; Enter applies.
+- Select › Save Selection… keeps the selection in the document under a name, and Select › Load
+  Selection… brings it back as a new selection, or adds it to, subtracts it from or intersects it with
+  the current one (optionally inverted). Saved selections follow crops, rotations and resizes, and are
+  saved in the project.
 - Floating panels: click ⧉ on a panel (or drag its header off the dock) to float it over the window.
   Drag it by its header, resize it by its corner, and dock it again with ⇥ or by dropping it on the
   dock. Where it floats is remembered.

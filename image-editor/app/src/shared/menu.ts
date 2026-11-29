@@ -141,6 +141,8 @@ export const MENU_COMMANDS = [
   'select.contract',
   'select.border',
   'select.smooth',
+  'select.saveSelection',
+  'select.loadSelection',
   'layer.clip',
   'layer.unclip',
   'layer.maskRevealAll',

@@ -82,6 +82,8 @@ export type DocSnapshot = {
   layers: LayerSnapshot[];
   /** The selection as one-byte coverage tiles (FR-SEL-01..06); absent or null = nothing selected. */
   selection?: Array<[TileKey, Uint8Array]> | null;
+  /** Saved selections (FR-SEL-07), each as one-byte coverage tiles; absent = none. */
+  channels?: Array<{ id: string; name: string; tiles: Array<[TileKey, Uint8Array]> }>;
   /** Unknown manifest fields, preserved on save (docs/05 §2.1). */
   extra?: { manifest?: Record<string, unknown>; document?: Record<string, unknown> };
 };
@@ -187,6 +189,19 @@ export function toSnapshot(doc: Document): DocSnapshot {
           new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength),
         ])
       : null,
+    ...(doc.channels.length
+      ? {
+          channels: doc.channels.map((c) => ({
+            id: c.id,
+            name: c.name,
+            tiles: [...c.grid.entries()].map(([key, t]): [TileKey, Uint8Array] => {
+              const a = new Uint8Array(MASK_TILE_BYTES);
+              for (let i = 0; i < a.length; i++) a[i] = t.data[i * 4 + 3]!;
+              return [key, a];
+            }),
+          })),
+        }
+      : {}),
     ...(doc.meta.extra ? { extra: doc.meta.extra } : {}),
   };
 }
@@ -253,6 +268,20 @@ export function fromSnapshot(s: DocSnapshot): Document {
     const mask = Mask.fromTiles(tiles, s.width, s.height);
     doc.selection = mask.isEmpty ? null : mask;
   }
+  doc.channels = (s.channels ?? []).map((c) => {
+    const grid = new TileGrid();
+    for (const [key, bytes] of c.tiles) {
+      if (bytes.byteLength !== MASK_TILE_BYTES) continue; // a damaged tile is dropped, not fatal
+      const rgba = new Uint8ClampedArray(TILE_BYTES);
+      let any = false;
+      for (let i = 0; i < bytes.length; i++) {
+        rgba[i * 4 + 3] = bytes[i]!;
+        any ||= bytes[i] !== 0;
+      }
+      if (any) grid.set(key, createTile(rgba));
+    }
+    return { id: c.id, name: c.name, grid };
+  });
   return doc;
 }
 

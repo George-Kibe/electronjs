@@ -261,6 +261,14 @@ export function writeIep(
     document['selection'] = 'selection/tiles.bin';
     files['selection/tiles.bin'] = [encodeTiles(doc.selection, 1), { level: 0 }];
   } else delete document['selection']; // never keep a stale reference from another version's file
+  // Saved selections (FR-SEL-07): one channel each, at a running index (names and ids never become paths).
+  if (doc.channels?.length)
+    document['channels'] = doc.channels.map((c, i) => {
+      const path = `channels/${i}/tiles.bin`;
+      files[path] = [encodeTiles(c.tiles, 1), { level: 0 }];
+      return { id: c.id, name: c.name, tiles: path };
+    });
+  else delete document['channels'];
   const manifest = {
     ...doc.extra?.manifest,
     format: 'iep',
@@ -466,7 +474,39 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
       selectionIndex = null;
     }
   }
-  const selectionBytes = (selectionIndex?.index.length ?? 0) * MASK_TILE_BYTES;
+  // Saved selections (FR-SEL-07): one that is missing or damaged is left out, and the document opens
+  // read-only so the file that has it is never saved over without it.
+  const canvasTiles = {
+    tx0: 0,
+    ty0: 0,
+    tx1: Math.ceil(width / TILE_SIZE),
+    ty1: Math.ceil(height / TILE_SIZE),
+  };
+  const channelIndexes: Array<{ id: string; name: string; bin: Uint8Array; index: TileIndex[] }> = [];
+  let missingChannels = 0;
+  const channelIds = new Set<string>();
+  for (const c of manifest.document.channels ?? []) {
+    const bin = entries[c.tiles];
+    // A second channel with the same id is damage too: it is left out and the file opens read-only.
+    if (!bin || channelIds.has(c.id)) {
+      missingChannels++;
+      continue;
+    }
+    try {
+      channelIndexes.push({ id: c.id, name: c.name, bin, index: indexTiles(bin, canvasTiles, 1) });
+      channelIds.add(c.id);
+    } catch {
+      missingChannels++;
+    }
+  }
+  if (missingChannels > 0)
+    reasons.push(
+      `${missingChannels} saved selection${missingChannels === 1 ? ' is' : 's are'} missing from this file.`,
+    );
+  // In memory the selection stays one byte a pixel; channels become RGBA grids, like layer masks.
+  const selectionBytes =
+    (selectionIndex?.index.length ?? 0) * MASK_TILE_BYTES +
+    channelIndexes.reduce((n, c) => n + c.index.length, 0) * TILE_BYTES;
   if (tileCount * TILE_BYTES + selectionBytes > opts.maxTileBytes)
     throw new IepError('This project is too large to open with the current memory budget.');
 
@@ -576,6 +616,19 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
     }
   }
 
+  const channels: NonNullable<DocSnapshot['channels']> = [];
+  for (const c of channelIndexes) {
+    try {
+      channels.push({
+        id: c.id,
+        name: c.name,
+        tiles: c.index.map((t) => [tileKey(t.tx, t.ty), decodeTile(c.bin, t, MASK_TILE_BYTES)]),
+      });
+    } catch {
+      reasons.push(`The saved selection “${c.name}” is damaged.`);
+    }
+  }
+
   const d = manifest.document;
   const exifPath = d.exif;
   const extraManifest = pick(manifest, KNOWN_MANIFEST_KEYS);
@@ -591,6 +644,7 @@ export function readIep(bytes: Uint8Array, opts: IepReadOptions): IepReadResult 
     activeLayerId: d.activeLayerId && ids.has(d.activeLayerId) ? d.activeLayerId : layers.at(-1)!.id,
     layers,
     selection,
+    ...(channels.length ? { channels } : {}),
     ...(extraManifest || extraDocument
       ? {
           extra: {

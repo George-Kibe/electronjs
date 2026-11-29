@@ -238,6 +238,8 @@ export const KEYMAP_COMMANDS: readonly KeymapCommand[] = [
   { id: 'select.subject', group: 'Select', label: 'Subject', keys: [] },
   { id: 'select.border', group: 'Select', label: 'Modify › Border…', keys: [] },
   { id: 'select.smooth', group: 'Select', label: 'Modify › Smooth…', keys: [] },
+  { id: 'select.loadSelection', group: 'Select', label: 'Load Selection…', keys: [] },
+  { id: 'select.saveSelection', group: 'Select', label: 'Save Selection…', keys: [] },
   { id: 'select.expand', group: 'Select', label: 'Modify › Expand…', keys: [] },
   { id: 'select.contract', group: 'Select', label: 'Modify › Contract…', keys: [] },
   { id: 'select.feather', group: 'Select', label: 'Modify › Feather…', keys: ['Shift+F6'] },
