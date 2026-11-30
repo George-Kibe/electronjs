@@ -13,7 +13,9 @@ on:
     paths:
       - '.github/workflows/image-editor-release.yml'
       - 'image-editor/app/electron-builder.yml'
+      - 'image-editor/app/electron-builder.offline.yml'
       - 'image-editor/app/scripts/check-packaged.mjs'
+      - 'image-editor/app/scripts/bundle-models.mjs'
   workflow_dispatch:
 
 permissions:
@@ -44,6 +46,10 @@ jobs:
           - { name: macos, os: macos-latest, args: --mac --x64 --arm64 }
           # Separate manifests per arch (latest-linux.yml, latest-linux-arm64.yml).
           - { name: linux, os: ubuntu-24.04, args: --linux --x64 --arm64 }
+          # The offline installers (docs/01 Q3): the same builds with the AI models bundled; installers only.
+          - { name: windows-offline, os: windows-latest, args: --win --x64 --arm64 --config electron-builder.offline.yml, offline: true }
+          - { name: macos-offline, os: macos-latest, args: --mac --x64 --arm64 --config electron-builder.offline.yml, offline: true }
+          - { name: linux-offline, os: ubuntu-24.04, args: --linux --x64 --arm64 --config electron-builder.offline.yml, offline: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -93,6 +99,17 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: .
         run: sudo apt-get update && sudo apt-get install -y rpm
+
+      # The offline installer bundles the registry's models (pinned URLs, size and SHA-256 checked).
+      - name: Cache the AI models
+        if: matrix.offline
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: image-editor/app/test/fixtures/models/.cache
+          key: ai-models-all-${{ hashFiles('image-editor/app/src/shared/models.ts') }}
+      - name: Bundle the AI models
+        if: matrix.offline
+        run: node test/fixtures/models/fetch.mjs && node scripts/bundle-models.mjs
 
       - name: Build the app
         env:
@@ -147,8 +164,8 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm exec electron-builder ${{ matrix.args }} --publish never
 
-      - name: Every build bundles its own sharp binaries
-        run: node scripts/check-packaged.mjs dist
+      - name: Every build bundles its own sharp binaries (and the offline ones every model)
+        run: node scripts/check-packaged.mjs dist ${{ matrix.offline && '--offline' || '' }}
 
       # Post-package smoke test on the native arch: codec-host starts and decodes a fixture, and the security
       # baseline holds, in the build that ships (signed, all archs).
@@ -169,6 +186,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p release
+          if [ "${{ matrix.offline }}" = "true" ]; then
+            # The offline installers only: no update manifests or packages, so updates keep coming from the
+            # regular installers' manifests (an update keeps the models the first start copied in).
+            find dist -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) \
+              -exec cp {} release/ \;
+            ls -l release
+            exit 0
+          fi
           # Installers, update packages, blockmaps (differential updates) and the update manifests.
           find dist -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.zip' -o -name '*.AppImage' \
             -o -name '*.deb' -o -name '*.rpm' -o -name '*.blockmap' -o -name 'latest*.yml' -o -name 'beta*.yml' \) \

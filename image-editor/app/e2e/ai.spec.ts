@@ -71,7 +71,8 @@ test(`[${target}] Remove Background and Select Subject: first-use download, a la
   await expect(layers.getByRole('button', { name: 'Edit Background mask' })).toBeVisible();
   // The wall is hidden now (the checkerboard shows through); the mug stays.
   await expect.poll(() => at(60, 60)).not.toEqual(wall);
-  expect(await at(372, 222)).toEqual(mug);
+  // Polled too: the wall's tiles can be on screen a frame before the mug's (it flaked on Ubuntu CI).
+  await expect.poll(() => at(372, 222)).toEqual(mug);
 
   // Undo takes the mask away.
   await win.keyboard.press('ControlOrMeta+z');

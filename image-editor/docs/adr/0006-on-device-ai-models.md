@@ -82,3 +82,10 @@ onnxruntime-node in a utility process).
   installer variant is also available.
 - Quality and speed must be benchmarked in M4 on the fixture set (T-AI-01) before we commit.
 - CI enforces the model license allowlist.
+
+## Amendment (2026-11-30, M4 slice 6b): the offline installer (docs/01 Q3)
+
+An offline installer variant carries both registry models (IS-Net, U²-Net small) as `resources/models`,
+named as the app installs them. On first start main copies each into `<userData>/models` and checks it like
+a download (size and SHA-256), once: a model the user removes is not copied again. The regular installers
+are unchanged (download on first use from the pinned URLs). See docs/08 §2.

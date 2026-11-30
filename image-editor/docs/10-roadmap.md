@@ -529,14 +529,29 @@ codec-host (batch) and the `.iep` format (selection channels).
       geometry paths and pixel jobs). In `.iep`, `document.channels` lists them with one-channel tiles at
       `channels/<n>/tiles.bin`; a missing one opens the file read-only (docs/05 §2.1). E2E green on 3 OSes
       (run 46324626013).
-- [ ] Slice 6 ⚑ — batch background removal (FR-BAT-05) and the offline installer variant with the models
+- [x] Slice 6 ⚑ — batch background removal (FR-BAT-05) and the offline installer variant with the models
       bundled (Q3), in parts:
   - [x] 6a Batch Remove Background (FR-BAT-05, ADR-0011 Proposed). As built: a Remove Background action
         with the model to use; codec-host sends the image at the model's input size through main to the
         Batch window's AI worker and puts the mask into the alpha; outputs are PNG unless converted to WebP
         or AVIF (JPEG refused); a missing model is offered for download first. E2E green on 3 OSes (run
         46328076430).
-  - [ ] 6b The offline installer variant with the models bundled (Q3).
+  - [x] 6b The offline installer variant with the models bundled (Q3). As built: `electron-builder.offline.yml`
+        (resources/models from `scripts/bundle-models.mjs`, `-Offline-` installers), three more release
+        matrix entries that keep installers only, and `ModelStore.seed`, which copies the bundled models in
+        on first start (checked, once). docs/08 §2, ADR-0006 amendment. E2E green on 3 OSes (run
+        46335254579); the release dry-run built and checked all six installers (run 46332789730).
+
+M4 exit status:
+
+- [x] T-AI-01 (`engine/ai/segment.test.ts`: IS-Net and U²-Net small on the five fixture photos, IoU ≥ 0.9
+      on WebAssembly) and T-BAT-01 (`codec-host/batch.test.ts`: 50 images with a corrupt one, and cancel
+      leaving nothing partial) green in CI (run 46335254579).
+- [x] NFR-PERF-06 on the development laptop (slice 1b): IS-Net 2.4–2.5 s on WebGPU, 5.1–6.2 s on
+      WebAssembly for a 12 MP photo. The hardware matrix is M5's performance pass.
+- [x] The model license gate (`models.test.ts`: permissive licenses only, every file pinned to a commit,
+      SHA-256 and size) passes; the model is chosen (Q2) and recorded in ADR-0006 with its amendment.
+- [ ] **Maintainer:** review ADR-0011 (batch background removal, Proposed) and accept or change it.
 
 ## M5 — Hardening & v1.0
 

@@ -254,5 +254,5 @@ Reference machine ("mid-range"): 4-core CPU, 8 GB RAM, integrated GPU (Intel Iri
 | --- | --- | --- |
 | Q1 | Final product name, app ID, project file extension (`.iep` placeholder), icon | Before M1 release |
 | Q2 | Which AI segmentation model? Quality vs size (see [ADR-0006](adr/0006-on-device-ai-models.md)) | M4 start |
-| Q3 | Ship an "offline" installer variant with the AI model bundled? | M4 |
+| Q3 | Ship an "offline" installer variant with the AI model bundled? | M4. **Decided:** yes, next to the regular installers (M4 slice 6b, docs/08 §2): both models bundled, copied into the models folder on first start. |
 | Q4 | HEIC import via the OS codec (Windows HEIF extension / macOS ImageIO) as a later feature? | M5 |
