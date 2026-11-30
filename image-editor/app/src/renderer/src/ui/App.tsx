@@ -745,7 +745,7 @@ export function App() {
       </div>
       <footer
         role="status"
-        className="bg-ui-panel border-ui-border text-ui-muted flex h-6 items-center gap-4 border-t px-3 tabular-nums"
+        className="bg-ui-panel border-ui-border text-ui-muted flex h-7 items-center gap-4 border-t px-3 tabular-nums"
       >
         {snap?.doc ? (
           <>
