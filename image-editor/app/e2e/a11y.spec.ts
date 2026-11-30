@@ -13,9 +13,13 @@ async function expectAccessible(page: Page, where: string): Promise<void> {
   // Legacy mode: axe runs in the page itself (Electron cannot open the helper page it would use otherwise).
   const result = await new AxeBuilder({ page }).withTags(TAGS).setLegacyMode(true).analyze();
   const found = result.violations.map(
-    (v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+    (v) =>
+      `${v.id} (${v.impact}): ${v.help} — ${v.nodes
+        .map((n) => `${n.target.join(' ')} [${n.failureSummary?.replace(/\s+/g, ' ')}]`)
+        .join(', ')}`,
   );
-  expect(found, `${where}: WCAG 2.2 AA violations`).toEqual([]);
+  // Soft: every surface is audited and reported in one run (some findings appear on one platform only).
+  expect.soft(found, `${where}: WCAG 2.2 AA violations`).toEqual([]);
 }
 
 async function menu(app: ElectronApplication, path: string[]): Promise<void> {

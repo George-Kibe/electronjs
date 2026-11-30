@@ -32,7 +32,7 @@ test(`[${target}] opens a layered PSD: groups, adjustments, styles, a notice; sa
   const oy = box.y + Math.round((box.height - 96) / 2);
   await win.mouse.move(box.x + 5, box.y + 5);
   await expect.poll(() => canvasPixel(win, ox + 124.5, oy + 2.5)).toEqual([255, 255, 255]);
-  expect(await canvasPixel(win, ox + 45.5, oy + 25.5)).not.toEqual([255, 255, 255]);
+  await expect.poll(() => canvasPixel(win, ox + 45.5, oy + 25.5)).not.toEqual([255, 255, 255]);
 
   // Not a project: Save asks where, and writes .iep.
   const saved = join(dir, 'from-psd');
