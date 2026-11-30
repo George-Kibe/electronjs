@@ -165,7 +165,7 @@ export function PanelDock({ workspace, onChange, panels }: Props) {
               <button
                 aria-label={`Float ${PANEL_TITLES[p.id]}`}
                 title="Float this panel (or drag its header off the dock)"
-                className="text-ui-muted hover:text-ui-text px-1"
+                className="text-ui-muted hover:text-ui-text inline-flex h-6 min-w-6 items-center justify-center px-1"
                 onClick={(e) => float(p.id, e.currentTarget.closest('section')!)}
               >
                 ⧉

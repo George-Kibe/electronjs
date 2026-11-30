@@ -11,10 +11,18 @@ type Props = {
 
 /**
  * Document tabs (FR-DOC-03, docs/03 §3): name with an unsaved-changes dot; middle-click or ✕ closes
- * (asking about unsaved changes). Arrow keys move between tabs (WAI-ARIA tabs pattern).
+ * (asking about unsaved changes). Arrow keys move between tabs (WAI-ARIA tabs pattern) and Delete closes
+ * the focused one. The tablist holds only the tabs (NFR-UX-01): each ✕ is for the pointer, out of the
+ * accessibility tree, since the keyboard closes a tab with Delete or Ctrl+W.
  */
 export function TabBar({ tabs, onActivate, onClose, onMoveOut }: Props) {
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const focused = (e.target as HTMLElement).dataset['tab'];
+    if (e.key === 'Delete' && focused) {
+      e.preventDefault();
+      e.stopPropagation(); // not Edit › Clear as well
+      return onClose(focused);
+    }
     const i = tabs.findIndex((t) => t.active);
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!step || tabs.length < 2) return;
@@ -35,6 +43,7 @@ export function TabBar({ tabs, onActivate, onClose, onMoveOut }: Props) {
       {tabs.map((t) => (
         <div
           key={t.id}
+          role="presentation"
           className={`group flex h-7 max-w-56 min-w-0 items-center rounded-t ${
             t.active ? 'bg-ui-panel text-ui-text' : 'text-ui-muted hover:bg-ui-raised/60'
           }`}
@@ -71,8 +80,9 @@ export function TabBar({ tabs, onActivate, onClose, onMoveOut }: Props) {
             {t.dirty && <span aria-hidden> •</span>}
           </button>
           <button
-            aria-label={`Close ${t.name}`}
-            title="Close (Ctrl+W)"
+            aria-hidden
+            tabIndex={-1}
+            title={`Close ${t.name} (Ctrl+W)`}
             onClick={() => onClose(t.id)}
             className={`hover:bg-ui-raised mx-1 rounded px-1 ${t.active ? '' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
           >

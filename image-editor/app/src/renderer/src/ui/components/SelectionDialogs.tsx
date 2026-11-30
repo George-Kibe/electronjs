@@ -159,7 +159,7 @@ export function LoadSelectionDialog(props: {
         </select>
         <button
           type="button"
-          className="text-ui-muted hover:text-ui-text px-1"
+          className="text-ui-muted hover:text-ui-text inline-flex h-6 min-w-6 items-center justify-center px-1"
           aria-label={`Delete ${chosen?.name ?? 'channel'}`}
           title="Delete this saved selection"
           disabled={!chosen}
@@ -175,7 +175,7 @@ export function LoadSelectionDialog(props: {
       <fieldset className="flex flex-col gap-1" disabled={!props.hasSelection}>
         <legend className="text-ui-muted pb-1">Operation</legend>
         {LOAD_OPS.map(([value, label]) => (
-          <label key={value} className="flex items-center gap-1.5">
+          <label key={value} className="flex min-h-6 items-center gap-1.5">
             <input
               type="radio"
               name="load-op"

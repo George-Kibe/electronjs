@@ -37,7 +37,7 @@ test(`[${target}] shape tool: draw editable shapes, restyle them, rasterize (FR-
   const ox = box.x + Math.round((box.width - W) / 2);
   const oy = box.y + Math.round((box.height - H) / 2);
   const at = (x: number, y: number): [number, number] => [ox + x + 0.5, oy + y + 0.5];
-  const layers = win.getByRole('listbox', { name: 'Layers' });
+  const layers = win.getByRole('treegrid', { name: 'Layers' });
   const history = win.getByRole('list', { name: 'History' });
   const options = win.getByRole('toolbar', { name: 'Tool options' });
 

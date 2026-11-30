@@ -42,7 +42,7 @@ test(`[${target}] preferences: theme, canvas surround and history steps apply at
   await steps.blur();
   await prefs.getByRole('button', { name: 'Done' }).click();
   for (let i = 0; i < 25; i++) await win.keyboard.press('ControlOrMeta+Shift+n');
-  await expect(win.getByRole('option', { name: /Layer 25/ })).toBeVisible();
+  await expect(win.getByRole('row', { name: /Layer 25/ })).toBeVisible();
   // 20 steps plus the "New" row.
   await expect(win.getByRole('list', { name: 'History' }).getByRole('listitem')).toHaveCount(21);
   await first.close();

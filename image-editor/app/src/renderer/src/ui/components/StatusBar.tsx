@@ -31,7 +31,7 @@ function ZoomField({ zoom, onZoom }: { zoom: number; onZoom: (z: number) => void
             e.currentTarget.blur();
           }
         }}
-        className="hover:bg-ui-raised focus:bg-ui-bg w-12 rounded bg-transparent px-1 text-right tabular-nums"
+        className="hover:bg-ui-raised focus:bg-ui-bg h-6 w-12 rounded bg-transparent px-1 text-right tabular-nums"
       />
       <span>%</span>
     </label>
@@ -54,7 +54,7 @@ export function StatusBar({ snap, onZoom }: { snap: EditorSnapshot; onZoom: (z: 
         {doc.sourceProfile ? ` (converted from ${doc.sourceProfile})` : ''}
       </span>
       <span className="w-28">{snap.cursor ? `X ${snap.cursor.x}  Y ${snap.cursor.y}` : ''}</span>
-      <span className="flex w-20 items-center gap-1" aria-label="Colour under the cursor">
+      <span role="group" className="flex w-20 items-center gap-1" aria-label="Colour under the cursor">
         {snap.cursor?.color && (
           <>
             <span

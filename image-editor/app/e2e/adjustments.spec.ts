@@ -34,7 +34,7 @@ const near = (win: Page, p: [number, number], rgb: [number, number, number]) =>
     .poll(async () => Math.max(...(await canvasPixel(win, ...p)).map((v, i) => Math.abs(v - rgb[i]!))))
     .toBeLessThanOrEqual(1);
 const history = (win: Page) => win.getByRole('list', { name: 'History' });
-const layers = (win: Page) => win.getByRole('listbox', { name: 'Layers' });
+const layers = (win: Page) => win.getByRole('treegrid', { name: 'Layers' });
 
 test(`[${target}] adjustment layers: add, change in Properties, hide, paint the mask, undo (FR-ADJ-01)`, async () => {
   const { app, win, close } = await launch();
@@ -95,7 +95,7 @@ test(`[${target}] Image › Adjustments: a dialog previews on the canvas and OK 
   await paintLine(win, at(40, 50), at(120, 50));
   // The background layer is the one to adjust.
   await layers(win)
-    .getByRole('option', { name: /Background/ })
+    .getByRole('row', { name: /Background/ })
     .click();
 
   // Ctrl+L: Levels; the canvas previews it; Preview off shows the original; OK applies it.

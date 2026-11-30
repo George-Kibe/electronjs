@@ -43,7 +43,7 @@ test(`[${target}] journey 1: new document → brush strokes → new layer → ex
   // A stroke on the white background, then one on a new layer at half opacity.
   await paintLine(win, at(40, 50), at(140, 50));
   await win.getByRole('button', { name: 'New layer', exact: true }).click();
-  await expect(win.getByRole('option', { name: /Layer 1/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(win.getByRole('row', { name: /Layer 1/ })).toHaveAttribute('aria-selected', 'true');
   await paintLine(win, at(40, 150), at(140, 150));
   const opacity = win.getByRole('slider', { name: 'Layer opacity' });
   await opacity.fill('50');
@@ -220,7 +220,7 @@ test(`[${target}] journey 5: open PSD → edit a text layer → export PSD → r
   {
     const { app, win, close } = await launch([join(appRoot, 'test', 'fixtures', 'psd', 'text.psd')]);
     await expect(win.getByLabel('Document', { exact: true })).toHaveText('text.psd');
-    const layers = win.getByRole('listbox', { name: 'Layers' });
+    const layers = win.getByRole('treegrid', { name: 'Layers' });
     // The text came in editable (a generic family is on every machine): edit it in place.
     await layers.getByRole('button', { name: 'Edit Hello text' }).dblclick();
     const editor = win.getByRole('textbox', { name: 'Text' });
@@ -237,10 +237,10 @@ test(`[${target}] journey 5: open PSD → edit a text layer → export PSD → r
   }
   const { win, close } = await launch([`${exported}.psd`]);
   await expect(win.getByLabel('Document', { exact: true })).toHaveText('jambo.psd');
-  const layers = win.getByRole('listbox', { name: 'Layers' });
+  const layers = win.getByRole('treegrid', { name: 'Layers' });
   await layers.getByRole('button', { name: 'Edit Hello text' }).dblclick();
   await expect(win.getByRole('textbox', { name: 'Text' })).toHaveText('Jambo');
   await win.keyboard.press('Escape');
-  await expect(layers.getByRole('option', { name: /Background/ })).toBeAttached();
+  await expect(layers.getByRole('row', { name: /Background/ })).toBeAttached();
   await close();
 });
