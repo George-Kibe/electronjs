@@ -31,7 +31,7 @@ function ZoomField({ zoom, onZoom }: { zoom: number; onZoom: (z: number) => void
             e.currentTarget.blur();
           }
         }}
-        className="hover:bg-ui-raised focus:bg-ui-bg w-12 rounded bg-transparent px-1 text-right tabular-nums"
+        className="hover:bg-ui-raised focus:bg-ui-bg h-6 w-12 rounded bg-transparent px-1 text-right tabular-nums"
       />
       <span>%</span>
     </label>

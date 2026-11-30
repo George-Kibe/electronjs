@@ -84,3 +84,11 @@ input[type='range'].hue-slider::-webkit-slider-thumb {
     animation: none;
   }
 }
+
+/* WCAG 2.5.8 (NFR-UX-01): form fields are at least 24 px tall on every platform's font metrics. */
+@layer base {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+  select {
+    min-height: 1.5rem;
+  }
+}
