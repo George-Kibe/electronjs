@@ -531,10 +531,11 @@ codec-host (batch) and the `.iep` format (selection channels).
       (run 46324626013).
 - [ ] Slice 6 ⚑ — batch background removal (FR-BAT-05) and the offline installer variant with the models
       bundled (Q3), in parts:
-  - [ ] 6a Batch Remove Background (FR-BAT-05, ADR-0011 Proposed). As built: a Remove Background action
+  - [x] 6a Batch Remove Background (FR-BAT-05, ADR-0011 Proposed). As built: a Remove Background action
         with the model to use; codec-host sends the image at the model's input size through main to the
         Batch window's AI worker and puts the mask into the alpha; outputs are PNG unless converted to WebP
-        or AVIF (JPEG refused); a missing model is offered for download first.
+        or AVIF (JPEG refused); a missing model is offered for download first. E2E green on 3 OSes (run
+        46328076430).
   - [ ] 6b The offline installer variant with the models bundled (Q3).
 
 ## M5 — Hardening & v1.0
