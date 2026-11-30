@@ -74,6 +74,16 @@ Installing sharp for each target platform and arch uses `pnpm install --config.s
 (os/cpu/libc lists) so that cross-arch builds get the right `@img/sharp-*` package. The CI verifies that
 codec-host starts and decodes a fixture in the **packaged** app (post-package smoke test) on every OS and arch.
 
+**Offline installers (docs/01 Q3, as built in M4 slice 6b).** `electron-builder.offline.yml` extends the
+regular config with `resources/models` (filled by `node test/fixtures/models/fetch.mjs && node
+scripts/bundle-models.mjs`, which checks every model's size and SHA-256 against `src/shared/models.ts`) and
+`-Offline-` artifact names (NSIS, dmg, AppImage, deb). The release workflow builds them as three more matrix
+entries (`*-offline`) with the same signing, checks every model is in every build
+(`check-packaged.mjs --offline`) and keeps only their installers: they publish no update manifest, so the
+regular manifests serve updates. On first start the app copies the bundled models into
+`<userData>/models` (`ModelStore.seed`: size and SHA-256 checked, once; a model the user removes stays
+removed), so an update to a regular installer keeps them. The models add about 183 MB.
+
 ## 3. Auto-update
 
 Same as the other projects (electron-updater, latest/beta channels, staged rollout). Additionally:

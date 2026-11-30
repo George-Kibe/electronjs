@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
+import { basename, join } from 'node:path';
 import { MODELS, type ModelId, type ModelInfo, type ModelStatus } from '@shared/models';
 
 /**
@@ -162,6 +163,58 @@ export class ModelStore {
     await this.active.get(id)?.done.catch(() => undefined);
     await rm(this.path(m), { force: true });
     this.opts.onStatus?.(this.statusOf(m, false));
+  }
+
+  /**
+   * The offline installer (docs/01 Q3) carries the models in `from`, named like installed ones. On first
+   * start each is copied into the models folder and checked like a download (size and SHA-256), so it
+   * stays after an update to a regular installer. A model copied once is never copied again: one the user
+   * removes stays removed. Returns the ids copied.
+   */
+  async seed(from: string): Promise<ModelId[]> {
+    const marker = join(this.opts.dir, 'seeded.json');
+    let seeded: string[] = [];
+    try {
+      const raw: unknown = JSON.parse(await readFile(marker, 'utf8'));
+      if (Array.isArray(raw)) seeded = raw.filter((x): x is string => typeof x === 'string');
+    } catch {
+      // first start, or no marker yet
+    }
+    const copied: ModelId[] = [];
+    for (const m of this.models) {
+      if (seeded.includes(m.sha256) || this.active.has(m.id) || (await this.installed(m))) continue;
+      const src = join(from, basename(this.path(m)));
+      const size = await stat(src).then(
+        (s) => s.size,
+        () => -1,
+      );
+      if (size !== m.bytes) continue;
+      await mkdir(this.opts.dir, { recursive: true });
+      const part = `${this.path(m)}.part`;
+      const hash = createHash('sha256');
+      try {
+        await pipeline(
+          createReadStream(src),
+          async function* (chunks: AsyncIterable<Buffer>) {
+            for await (const chunk of chunks) {
+              hash.update(chunk);
+              yield chunk;
+            }
+          },
+          createWriteStream(part),
+        );
+        if (hash.digest('hex') !== m.sha256) throw new Error('mismatch');
+        await rename(part, this.path(m));
+      } catch {
+        await rm(part, { force: true });
+        continue; // a damaged bundle is skipped: the model can still be downloaded
+      }
+      seeded.push(m.sha256);
+      await writeFile(marker, JSON.stringify(seeded));
+      copied.push(m.id);
+      this.opts.onStatus?.(this.statusOf(m, true));
+    }
+    return copied;
   }
 
   /** The installed model's bytes, for the renderer's AI worker. */

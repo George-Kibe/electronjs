@@ -262,6 +262,15 @@ if (!app.requestSingleInstanceLock()) {
         for (const w of BrowserWindow.getAllWindows()) w.webContents.send('models.status', status);
       },
     });
+    // The offline installer (docs/01 Q3) bundles the models in resources/models: copied in on first start.
+    // E2E: E2E_BUNDLED_MODELS stands in for that folder.
+    const bundled =
+      process.env['E2E_BUNDLED_MODELS'] ?? (app.isPackaged ? join(process.resourcesPath, 'models') : null);
+    if (bundled)
+      void models.seed(bundled).then(
+        (ids) => ids.length && logger.info(`Installed the bundled models: ${ids.join(', ')}`),
+        (err: unknown) => logger.warn('The bundled models could not be installed', err),
+      );
 
     // Batch runs (FR-BAT-01..03) in codec-host; presets in userData. Names that differ only in case collide
     // on Windows' and macOS's default file systems.

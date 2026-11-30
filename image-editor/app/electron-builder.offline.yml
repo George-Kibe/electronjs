@@ -1,0 +1,19 @@
+# The offline installer (docs/01 Q3, docs/08 §2): the regular app plus the AI models, for computers that
+# cannot download them (FR-AI-04). `node scripts/bundle-models.mjs` fills build/models first. On first start
+# the app copies the models into the user's models folder, so they stay after an update. This variant has no
+# update manifest of its own: the release keeps only its installers (the regular installers' manifests
+# serve updates, and an update keeps the copied models).
+extends: ./electron-builder.yml
+extraResources:
+  - from: build/models
+    to: models
+    filter: ['*.onnx']
+artifactName: ${productName}-Offline-${version}-${arch}.${ext}
+nsis:
+  artifactName: ${productName}-Offline-Setup-${version}.${ext}
+mac:
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+linux:
+  target: [AppImage, deb]

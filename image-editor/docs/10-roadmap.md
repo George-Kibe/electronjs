@@ -536,7 +536,10 @@ codec-host (batch) and the `.iep` format (selection channels).
         Batch window's AI worker and puts the mask into the alpha; outputs are PNG unless converted to WebP
         or AVIF (JPEG refused); a missing model is offered for download first. E2E green on 3 OSes (run
         46328076430).
-  - [ ] 6b The offline installer variant with the models bundled (Q3).
+  - [ ] 6b The offline installer variant with the models bundled (Q3). As built: `electron-builder.offline.yml`
+        (resources/models from `scripts/bundle-models.mjs`, `-Offline-` installers), three more release
+        matrix entries that keep installers only, and `ModelStore.seed`, which copies the bundled models in
+        on first start (checked, once). docs/08 §2, ADR-0006 amendment.
 
 ## M5 — Hardening & v1.0
 

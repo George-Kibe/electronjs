@@ -9,3 +9,5 @@ playwright-report/
 .vitest/
 test/golden/__diff__/
 test/fixtures/models/.cache/
+# The offline installer's models (scripts/bundle-models.mjs): copies, never committed.
+build/models/

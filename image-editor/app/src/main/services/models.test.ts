@@ -136,3 +136,45 @@ describe('model downloads (FR-AI-04)', () => {
     await expect(store.read(model.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });
+
+describe('the offline installer’s bundled models (docs/01 Q3)', () => {
+  const name = `${model.id}-${model.sha256.slice(0, 16)}.onnx`;
+
+  it('copies a bundled model in once, checked; a removed one is not copied again', async () => {
+    const bundle = dir();
+    writeFileSync(join(bundle, name), bytes);
+    const target = dir();
+    const statuses: ModelStatus[] = [];
+    const fetch = vi.fn(fetchOf(bytes));
+    const store = new ModelStore({ dir: target, fetch, models: [model], onStatus: (s) => statuses.push(s) });
+    expect(await store.seed(bundle)).toEqual([model.id]);
+    expect(fetch).not.toHaveBeenCalled(); // nothing downloaded
+    expect(await store.status()).toEqual([{ id: model.id, installed: true, downloading: null }]);
+    expect(statuses.at(-1)).toMatchObject({ installed: true });
+    expect([...(await store.read(model.id))]).toEqual([...bytes]);
+    // Started again: nothing to do. Removed, then started again: it stays removed.
+    expect(await store.seed(bundle)).toEqual([]);
+    await store.remove(model.id);
+    expect(await store.seed(bundle)).toEqual([]);
+    expect(await store.status()).toEqual([{ id: model.id, installed: false, downloading: null }]);
+  });
+
+  it('skips a bundle that is missing, the wrong size or damaged (it can still be downloaded)', async () => {
+    const target = dir();
+    const store = new ModelStore({ dir: target, fetch: fetchOf(bytes), models: [model] });
+    expect(await store.seed(dir())).toEqual([]); // no files
+    const short = dir();
+    writeFileSync(join(short, name), bytes.slice(1));
+    expect(await store.seed(short)).toEqual([]);
+    const damaged = dir();
+    writeFileSync(
+      join(damaged, name),
+      bytes.map((b, i) => (i === 500 ? b ^ 1 : b)),
+    );
+    expect(await store.seed(damaged)).toEqual([]);
+    expect(readdirSync(target).filter((f) => f.endsWith('.part'))).toEqual([]);
+    expect(await store.status()).toEqual([{ id: model.id, installed: false, downloading: null }]);
+    await store.download(model.id);
+    expect((await store.status())[0]!.installed).toBe(true);
+  });
+});
