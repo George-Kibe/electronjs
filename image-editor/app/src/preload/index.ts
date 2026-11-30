@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import type { BatchProgress } from '@shared/batch';
+import type { BatchProgress, BatchSegmentRequest } from '@shared/batch';
 import type { ModelStatus } from '@shared/models';
 import { CODEC_PORT_MESSAGE } from '../shared/constants';
 import type { Channel, ImageEditorBridge, IpcResult, RequestOf, ResponseOf } from '../shared/ipc-contract';
@@ -81,6 +81,7 @@ const api: ImageEditorBridge = {
     chooseWatermark: () => call('batch.chooseWatermark'),
     run: (spec) => call('batch.run', spec),
     cancel: (batchId) => call('batch.cancel', { batchId }),
+    segmented: (result) => call('batch.segmented', result),
     presets: () => call('batch.presets'),
     savePreset: (preset) => call('batch.savePreset', preset),
     removePreset: (id) => call('batch.removePreset', { id }),
@@ -111,6 +112,8 @@ const api: ImageEditorBridge = {
     onModelStatus: (cb) => on('models.status', (_e, status) => cb(status as ModelStatus)),
     // Built by main from the BatchProgress schema.
     onBatchProgress: (cb) => on('batch.progress', (_e, progress) => cb(progress as BatchProgress)),
+    // Built by main from codec-host's request (FR-BAT-05); the AI worker checks the sizes again.
+    onBatchSegment: (cb) => on('batch.segment', (_e, req) => cb(req as BatchSegmentRequest)),
   },
 };
 

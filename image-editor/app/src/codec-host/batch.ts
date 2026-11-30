@@ -10,6 +10,7 @@ import {
   type BatchRun,
 } from '@shared/batch';
 import { defaultOptions, type MetadataPolicy } from '@shared/export-options';
+import { MODELS, type ModelId } from '@shared/models';
 import { CodecError, toCodecError } from './decode';
 import { encodeRgba } from './encode';
 
@@ -31,6 +32,48 @@ async function flatten(img: Sharp): Promise<Raw> {
 }
 
 const fromRaw = (r: Raw) => sharp(r.data, { raw: { width: r.width, height: r.height, channels: 4 } });
+
+/**
+ * Remove Background (FR-BAT-05, ADR-0011): the model runs in the Batch window's AI worker. This side sends
+ * the image sized to the model's square input (RGB, stretched as the models were trained) and gets the
+ * model's mask back at that size (0..255).
+ */
+export type Segment = (model: ModelId, size: number, rgb: Uint8Array) => Promise<Uint8Array>;
+
+/** The subject kept: the mask scaled to the image and multiplied into its alpha. */
+async function removeBackground(raw: Raw, model: ModelId, segment: Segment): Promise<Raw> {
+  const info = MODELS.find((m) => m.id === model);
+  if (!info) throw new CodecError('INTERNAL', 'This model is not known.');
+  const S = info.input.size;
+  const rgb = await fromRaw(raw)
+    .removeAlpha()
+    .resize(S, S, { fit: 'fill', kernel: 'cubic' })
+    .raw()
+    .toBuffer();
+  let mask: Uint8Array;
+  try {
+    mask = await segment(model, S, new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.byteLength));
+  } catch (err) {
+    // The model's own reason (not installed, could not run, cancelled) goes into the report.
+    throw new CodecError(
+      'INTERNAL',
+      err instanceof Error && err.message ? err.message : 'The background could not be removed.',
+    );
+  }
+  if (!(mask instanceof Uint8Array) || mask.byteLength !== S * S)
+    throw new CodecError('INTERNAL', 'The background could not be removed.');
+  const full = await sharp(Buffer.from(mask.buffer, mask.byteOffset, mask.byteLength), {
+    raw: { width: S, height: S, channels: 1 },
+  })
+    .resize(raw.width, raw.height, { fit: 'fill', kernel: 'cubic' })
+    .extractChannel(0)
+    .raw()
+    .toBuffer();
+  const data = Buffer.from(raw.data);
+  for (let i = 0; i < raw.width * raw.height; i++)
+    data[i * 4 + 3] = Math.round((data[i * 4 + 3]! * full[i]!) / 255);
+  return { data, width: raw.width, height: raw.height };
+}
 
 /** Top-left of a w × h overlay at `position` on a W × H image, `margin` px from the edges. */
 function place(position: BatchPosition, W: number, H: number, w: number, h: number, margin: number) {
@@ -76,6 +119,7 @@ async function processImage(
   actions: BatchAction[],
   watermarks: Record<string, string>,
   admit: (pixels: number) => Promise<() => void>,
+  segment?: Segment,
 ): Promise<Uint8Array> {
   let img = sharp(item.input, { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'error', sequentialRead: true });
   const meta = await img.metadata();
@@ -182,6 +226,16 @@ async function processImage(
           stage = 9;
           break;
         }
+        case 'removeBackground': {
+          if (!segment) throw new CodecError('INTERNAL', 'Remove Background runs from the Batch window.');
+          const raw = await removeBackground(await flatten(img), a.model, segment);
+          img = fromRaw(raw);
+          w = raw.width;
+          h = raw.height;
+          stage = -1;
+          once.clear();
+          break;
+        }
         case 'stripMetadata':
           policy = 'remove-all';
           break;
@@ -259,6 +313,7 @@ export async function runBatch(
   run: BatchRun,
   emit: (e: BatchEvent) => void,
   isCancelled: () => boolean,
+  segment?: Segment,
 ): Promise<void> {
   const started = performance.now();
   const actions = BatchAction.array().max(32).parse(run.actions);
@@ -288,7 +343,7 @@ export async function runBatch(
       try {
         // As main planned it: anything not directly in the folder is refused, never "repaired".
         const out = await checkOutput(item.output, folder);
-        const bytes = await processImage(item, actions, run.watermarks, admit);
+        const bytes = await processImage(item, actions, run.watermarks, admit, segment);
         if (isCancelled()) {
           counts.cancelled++;
           emit({ index: item.index, status: 'cancelled' });

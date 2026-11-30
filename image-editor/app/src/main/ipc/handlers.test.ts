@@ -65,6 +65,7 @@ function setup(over: Partial<HandlerDeps> = {}, launchPaths: string[] = []) {
       read: vi.fn(async () => new Uint8Array([1, 2, 3])),
     },
     batch: {
+      segmented: vi.fn(),
       addFiles: vi.fn(() => []),
       addFolder: vi.fn(async () => []),
       register: vi.fn((path: string) => ({

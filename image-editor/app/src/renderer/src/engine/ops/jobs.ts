@@ -120,6 +120,8 @@ export type OpsJob =
    * tiles ('mask') or one-byte selection tiles ('selection').
    */
   | { op: 'segment'; model: ModelId; layers: LayerSnapshot[]; size: Size; output: 'mask' | 'selection' }
+  /** Batch Remove Background (FR-BAT-05): the model on an image codec-host sized to its input (RGB). */
+  | { op: 'segmentRgb'; model: ModelId; rgb: Uint8Array }
   /**
    * Edit › Fade (FR-FLT-02): the last filter's or adjustment's result (`after`) blended back over the
    * pixels before it by `opacity` and `mode`, as the compositor previews it. The result is the whole
@@ -166,7 +168,7 @@ export function fromGrid(id: string, grid: TileGrid): LayerTiles {
 
 /** Runs a job; `onProgress` gets 0..1. */
 export function runOpsJob(job: OpsJob, onProgress?: (p: number) => void): LayerTiles[] {
-  if (job.op === 'segment') throw new Error('Segmentation runs in the AI worker.');
+  if (job.op === 'segment' || job.op === 'segmentRgb') throw new Error('Segmentation runs in the AI worker.');
   if (job.op === 'wand' || job.op === 'modify' || job.op === 'colorRange' || job.op === 'trim') {
     const tiles =
       job.op === 'wand'

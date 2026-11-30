@@ -55,7 +55,15 @@ export type HandlerDeps = {
   models: Pick<ModelStore, 'status' | 'download' | 'cancel' | 'remove' | 'read'>;
   batch: Pick<
     BatchService,
-    'addFiles' | 'addFolder' | 'register' | 'run' | 'cancel' | 'presets' | 'savePreset' | 'removePreset'
+    | 'addFiles'
+    | 'addFolder'
+    | 'register'
+    | 'run'
+    | 'cancel'
+    | 'presets'
+    | 'savePreset'
+    | 'removePreset'
+    | 'segmented'
   >;
   /** Opens the Batch window (or brings it to the front). */
   openBatchWindow(): void;
@@ -291,10 +299,22 @@ export function createHandlers(deps: HandlerDeps): Handlers {
     },
     'batch.run': (spec, event) =>
       batchCall(() =>
-        deps.batch.run(spec, (p) => {
-          if (!event.sender.isDestroyed()) event.sender.send('batch.progress', p);
-        }),
+        deps.batch.run(
+          spec,
+          (p) => {
+            if (!event.sender.isDestroyed()) event.sender.send('batch.progress', p);
+          },
+          // Remove Background (FR-BAT-05) runs in the AI worker of the window that started the run.
+          {
+            id: event.sender.id,
+            send: (req) => {
+              if (!event.sender.isDestroyed()) event.sender.send('batch.segment', req);
+            },
+          },
+        ),
       ),
+    'batch.segmented': (result, event) =>
+      batchCall(async () => deps.batch.segmented(result, event.sender.id)),
     'batch.cancel': ({ batchId }) => deps.batch.cancel(batchId),
     'batch.presets': () => deps.batch.presets(),
     'batch.savePreset': (preset) => batchCall(() => deps.batch.savePreset(preset)),

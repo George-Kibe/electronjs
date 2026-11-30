@@ -4,7 +4,7 @@ import type { CodecJob, CodecToRenderer, EncodeReply, RendererToCodec } from '@s
 import { ExportOptions } from '@shared/export-options';
 import { CodecError, decodeToRgba, toCodecError } from './decode';
 import { encodeRgba } from './encode';
-import { runBatch } from './batch';
+import { runBatch, type Segment } from './batch';
 
 /**
  * Codec host utilityProcess (ADR-0008). Parses untrusted image bytes away from main and the renderer, and
@@ -90,14 +90,34 @@ function encode(port: MessagePortMain): void {
 /** A batch run: events go back over the port until `finished`; `{ type: 'cancel' }` on it stops it. */
 function batch(job: Extract<CodecJob, { type: 'batch' }>, port: MessagePortMain): void {
   let cancelled = false;
+  // Remove Background (FR-BAT-05): requests go to main over this port, answers come back on it.
+  let seq = 0;
+  const waiting = new Map<number, { resolve(m: Uint8Array): void; reject(e: Error): void }>();
   port.on('message', (event) => {
-    if ((event.data as { type?: string })?.type === 'cancel') cancelled = true;
+    const data = event.data as { type?: string; id?: number; mask?: unknown; message?: string };
+    if (data?.type === 'cancel') {
+      cancelled = true;
+      for (const w of waiting.values()) w.reject(new Error('Cancelled.'));
+      waiting.clear();
+    } else if (data?.type === 'segmented' && typeof data.id === 'number') {
+      const w = waiting.get(data.id);
+      waiting.delete(data.id);
+      if (data.mask instanceof Uint8Array) w?.resolve(data.mask);
+      else w?.reject(new Error(data.message ?? 'The background could not be removed.'));
+    }
   });
   port.start();
+  const segment: Segment = (model, size, rgb) =>
+    new Promise((resolve, reject) => {
+      const id = ++seq;
+      waiting.set(id, { resolve, reject });
+      port.postMessage({ segment: { id, model, size, rgb } });
+    });
   runBatch(
     job.run,
     (e) => port.postMessage(e),
     () => cancelled,
+    segment,
   )
     .catch((err: unknown) => {
       console.error('[codec-host] batch failed', err);

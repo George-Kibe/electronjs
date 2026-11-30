@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { modelInfo, type ModelInfo } from '@shared/models';
 import { TILE_SIZE, TileGrid } from '../tiles/tile';
-import { iou, maskPixels, maskTiles, probabilities, sampleInput } from './segment';
+import { iou, maskPixels, maskTiles, probabilities, rgbInput, sampleInput } from './segment';
 
 const APP = join(import.meta.dirname, '../../../../..');
 const FIXTURES = join(APP, 'test/fixtures/ai');
@@ -43,6 +43,34 @@ describe('segmentation maths (FR-AI-01/02)', () => {
     const m = sampleInput((k) => dim.get(k)?.data, 8, 8, { ...spec, scale: 'max' });
     expect(m[0]).toBeCloseTo(1);
     expect(m[16]).toBeCloseTo(0.5);
+  });
+
+  it('takes an image already at the model size (batch, FR-BAT-05) and normalises it like sampleInput', () => {
+    // 2 × 2 RGB, interleaved → planar, both scalings.
+    const rgb = new Uint8Array([200, 0, 100, 0, 0, 0, 0, 0, 0, 100, 50, 25]);
+    const max = rgbInput(rgb, { size: 2, scale: 'max', mean: [0, 0, 0], std: [1, 1, 1] });
+    expect([...max]).toEqual([1, 0, 0, 0.5, 0, 0, 0, 0.25, 0.5, 0, 0, 0.125]);
+    const by255 = rgbInput(rgb, { size: 2, scale: 'unit', mean: [0.5, 0.5, 0.5], std: [0.5, 0.5, 0.5] });
+    expect(by255[0]).toBeCloseTo((200 / 255 - 0.5) / 0.5, 6);
+    // The same as sampleInput on a canvas that is already the model's size.
+    const tile = new Uint8Array(256 * 256 * 4);
+    const pix = [
+      [0, 0, 200, 0, 100],
+      [1, 0, 0, 0, 0],
+      [0, 1, 0, 0, 0],
+      [1, 1, 100, 50, 25],
+    ];
+    for (const [x, y, r, g, b] of pix) tile.set([r!, g!, b!, 255], (y! * 256 + x!) * 4);
+    const fromCanvas = sampleInput(() => tile, 2, 2, {
+      size: 2,
+      scale: 'max',
+      mean: [0, 0, 0],
+      std: [1, 1, 1],
+    });
+    expect([...fromCanvas]).toEqual([...max]);
+    expect(() =>
+      rgbInput(new Uint8Array(5), { size: 2, scale: 'max', mean: [0, 0, 0], std: [1, 1, 1] }),
+    ).toThrow();
   });
 
   it('turns logits into probabilities and stretches them to 0..1', () => {

@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BatchAction } from '@shared/batch';
 import type { BatchEvent, BatchItem, BatchRun } from '@shared/batch';
-import { runBatch } from './batch';
+import { runBatch, type Segment } from './batch';
 
 const root = mkdtempSync(join(tmpdir(), 'ie-batch-'));
 const inputs = join(root, 'in');
@@ -39,6 +39,7 @@ async function batch(
     cancelAfter?: number;
     watermarks?: Record<string, string>;
     folder?: string;
+    segment?: Segment;
   } = {},
 ) {
   const folder = opts.folder ?? join(root, `out-${++seq}`);
@@ -60,6 +61,7 @@ async function batch(
       if ('status' in e && e.status === 'done') done++;
     },
     () => opts.cancelAfter !== undefined && done >= opts.cancelAfter,
+    opts.segment,
   );
   const finished = events.find(
     (e): e is Extract<BatchEvent, { finished: unknown }> => 'finished' in e,
@@ -237,6 +239,66 @@ describe('batch (FR-BAT-01..04)', () => {
     expect(r.finished).toMatchObject({ done: 1, failed: 0 });
     expect(readdirSync(real)).toEqual(['through.png']);
   }, 60_000);
+
+  it('FR-BAT-05: Remove Background keeps what the model keeps, as transparency, after the other actions', async () => {
+    const asked: Array<{ model: string; size: number; bytes: number; leftRed: boolean }> = [];
+    // A stand-in for the Batch window's model: keeps the left half of its input (the red side).
+    const segment: Segment = async (model, size, rgb) => {
+      asked.push({ model, size, bytes: rgb.byteLength, leftRed: rgb[0]! > 150 && rgb[2]! < 100 });
+      const mask = new Uint8Array(size * size);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size / 2; x++) mask[y * size + x] = 255;
+      return mask;
+    };
+    const { events, folder } = await batch(
+      [{ input: join(inputs, 'p0.jpg'), output: 'cut.png', format: 'png' }],
+      [
+        { type: 'flip', axis: 'horizontal' },
+        { type: 'removeBackground', model: 'u2netp' },
+      ],
+      { segment },
+    );
+    expect(events.at(-1)).toMatchObject({ finished: { done: 1, failed: 0 } });
+    // The model saw the image after the flip, sized to its input (320 × 320 RGB for U²-Net small).
+    expect(asked).toEqual([{ model: 'u2netp', size: 320, bytes: 320 * 320 * 3, leftRed: false }]);
+    const { data, info } = await sharp(join(folder, 'cut.png')).raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height, info.channels]).toEqual([320, 240, 4]);
+    const px = (x: number, y: number) => [...data.subarray((y * 320 + x) * 4, (y * 320 + x) * 4 + 4)];
+    expect(px(40, 120)[3]).toBe(255); // kept: the left half (blue after the flip)
+    expect(px(40, 120)[2]).toBeGreaterThan(150);
+    expect(px(280, 120)[3]).toBe(0); // removed
+  });
+
+  it('FR-BAT-05: without the Batch window, or when the model fails, the file fails and the rest go on', async () => {
+    const none = await batch(
+      [{ input: join(inputs, 'p1.jpg'), output: 'a.png', format: 'png' }],
+      [{ type: 'removeBackground', model: 'isnet' }],
+    );
+    expect(none.events.at(-1)).toMatchObject({ finished: { done: 0, failed: 1 } });
+    let calls = 0;
+    const flaky: Segment = async (_model, size) => {
+      if (calls++ === 0) throw new Error('The model could not run.');
+      return new Uint8Array(size * size).fill(255);
+    };
+    const some = await batch(
+      [
+        { input: join(inputs, 'p2.jpg'), output: 'a.png', format: 'png' },
+        { input: join(inputs, 'p3.jpg'), output: 'b.png', format: 'png' },
+      ],
+      [{ type: 'removeBackground', model: 'isnet' }],
+      { segment: flaky, concurrency: 1 },
+    );
+    expect(some.events.at(-1)).toMatchObject({ finished: { done: 1, failed: 1 } });
+    expect(some.events.find((e) => 'status' in e && e.status === 'failed')).toMatchObject({
+      message: 'The model could not run.',
+    });
+    // A mask of the wrong size is refused.
+    const wrong = await batch(
+      [{ input: join(inputs, 'p4.jpg'), output: 'c.png', format: 'png' }],
+      [{ type: 'removeBackground', model: 'isnet' }],
+      { segment: async () => new Uint8Array(10) },
+    );
+    expect(wrong.events.at(-1)).toMatchObject({ finished: { done: 0, failed: 1 } });
+  });
 
   it('FR-BAT-04: throughput is at least 80 % of plain sharp doing the same work', async () => {
     // Photo-sized inputs (2400 × 1800, 4.3 MP), so the comparison has the per-file costs a real batch has.

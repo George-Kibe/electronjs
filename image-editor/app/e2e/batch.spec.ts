@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { launch, target } from './app';
+import { appRoot, launch, target } from './app';
 
 const dir = mkdtempSync(join(tmpdir(), 'ie-e2e-batch-'));
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -92,5 +92,56 @@ test(`[${target}] batch: a folder with one broken file, resized into another fol
   await expect(
     batch.getByRole('combobox', { name: 'Load preset' }).getByRole('option', { name: 'Small PNGs' }),
   ).toBeAttached();
+  await close();
+});
+
+// The registry's u2netp, cached in CI (`node test/fixtures/models/fetch.mjs u2netp`) and served instead of
+// the network through E2E_MODEL_DIR, with the same checks (as in ai.spec.ts).
+const models = join(appRoot, 'test', 'fixtures', 'models', '.cache');
+
+test(`[${target}] batch Remove Background: the model downloaded first, transparent PNGs out (FR-BAT-05)`, async () => {
+  test.setTimeout(180_000); // the first run of a model on a CI runner (WebAssembly)
+  const inputs = join(dir, 'products');
+  const outputs = join(dir, 'cutouts');
+  mkdirSync(inputs);
+  mkdirSync(outputs);
+  // The mug photo (CC0, test/fixtures/ai), as a JPEG: no transparency of its own.
+  await sharp(join(appRoot, 'test', 'fixtures', 'ai', 'mug.jpg'))
+    .jpeg()
+    .toFile(join(inputs, 'mug.jpg'));
+
+  const { app, close, pages } = await launch([], undefined, { E2E_MODEL_DIR: models });
+  await stubOpenDialogs(app, [[inputs], [outputs]]);
+  await menu(app, ['File', 'Automate', 'Batch…']);
+  await expect.poll(() => pages().length, { timeout: 20_000 }).toBe(2);
+  const batch = pages().find((p) => p.url().includes('window=batch'))!;
+  await batch.getByRole('button', { name: 'Add Folder…' }).click();
+  await expect(batch.getByRole('region', { name: '1. Inputs' })).toContainText('1 image');
+
+  await batch.getByRole('combobox', { name: 'Add action' }).selectOption('removeBackground');
+  const action = batch.getByRole('listitem', { name: /Remove Background/ });
+  await action.getByRole('combobox', { name: 'Model' }).selectOption('u2netp');
+  await batch.getByRole('button', { name: 'Choose Folder…' }).click();
+  await expect(batch.getByLabel('Output folder')).toHaveText('cutouts');
+  // The model is not on this computer yet: the run waits for its download.
+  const prompt = batch.getByRole('status').filter({ hasText: 'Remove Background needs U²-Net small' });
+  await expect(prompt).toBeVisible();
+  await expect(batch.getByRole('button', { name: 'Run' })).toBeDisabled();
+  await prompt.getByRole('button', { name: 'Download' }).click();
+  await expect(prompt).toHaveCount(0, { timeout: 60_000 });
+
+  await batch.getByRole('button', { name: 'Run' }).click();
+  await expect(batch.getByRole('status', { name: 'Batch summary' })).toContainText('1 done, 0 failed', {
+    timeout: 120_000,
+  });
+  expect(readdirSync(outputs)).toEqual(['mug.png']); // a JPEG in, a PNG with transparency out
+  const { data, info } = await sharp(join(outputs, 'mug.png')).raw().toBuffer({ resolveWithObject: true });
+  expect(info.channels).toBe(4);
+  let clear = 0;
+  for (let i = 3; i < data.length; i += 4) if (data[i]! < 32) clear++;
+  const share = clear / (info.width * info.height);
+  expect(share).toBeGreaterThan(0.2); // the background went
+  expect(share).toBeLessThan(0.95); // the mug stayed
+  expect(data[3]).toBeLessThan(32); // a corner is background
   await close();
 });

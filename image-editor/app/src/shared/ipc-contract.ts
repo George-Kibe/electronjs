@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { BatchPreset, BatchRef, BatchSpec, type BatchProgress } from './batch';
+import {
+  BatchPreset,
+  BatchRef,
+  BatchSegmentResult,
+  BatchSpec,
+  type BatchProgress,
+  type BatchSegmentRequest,
+} from './batch';
 import { ModelId, ModelStatus } from './models';
 import { ExportFormat } from './export-options';
 import type { MenuCommandId } from './menu';
@@ -145,6 +152,8 @@ export const ipcContract = {
   'batch.chooseWatermark': { request: z.void(), response: BatchRef.nullable() },
   'batch.run': { request: BatchSpec, response: z.object({ batchId: z.string() }) },
   'batch.cancel': { request: z.object({ batchId: z.string().uuid() }), response: z.void() },
+  /** The Batch window's answer to a 'batch.segment' event (FR-BAT-05); only that window may send it. */
+  'batch.segmented': { request: BatchSegmentResult, response: z.void() },
   'batch.presets': { request: z.void(), response: z.array(BatchPreset) },
   'batch.savePreset': { request: BatchPreset, response: z.void() },
   'batch.removePreset': { request: z.object({ id: z.string().uuid() }), response: z.void() },
@@ -175,6 +184,8 @@ export interface ImageEditorEvents {
   onModelStatus(cb: (status: ModelStatus) => void): () => void;
   /** A batch run started from this window progressed or finished (FR-BAT-02). */
   onBatchProgress(cb: (progress: BatchProgress) => void): () => void;
+  /** Remove Background in a batch (FR-BAT-05): run the model on this image, answer with batch.segmented. */
+  onBatchSegment(cb: (request: BatchSegmentRequest) => void): () => void;
 }
 
 /** Unwrapped API used by renderer code (renderer/src/lib/api.ts). */
@@ -233,6 +244,7 @@ export interface ImageEditorApi {
     chooseWatermark(): Promise<BatchRef | null>;
     run(spec: BatchSpec): Promise<{ batchId: string }>;
     cancel(batchId: string): Promise<void>;
+    segmented(result: BatchSegmentResult): Promise<void>;
     presets(): Promise<BatchPreset[]>;
     savePreset(preset: BatchPreset): Promise<void>;
     removePreset(id: string): Promise<void>;

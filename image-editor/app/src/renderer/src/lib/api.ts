@@ -64,6 +64,7 @@ export const api: ImageEditorApi = {
     chooseWatermark: () => unwrap(bridge.batch.chooseWatermark()),
     run: (spec) => unwrap(bridge.batch.run(spec)),
     cancel: (batchId) => unwrap(bridge.batch.cancel(batchId)),
+    segmented: (result) => unwrap(bridge.batch.segmented(result)),
     presets: () => unwrap(bridge.batch.presets()),
     savePreset: (preset) => unwrap(bridge.batch.savePreset(preset)),
     removePreset: (id) => unwrap(bridge.batch.removePreset(id)),

@@ -47,7 +47,10 @@ function ai(): Worker {
 }
 
 /** Runs a segmentation job (the editor's `runOps` routes `segment` jobs here). */
-export function runSegment(job: Extract<OpsJob, { op: 'segment' }>, onProgress?: (p: number) => void) {
+export function runSegment(
+  job: Extract<OpsJob, { op: 'segment' | 'segmentRgb' }>,
+  onProgress?: (p: number) => void,
+) {
   return new Promise<LayerTiles[]>((resolve, reject) => {
     const send = (model?: Uint8Array) => {
       const id = ++seq;
@@ -67,4 +70,15 @@ export function runSegment(job: Extract<OpsJob, { op: 'segment' }>, onProgress?:
     };
     send();
   });
+}
+
+/**
+ * Batch Remove Background (FR-BAT-05, ADR-0011): the mask for an image codec-host sized to the model's input
+ * (interleaved RGB), at that size, 0..255.
+ */
+export async function segmentRgb(model: ModelId, rgb: Uint8Array): Promise<Uint8Array> {
+  const [result] = await runSegment({ op: 'segmentRgb', model, rgb });
+  const mask = result?.tiles[0]?.[1];
+  if (!mask) throw new Error('The background could not be removed.');
+  return mask;
 }

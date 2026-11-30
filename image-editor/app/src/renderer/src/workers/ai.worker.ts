@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import * as ort from 'onnxruntime-web/webgpu';
 import { modelInfo, type ModelId, type ModelInfo } from '@shared/models';
-import { maskTiles, probabilities, sampleInput } from '../engine/ai/segment';
+import { maskTiles, probabilities, rgbInput, sampleInput } from '../engine/ai/segment';
 import { compositeTile } from '../engine/doc/flatten';
 import type { LayerTiles, OpsJob } from '../engine/ops/jobs';
 import { snapshotLayers } from '../engine/io/snapshot';
@@ -13,7 +13,11 @@ import type { TileKey } from '../engine/tiles/tile';
  * No image data leaves the device: the CSP has no connect-src beyond the app, and this worker fetches
  * nothing but its own WebAssembly file.
  */
-export type AiRequest = { id: number; job: Extract<OpsJob, { op: 'segment' }>; model?: Uint8Array };
+export type AiRequest = {
+  id: number;
+  job: Extract<OpsJob, { op: 'segment' | 'segmentRgb' }>;
+  model?: Uint8Array;
+};
 export type AiResponse =
   | { id: number; ok: true; result: LayerTiles[]; provider: 'webgpu' | 'wasm'; ms: number }
   | { id: number; ok: false; message: string; needsModel?: boolean }
@@ -103,6 +107,25 @@ const onJob = async (event: MessageEvent<AiRequest>) => {
     const loaded = await loading;
     const { session } = loaded;
     reply({ id, progress: 0.1 });
+    if (job.op === 'segmentRgb') {
+      // Batch Remove Background: the image is already the model's size; the mask goes back at that size.
+      const size = m.input.size;
+      const { out, provider } = await infer(m, loaded, {
+        [session.inputNames[0]!]: new ort.Tensor('float32', rgbInput(job.rgb, m.input), [1, 3, size, size]),
+      });
+      const p = probabilities(out[session.outputNames[0]!]!.data as Float32Array, m.output);
+      const mask = Uint8Array.from(p, (v) => Math.round(v * 255));
+      return reply(
+        {
+          id,
+          ok: true,
+          result: [{ id: 'mask', tiles: [['0,0', mask]] }],
+          provider,
+          ms: Math.round(performance.now() - started),
+        },
+        [mask.buffer],
+      );
+    }
     const layers = snapshotLayers(job.layers);
     const cache = new Map<TileKey, Uint8ClampedArray>();
     const composite = (key: TileKey) => {

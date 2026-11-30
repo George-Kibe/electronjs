@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { MAX_INPUT_PIXELS } from '@shared/constants';
 import type { CodecJob } from '@shared/codec-protocol';
 import type { BatchEvent, BatchRun } from '@shared/batch';
+import { MODELS } from '@shared/models';
+import type { CodecSegmentRequest } from './batch';
 
 /**
  * Owns the codec utilityProcess (docs/02 §2). Started lazily and restarted after a crash, so a malformed
@@ -52,7 +54,12 @@ export class CodecHost {
    * `onEvent`, to the Batch window) and cancel goes back on it. If codec-host dies mid-run, the files not
    * finished are reported failed.
    */
-  batch(run: BatchRun, onEvent: (e: BatchEvent) => void): { cancel(): void; done: Promise<void> } {
+  batch(
+    run: BatchRun,
+    onEvent: (e: BatchEvent) => void,
+    /** Remove Background (FR-BAT-05): the mask for an image codec-host sized to the model's input. */
+    onSegment?: (req: CodecSegmentRequest) => Promise<Uint8Array>,
+  ): { cancel(): void; done: Promise<void> } {
     const { port1, port2 } = new MessageChannelMain();
     const child = this.process();
     const reported = new Set<number>();
@@ -75,7 +82,27 @@ export class CodecHost {
       };
       child.once('exit', onExit);
       port2.on('message', (event) => {
-        const e = event.data as BatchEvent;
+        const data = event.data as BatchEvent | { segment: CodecSegmentRequest };
+        if ('segment' in data) {
+          const { id, model, size, rgb } = data.segment;
+          const reply = (mask: Uint8Array | null, message?: string) =>
+            !finished && port2.postMessage({ type: 'segmented', id, mask, message });
+          const info = MODELS.find((m) => m.id === model);
+          if (
+            !onSegment ||
+            !info ||
+            size !== info.input.size ||
+            !(rgb instanceof Uint8Array) ||
+            rgb.byteLength !== size * size * 3
+          )
+            return reply(null, 'The background could not be removed.');
+          onSegment({ id, model, size, rgb }).then(
+            (mask) => reply(mask),
+            (err: unknown) => reply(null, err instanceof Error ? err.message : undefined),
+          );
+          return;
+        }
+        const e = data;
         if ('finished' in e) return finish(e);
         if (e.status === 'done' || e.status === 'failed' || e.status === 'cancelled') {
           reported.add(e.index);
