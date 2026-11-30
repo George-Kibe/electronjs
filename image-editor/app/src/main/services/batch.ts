@@ -11,6 +11,8 @@ import {
   type BatchProgress,
   type BatchRef,
   type BatchRun,
+  type BatchSegmentRequest,
+  type BatchSegmentResult,
   type BatchSpec,
 } from '@shared/batch';
 import { FORMAT_INFO, type ExportFormat } from '@shared/export-options';
@@ -29,9 +31,19 @@ export class BatchError extends Error {
   }
 }
 
+/** codec-host's side of a segment request (FR-BAT-05): without the batch id, which main adds. */
+export type CodecSegmentRequest = Omit<BatchSegmentRequest, 'batchId'>;
+
 export type BatchCodec = {
-  batch(run: BatchRun, onEvent: (e: BatchEvent) => void): { cancel(): void; done: Promise<void> };
+  batch(
+    run: BatchRun,
+    onEvent: (e: BatchEvent) => void,
+    onSegment?: (req: CodecSegmentRequest) => Promise<Uint8Array>,
+  ): { cancel(): void; done: Promise<void> };
 };
+
+/** Where Remove Background runs (FR-BAT-05): the Batch window that started the run. */
+export type SegmentWindow = { id: number; send(req: BatchSegmentRequest): void };
 
 const MAX_FILES = 10_000;
 const MAX_DEPTH = 32;
@@ -55,6 +67,11 @@ const localDate = (d: Date) =>
 export class BatchService {
   private readonly refs = new Map<string, { path: string; kind: 'file' | 'folder' }>();
   private readonly runs = new Map<string, { cancel(): void }>();
+  /** Segment requests waiting for the Batch window, by `<batchId>:<id>`. */
+  private readonly segments = new Map<
+    string,
+    { batchId: string; window: number; size: number; resolve(m: Uint8Array): void; reject(e: Error): void }
+  >();
 
   constructor(
     private readonly deps: {
@@ -115,13 +132,27 @@ export class BatchService {
    * with `finished`. Output names follow the pattern; existing files are skipped, replaced or kept with a
    * new name as the policy says, and two inputs never write the same output.
    */
-  async run(spec: BatchSpec, onProgress: (p: BatchProgress) => void): Promise<{ batchId: string }> {
+  async run(
+    spec: BatchSpec,
+    onProgress: (p: BatchProgress) => void,
+    window?: SegmentWindow,
+  ): Promise<{ batchId: string }> {
     const inputs = spec.inputs.map((id) => this.path(id, 'file'));
     const folder = this.path(spec.output.folder, 'folder');
     const watermarks: Record<string, string> = {};
     for (const a of spec.actions)
       if (a.type === 'watermarkImage') watermarks[a.image] = this.path(a.image, 'file');
     const convert = spec.actions.findLast((a) => a.type === 'convert');
+    // Remove Background (FR-BAT-05) needs a format with transparency: PNG unless the chain converts to
+    // one that has it; converting to one without it is refused.
+    const removesBackground = spec.actions.some((a) => a.type === 'removeBackground');
+    if (removesBackground && convert && !FORMAT_INFO[convert.format].alpha)
+      throw new BatchError(
+        'VALIDATION_FAILED',
+        `${FORMAT_INFO[convert.format].label} has no transparency: convert to PNG, WebP or AVIF to remove backgrounds.`,
+      );
+    if (removesBackground && !window)
+      throw new BatchError('VALIDATION_FAILED', 'Remove Background runs from the Batch window.');
     const key = (n: string) => (this.deps.caseInsensitive ? n.toLowerCase() : n);
     const existing = new Set((await readdir(folder).catch(() => [])).map(key));
     const planned = new Set<string>();
@@ -130,7 +161,8 @@ export class BatchService {
     const items: BatchItem[] = [];
     const skipped: number[] = [];
     inputs.forEach((input, index) => {
-      const format = convert?.format ?? formatOf(input);
+      let format = convert?.format ?? formatOf(input);
+      if (removesBackground && !FORMAT_INFO[format].alpha) format = 'png';
       const stem = basename(input, extname(input));
       let name = outputName(
         spec.output.pattern,
@@ -146,26 +178,67 @@ export class BatchService {
     });
     for (const index of skipped)
       onProgress({ batchId, index, status: 'skipped', message: 'A file with this name is already there.' });
+    const onSegment = window
+      ? (req: CodecSegmentRequest) =>
+          new Promise<Uint8Array>((resolve, reject) => {
+            this.segments.set(`${batchId}:${req.id}`, {
+              batchId,
+              window: window.id,
+              size: req.size,
+              resolve,
+              reject,
+            });
+            window.send({ ...req, batchId });
+          })
+      : undefined;
     const run = this.deps.codec.batch(
       { batchId, items, actions: spec.actions, folder, concurrency: spec.concurrency, watermarks },
       (e) => {
         if ('finished' in e) {
           this.runs.delete(batchId);
+          this.dropSegments(batchId, 'The batch ended.');
           onProgress({ batchId, finished: { ...e.finished, skipped: e.finished.skipped + skipped.length } });
         } else onProgress({ batchId, ...e });
       },
+      onSegment,
     );
     this.runs.set(batchId, run);
     return { batchId };
   }
 
+  /**
+   * The Batch window's answer to a segment request (FR-BAT-05). Only the window that started the run may
+   * answer, and only with a mask of the size asked for.
+   */
+  segmented(result: BatchSegmentResult, windowId: number): void {
+    const key = `${result.batchId}:${result.id}`;
+    const pending = this.segments.get(key);
+    if (!pending || pending.window !== windowId)
+      throw new BatchError('NOT_FOUND', 'No image is waiting for this answer.');
+    this.segments.delete(key);
+    if (result.mask && result.mask.byteLength === pending.size * pending.size) pending.resolve(result.mask);
+    else pending.reject(new Error(result.message ?? 'The background could not be removed.'));
+  }
+
+  private dropSegments(batchId: string, message: string): void {
+    for (const [key, p] of this.segments)
+      if (p.batchId === batchId) {
+        this.segments.delete(key);
+        p.reject(new Error(message));
+      }
+  }
+
   cancel(batchId: string): void {
     this.runs.get(batchId)?.cancel();
+    this.dropSegments(batchId, 'Cancelled.');
   }
 
   /** Stops every run (the Batch window closed). */
   cancelAll(): void {
-    for (const r of this.runs.values()) r.cancel();
+    for (const [id, r] of this.runs) {
+      r.cancel();
+      this.dropSegments(id, 'The Batch window closed.');
+    }
   }
 
   async presets(): Promise<BatchPreset[]> {

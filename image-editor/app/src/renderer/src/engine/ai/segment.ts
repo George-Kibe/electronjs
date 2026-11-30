@@ -64,12 +64,36 @@ export function sampleInput(
       max = Math.max(max, out[i]!, out[plane + i]!, out[2 * plane + i]!);
     }
   }
+  return normalise(out, max, input);
+}
+
+/** Planar RGB (0..255) scaled and normalised in place as the model expects. */
+function normalise(out: Float32Array, max: number, input: ModelInfo['input']): Float32Array {
+  const plane = input.size * input.size;
   // U²-Net divides by the image's brightest value (rembg), BiRefNet by 255 (its preprocessor).
   const scale = input.scale === 'max' ? (max > 0 ? max : 1) : 255;
   for (let c = 0; c < 3; c++)
     for (let i = c * plane; i < (c + 1) * plane; i++)
       out[i] = (out[i]! / scale - input.mean[c]!) / input.std[c]!;
   return out;
+}
+
+/**
+ * The model's input from an image already at its size (batch Remove Background, FR-BAT-05: codec-host
+ * resized it): interleaved RGB, size × size, to planar float32, normalised as sampleInput does.
+ */
+export function rgbInput(rgb: Uint8Array, input: ModelInfo['input']): Float32Array {
+  const plane = input.size * input.size;
+  if (rgb.byteLength !== plane * 3) throw new RangeError('The image is not the size the model takes.');
+  const out = new Float32Array(3 * plane);
+  let max = 0;
+  for (let i = 0; i < plane; i++)
+    for (let c = 0; c < 3; c++) {
+      const v = rgb[i * 3 + c]!;
+      out[c * plane + i] = v;
+      if (v > max) max = v;
+    }
+  return normalise(out, max, input);
 }
 
 /** The model's raw output as a probability per input pixel, stretched to 0..1 (as rembg does). */

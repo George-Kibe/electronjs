@@ -401,7 +401,11 @@ runs sharp pipelines with a concurrency of `min(cores − 1, 4)` and streams pro
 the export encoder, `.part` then rename), over a MessagePort that main keeps (`CodecHost.batch`); if
 codec-host dies mid-run, the files not finished are reported failed. The AI
 batch step (background removal) runs in the Batch window's AI worker, per image, between the decode and
-encode steps.
+encode steps. *As built (M4 slice 6a, FR-BAT-05, [ADR-0011](adr/0011-batch-background-removal.md)):*
+codec-host sizes the image to the model's input and asks over the batch port; main relays the request to
+the window that started the run (`batch.segment`) and accepts its answer (`batch.segmented`) only from it;
+the mask comes back at the model's size and codec-host scales it into the alpha. Outputs keep
+transparency (PNG unless converted to WebP or AVIF; Convert to JPEG is refused).
 
 ## 8. AI (on-device)
 

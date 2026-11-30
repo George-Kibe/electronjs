@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { BatchProgress, BatchSpec } from '@shared/batch';
+import type { BatchProgress, BatchSegmentRequest, BatchSpec } from '@shared/batch';
+import type { ModelId } from '@shared/models';
 import { outputName, uniqueName } from '@shared/batch';
 import { runBatch } from '../../codec-host/batch';
 import { writeAtomic } from './atomic-write';
-import { BatchService, type BatchCodec } from './batch';
+import { BatchService, type BatchCodec, type SegmentWindow } from './batch';
 
 const root = mkdtempSync(join(tmpdir(), 'ie-batch-main-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -37,9 +38,13 @@ beforeAll(async () => {
 
 /** codec-host's engine in-process, as main would reach it over the utilityProcess. */
 const codec: BatchCodec = {
-  batch(run, onEvent) {
+  batch(run, onEvent, onSegment) {
     let cancelled = false;
-    return { cancel: () => (cancelled = true), done: runBatch(run, onEvent, () => cancelled) };
+    let n = 0;
+    const segment =
+      onSegment &&
+      ((model: ModelId, size: number, rgb: Uint8Array) => onSegment({ id: ++n, model, size, rgb }));
+    return { cancel: () => (cancelled = true), done: runBatch(run, onEvent, () => cancelled, segment) };
   },
 };
 
@@ -52,13 +57,17 @@ function service() {
   });
 }
 
-async function runAll(s: BatchService, spec: BatchSpec): Promise<BatchProgress[]> {
+async function runAll(s: BatchService, spec: BatchSpec, window?: SegmentWindow): Promise<BatchProgress[]> {
   const events: BatchProgress[] = [];
   await new Promise<void>((resolve) => {
-    void s.run(spec, (p) => {
-      events.push(p);
-      if ('finished' in p) resolve();
-    });
+    void s.run(
+      spec,
+      (p) => {
+        events.push(p);
+        if ('finished' in p) resolve();
+      },
+      window,
+    );
   });
   return events;
 }
@@ -139,6 +148,96 @@ describe('batch planning in main (FR-BAT-01/02)', () => {
       'photo (4).webp',
       'photo.webp',
     ]);
+  }, 60_000);
+
+  it('FR-BAT-05: Remove Background asks the window that started the run, and the outputs keep alpha', async () => {
+    const s = service();
+    const files = await s.addFolder(inputs, false); // a JPEG and a PNG
+    const out = join(root, 'out-cutout');
+    mkdirSync(out);
+    const asked: BatchSegmentRequest[] = [];
+    const window: SegmentWindow = {
+      id: 7,
+      send: (req) => {
+        asked.push(req);
+        // Another window cannot answer; the one that started the run can.
+        expect(() => s.segmented({ batchId: req.batchId, id: req.id, mask: null }, 8)).toThrow(/waiting/);
+        setTimeout(() =>
+          s.segmented({ batchId: req.batchId, id: req.id, mask: new Uint8Array(req.size ** 2).fill(255) }, 7),
+        );
+      },
+    };
+    const events = await runAll(
+      s,
+      {
+        inputs: files.map((f) => f.id),
+        actions: [{ type: 'removeBackground', model: 'u2netp' }],
+        output: { folder: s.register(out, 'folder').id, pattern: '{name}-cut', overwrite: 'overwrite' },
+        concurrency: 2,
+      },
+      window,
+    );
+    expect(events.at(-1)).toMatchObject({ finished: { done: files.length, failed: 0 } });
+    expect(asked).toHaveLength(files.length);
+    expect(asked.every((r) => r.size === 320 && r.rgb.byteLength === 320 * 320 * 3)).toBe(true);
+    // A JPEG input becomes a PNG: the result has transparency.
+    expect(readdirSync(out).every((f) => f.endsWith('.png'))).toBe(true);
+    // An answer for nothing waiting is refused.
+    expect(() => s.segmented({ batchId: asked[0]!.batchId, id: asked[0]!.id, mask: null }, 7)).toThrow();
+  }, 60_000);
+
+  it('FR-BAT-05: refuses Convert to JPEG after Remove Background, and a run without the Batch window', async () => {
+    const s = service();
+    const files = await s.addFolder(inputs, false);
+    const out = s.register(join(root, 'photos'), 'folder').id;
+    const window: SegmentWindow = { id: 1, send: () => undefined };
+    const spec = (actions: BatchSpec['actions']): BatchSpec => ({
+      inputs: files.map((f) => f.id),
+      actions,
+      output: { folder: out, pattern: '{name}', overwrite: 'rename' },
+      concurrency: 1,
+    });
+    await expect(
+      s.run(
+        spec([
+          { type: 'removeBackground', model: 'isnet' },
+          { type: 'convert', format: 'jpeg', quality: 80, lossless: false },
+        ]),
+        () => undefined,
+        window,
+      ),
+    ).rejects.toThrow(/no transparency/);
+    await expect(
+      s.run(spec([{ type: 'removeBackground', model: 'isnet' }]), () => undefined),
+    ).rejects.toThrow(/Batch window/);
+  });
+
+  it('FR-BAT-05: cancelling lets go of images waiting for the model', async () => {
+    const s = service();
+    const files = await s.addFolder(inputs, false);
+    const out = join(root, 'out-cancel-cut');
+    mkdirSync(out);
+    let batchId = '';
+    const window: SegmentWindow = {
+      id: 3,
+      send: (req) => {
+        batchId = req.batchId;
+        setTimeout(() => s.cancel(req.batchId)); // never answered: cancelled instead
+      },
+    };
+    const events = await runAll(
+      s,
+      {
+        inputs: files.map((f) => f.id),
+        actions: [{ type: 'removeBackground', model: 'isnet' }],
+        output: { folder: s.register(out, 'folder').id, pattern: '{name}', overwrite: 'overwrite' },
+        concurrency: 1,
+      },
+      window,
+    );
+    expect(batchId).not.toBe('');
+    expect(events.at(-1)).toMatchObject({ finished: { done: 0 } });
+    expect(readdirSync(out)).toEqual([]);
   }, 60_000);
 
   it('accepts only ids it issued, of the right kind', async () => {

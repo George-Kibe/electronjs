@@ -14,3 +14,4 @@ Format and process: see [`0000-template.md`](0000-template.md) and the root [CON
 | [0008](0008-codec-host-utility-process.md) | Decode/encode with sharp in an isolated utilityProcess; PSD and zip in workers | Accepted |
 | [0009](0009-opt-in-crash-reports.md) | Opt-in crash reports with a small in-app reporter (Sentry envelope format, no minidumps) | Accepted |
 | [0010](0010-update-feed-in-a-monorepo.md) | Find this product's release through the GitHub API (update feed in a monorepo) | Accepted |
+| [0011](0011-batch-background-removal.md) | Batch background removal runs the model in the Batch window | Proposed |

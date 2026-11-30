@@ -38,7 +38,7 @@ function ops(): Worker {
 export function runOps(job: OpsJob, onProgress?: (p: number) => void): Promise<LayerTiles[]> {
   if (job.op === 'filter') return inBands(job, Math.ceil(filterReach(job.filter) / TILE_SIZE), onProgress);
   if (job.op === 'gradient') return inBands(job, 0, onProgress);
-  if (job.op === 'segment') return runSegment(job, onProgress);
+  if (job.op === 'segment' || job.op === 'segmentRgb') return runSegment(job, onProgress);
   return post(ops(), job, onProgress);
 }
 

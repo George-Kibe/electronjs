@@ -38,6 +38,7 @@ describe('registerIpc', () => {
       'batch.removePreset',
       'batch.run',
       'batch.savePreset',
+      'batch.segmented',
       'codec.decode',
       'codec.encode',
       'crash.report',

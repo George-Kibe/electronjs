@@ -8,7 +8,10 @@ import {
   type BatchRef,
 } from '@shared/batch';
 import { FORMAT_INFO, type ExportFormat } from '@shared/export-options';
+import { MODELS, type ModelId } from '@shared/models';
+import { segmentRgb } from '../../lib/ai';
 import { api, errorMessage, events } from '../../lib/api';
+import { megabytes, useModels } from '../useModels';
 import { Button } from '../components/Button';
 
 /**
@@ -29,6 +32,7 @@ const ACTION_LABELS: Record<BatchAction['type'], string> = {
   stripMetadata: 'Strip Metadata',
   watermarkText: 'Text Watermark',
   watermarkImage: 'Image Watermark',
+  removeBackground: 'Remove Background',
 };
 
 const POSITIONS: BatchPosition[] = [
@@ -62,6 +66,8 @@ function newAction(type: BatchAction['type']): BatchAction {
       return { type, degrees: 90 };
     case 'flip':
       return { type, axis: 'horizontal' };
+    case 'removeBackground':
+      return { type, model: 'isnet' };
     case 'watermarkText':
       return { type, text: '© ', size: 0.05, color: [255, 255, 255], opacity: 0.7, position: 'bottom-right' };
     case 'watermarkImage':
@@ -228,6 +234,26 @@ function ActionCard(props: {
           <option value="vertical">Vertically</option>
         </select>
       )}
+      {a.type === 'removeBackground' && (
+        <label className="flex items-center gap-1">
+          Model
+          <select
+            aria-label="Model"
+            className={field}
+            value={a.model}
+            onChange={(e) => set({ model: e.target.value as ModelId })}
+          >
+            {MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          <span className="text-ui-muted">
+            The result keeps transparency (PNG unless converted to WebP or AVIF).
+          </span>
+        </label>
+      )}
       {(a.type === 'watermarkText' || a.type === 'watermarkImage') && (
         <div className="flex flex-wrap items-center gap-2">
           {a.type === 'watermarkText' ? (
@@ -327,6 +353,26 @@ export function BatchApp() {
     void api.batch.presets().then(setPresets, () => undefined);
   }, []);
 
+  // Remove Background (FR-BAT-05, ADR-0011): codec-host asks, through main, for this window's AI worker.
+  useEffect(
+    () =>
+      events.onBatchSegment((req) => {
+        if (req.batchId !== batchId) return;
+        const answer = (mask: Uint8Array | null, message?: string) =>
+          void api.batch
+            .segmented({ batchId: req.batchId, id: req.id, mask, ...(message ? { message } : {}) })
+            .catch(() => undefined);
+        const info = MODELS.find((m) => m.id === req.model);
+        if (!info || !(req.rgb instanceof Uint8Array) || req.rgb.byteLength !== info.input.size ** 2 * 3)
+          return answer(null, 'The background could not be removed.');
+        segmentRgb(req.model, req.rgb).then(
+          (mask) => answer(mask),
+          (err: unknown) => answer(null, errorMessage(err)),
+        );
+      }),
+    [batchId],
+  );
+
   useEffect(
     () =>
       events.onBatchProgress((raw) => {
@@ -361,7 +407,16 @@ export function BatchApp() {
     }
   };
   const missingWatermark = actions.some((a) => a.type === 'watermarkImage' && !a.image);
-  const canRun = items.length > 0 && folder !== null && !running && !missingWatermark;
+  // Remove Background needs its model on this computer (FR-AI-04): offered for download before the run.
+  const models = useModels();
+  const missingModels = [
+    ...new Set(actions.flatMap((a) => (a.type === 'removeBackground' ? [a.model] : []))),
+  ].flatMap((id) => {
+    const row = models.rows.find((r) => r.id === id);
+    return row && !row.status.installed ? [row] : [];
+  });
+  const canRun =
+    items.length > 0 && folder !== null && !running && !missingWatermark && missingModels.length === 0;
 
   const runBatch = async () => {
     if (!folder) return;
@@ -603,9 +658,22 @@ export function BatchApp() {
           <Button onClick={() => void navigator.clipboard.writeText(report())}>Copy Report</Button>
         )}
       </div>
-      {error && (
+      {missingModels.map((m) => (
+        <p key={m.id} role="status" className="flex items-center gap-2">
+          Remove Background needs {m.name} ({megabytes(m.bytes)}, {m.license}), downloaded once and kept on
+          this computer.
+          {m.status.downloading ? (
+            <span className="text-ui-muted">
+              Downloading… {Math.round((m.status.downloading.received / m.status.downloading.total) * 100)} %
+            </span>
+          ) : (
+            <Button onClick={() => void models.download(m.id)}>Download</Button>
+          )}
+        </p>
+      ))}
+      {(error ?? models.error) && (
         <p role="alert" className="text-danger">
-          {error}
+          {error ?? models.error}
         </p>
       )}
       {finished && (

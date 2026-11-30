@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MAX_DOCUMENT_SIDE } from './constants';
 import { ExportFormat } from './export-options';
+import { ModelId } from './models';
 
 /**
  * Batch processing (FR-BAT-01..04, docs/02 §7.3): the action chain, the run request, progress, presets.
@@ -57,6 +58,12 @@ export const BatchAction = z.discriminatedUnion('type', [
     opacity: unit,
     position: BatchPosition,
   }),
+  /**
+   * Remove Background (FR-BAT-05, ADR-0011): the subject kept, the rest transparent. The model runs in the
+   * Batch window's AI worker on the image codec-host sized to the model's input; the output keeps alpha
+   * (PNG unless the chain converts to WebP or AVIF; JPEG is refused).
+   */
+  z.object({ type: z.literal('removeBackground'), model: ModelId }),
   z.object({
     type: z.literal('convert'),
     format: ExportFormat,
@@ -132,6 +139,27 @@ export type BatchRun = {
 export type BatchEvent =
   | { index: number; status: BatchItemStatus; output?: string; message?: string }
   | { finished: { done: number; failed: number; skipped: number; cancelled: number; ms: number } };
+
+/**
+ * Remove Background in a batch (FR-BAT-05, ADR-0011): codec-host sends the decoded image sized to the
+ * model's square input (RGB, size × size) through main to the Batch window, whose AI worker runs the model.
+ */
+export type BatchSegmentRequest = {
+  batchId: string;
+  id: number;
+  model: ModelId;
+  size: number;
+  rgb: Uint8Array;
+};
+
+/** The Batch window's answer: the model's mask (size × size, 0..255), or why there is none. */
+export const BatchSegmentResult = z.object({
+  batchId: z.string().uuid(),
+  id: z.number().int().min(0),
+  mask: z.custom<Uint8Array>((b) => b instanceof Uint8Array && b.byteLength <= 1024 * 1024).nullable(),
+  message: z.string().max(500).optional(),
+});
+export type BatchSegmentResult = z.infer<typeof BatchSegmentResult>;
 
 /** A batch input or output folder as the renderer sees it: an id and a display name, never a path. */
 export const BatchRef = z.object({ id: z.string().uuid(), name: z.string(), folder: z.string() });
