@@ -161,7 +161,8 @@ export function ToolBar({
   return (
     <nav
       aria-label="Tools"
-      className="bg-ui-panel border-ui-border flex w-12 flex-col items-center gap-1 border-r py-2"
+      // Scrolls rather than spilling over the status bar when the window is short.
+      className="bg-ui-panel border-ui-border flex min-h-0 w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r py-2 [scrollbar-width:none]"
     >
       {GROUPS.map((g) => (
         <ToolGroup key={g[0]!.id} group={g} tool={tool} onSelect={onSelect} />

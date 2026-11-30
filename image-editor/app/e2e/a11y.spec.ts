@@ -15,7 +15,14 @@ async function expectAccessible(page: Page, where: string): Promise<void> {
   const found = result.violations.map(
     (v) =>
       `${v.id} (${v.impact}): ${v.help} — ${v.nodes
-        .map((n) => `${n.target.join(' ')} [${n.failureSummary?.replace(/\s+/g, ' ')}]`)
+        .map((n) => {
+          // What is in the way (target-size: the elements that cover or crowd it).
+          const related = n.any
+            .flatMap((c) => c.relatedNodes ?? [])
+            .map((r) => r.html.slice(0, 140))
+            .join(' | ');
+          return `${n.target.join(' ')} [${n.failureSummary?.replace(/\s+/g, ' ')}]${related ? ` near: ${related}` : ''}`;
+        })
         .join(', ')}`,
   );
   // Soft: every surface is audited and reported in one run (some findings appear on one platform only).
