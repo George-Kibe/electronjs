@@ -8,7 +8,7 @@ async function newDocument(win: Page, width: number, height: number): Promise<vo
   await expect(win.locator('footer')).toContainText(/strokes RGBA/, { timeout: 15_000 });
 }
 
-const layerRow = (win: Page, name: string | RegExp) => win.getByRole('option', { name });
+const layerRow = (win: Page, name: string | RegExp) => win.getByRole('row', { name });
 
 test(`[${target}] layers: blend modes, groups, duplicate, rename, locks and merge (FR-LAY-01/02/03/06)`, async () => {
   const { win, close } = await launch();

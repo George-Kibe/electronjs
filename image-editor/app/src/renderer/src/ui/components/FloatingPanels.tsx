@@ -164,7 +164,7 @@ export function FloatingPanels({ workspace, onChange, panels }: Props) {
                 <button
                   aria-label={`Dock ${title}`}
                   title="Back into the dock (or drop the header on it)"
-                  className="text-ui-muted hover:text-ui-text px-1"
+                  className="text-ui-muted hover:text-ui-text inline-flex h-6 min-w-6 items-center justify-center px-1"
                   onClick={() => onChange(dockPanel(workspace, p.id))}
                 >
                   ⇥
@@ -172,12 +172,12 @@ export function FloatingPanels({ workspace, onChange, panels }: Props) {
               </div>
               {p.open && <div className="min-h-0 flex-1 overflow-auto">{panels[p.id].content}</div>}
               {p.open && (
-                <div
-                  role="separator"
-                  tabIndex={0}
+                <button
+                  type="button"
                   aria-label={`Resize ${title} panel`}
+                  aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
                   title="Drag to resize (arrow keys too)"
-                  className="hover:bg-brand/50 absolute right-0 bottom-0 h-3 w-3 cursor-nwse-resize"
+                  className="group absolute right-0 bottom-0 flex h-6 w-6 cursor-nwse-resize items-end justify-end"
                   onPointerDown={(e) => {
                     const start = rect;
                     drag(e, (dx, dy) =>
@@ -198,7 +198,9 @@ export function FloatingPanels({ workspace, onChange, panels }: Props) {
                     }));
                     if (next) onChange(setFloat(workspace, p.id, next));
                   }}
-                />
+                >
+                  <span aria-hidden className="group-hover:bg-brand/50 h-3 w-3" />
+                </button>
               )}
             </section>
           );

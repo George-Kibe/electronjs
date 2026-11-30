@@ -161,32 +161,31 @@ export function ToolBar({
   return (
     <nav
       aria-label="Tools"
-      className="bg-ui-panel border-ui-border flex w-11 flex-col items-center gap-1 border-r py-2"
+      className="bg-ui-panel border-ui-border flex w-12 flex-col items-center gap-1 border-r py-2"
     >
       {GROUPS.map((g) => (
         <ToolGroup key={g[0]!.id} group={g} tool={tool} onSelect={onSelect} />
       ))}
-      {/* Foreground/background colours (FR-PNT-07). */}
-      <div className="relative mt-3 h-10 w-10" role="group" aria-label="Colours">
-        <button
-          aria-label={`Background colour ${bg}`}
-          title={`Background colour ${bg} — click to change`}
-          onClick={() => onEditColor('background')}
-          className="absolute right-1 bottom-1 h-5 w-5 rounded-sm border border-white/70 shadow"
-          style={{ background: bg }}
-        />
+      {/* Foreground/background colours (FR-PNT-07): four 24 px targets (WCAG 2.5.8), foreground top-left and
+          background bottom-right as usual, swap and default in the other corners. */}
+      <div className="mt-3 grid h-12 w-12 grid-cols-2 grid-rows-2" role="group" aria-label="Colours">
         <button
           aria-label={`Foreground colour ${fg}`}
           title={`Foreground colour ${fg} — click to change`}
           onClick={() => onEditColor('foreground')}
-          className="absolute top-0 left-0.5 h-5 w-5 rounded-sm border border-white/70 shadow"
-          style={{ background: fg }}
-        />
+          className="flex h-6 w-6 items-center justify-center"
+        >
+          <span
+            aria-hidden
+            className="h-5 w-5 rounded-sm border border-white/70 shadow"
+            style={{ background: fg }}
+          />
+        </button>
         <button
           aria-label="Swap colours (X)"
           title="Swap colours (X)"
           onClick={onSwap}
-          className="text-ui-muted hover:text-ui-text absolute top-0 right-0 text-[10px] leading-none"
+          className="text-ui-muted hover:text-ui-text flex h-6 w-6 items-center justify-center text-xs leading-none"
         >
           ⇄
         </button>
@@ -194,10 +193,28 @@ export function ToolBar({
           aria-label="Default colours (D)"
           title="Default colours (D)"
           onClick={onReset}
-          className="absolute bottom-0 left-0 flex h-3 w-3 items-center justify-center"
+          className="relative flex h-6 w-6 items-center justify-center"
         >
-          <span aria-hidden className="absolute top-0 left-0 h-2 w-2 border border-white/70 bg-black" />
-          <span aria-hidden className="absolute right-0 bottom-0 h-2 w-2 border border-black/50 bg-white" />
+          <span
+            aria-hidden
+            className="absolute top-1.5 left-1.5 h-2.5 w-2.5 border border-white/70 bg-black"
+          />
+          <span
+            aria-hidden
+            className="absolute right-1.5 bottom-1.5 h-2.5 w-2.5 border border-black/50 bg-white"
+          />
+        </button>
+        <button
+          aria-label={`Background colour ${bg}`}
+          title={`Background colour ${bg} — click to change`}
+          onClick={() => onEditColor('background')}
+          className="flex h-6 w-6 items-center justify-center"
+        >
+          <span
+            aria-hidden
+            className="h-5 w-5 rounded-sm border border-white/70 shadow"
+            style={{ background: bg }}
+          />
         </button>
       </div>
       <Button

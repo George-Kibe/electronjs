@@ -2,7 +2,7 @@
 
 /* Design tokens (docs/03 §2). Chrome stays neutral so it never biases colour judgement. */
 @theme {
-  --color-brand: #0ca678;
+  --color-brand: #087f5b; /* white text on it: 5:1 (WCAG AA) */
   --color-ui-bg: #1e1f22;
   --color-ui-panel: #26282c;
   --color-ui-raised: #2e3035;

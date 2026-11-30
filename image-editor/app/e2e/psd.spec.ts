@@ -14,9 +14,9 @@ test(`[${target}] opens a layered PSD: groups, adjustments, styles, a notice; sa
   await expect(win.locator('footer')).toContainText('128 × 96 px');
 
   // The layer tree: groups (one collapsed), adjustment layers, a styled layer inside the open group.
-  const layers = win.getByRole('listbox', { name: 'Layers' });
+  const layers = win.getByRole('treegrid', { name: 'Layers' });
   for (const name of ['Group', 'Isolated', 'Levels 1', 'Curves 1', 'Hello', 'Background'])
-    await expect(layers.getByRole('option', { name: new RegExp(`\\b${name}\\b`) }).first()).toBeAttached();
+    await expect(layers.getByRole('row', { name: new RegExp(`\\b${name}\\b`) }).first()).toBeAttached();
   await expect(layers.getByRole('button', { name: 'Edit Green layer style' })).toBeAttached();
 
   // What was changed or left out is listed, without blocking.

@@ -121,70 +121,72 @@ export function KeyboardShortcuts({
           )}
         </div>
       )}
-      <div className="max-h-80 overflow-y-auto pr-1" role="list" aria-label="Shortcuts">
+      <div className="max-h-80 overflow-y-auto pr-1" role="group" aria-label="Shortcuts">
         {KEYMAP_GROUPS.map((group) => {
           const rows = shown.filter((c) => c.group === group);
           if (rows.length === 0) return null;
           return (
             <section key={group} aria-label={group}>
               <h3 className="text-ui-muted pt-2 pb-1 text-[11px] font-semibold uppercase">{group}</h3>
-              {rows.map((c) => {
-                const keys = keymap.get(c.id) ?? [];
-                const isDefault =
-                  keys.length === c.keys.length && keys.every((k, i) => k === DEFAULTS.get(c.id)![i]);
-                return (
-                  <div
-                    key={c.id}
-                    role="listitem"
-                    aria-label={c.label}
-                    className="hover:bg-ui-raised/50 flex items-center gap-2 rounded px-1 py-0.5"
-                  >
-                    <span className="min-w-0 flex-1 truncate" title={c.label}>
-                      {c.label}
-                    </span>
-                    {keys.map((k) => (
-                      <span
-                        key={k}
-                        className={`border-ui-border inline-flex items-center gap-1 rounded border px-1 tabular-nums ${clashes.has(k) ? 'border-danger text-danger' : ''}`}
-                        title={clashes.has(k) ? 'Also used by another command' : undefined}
-                      >
-                        <kbd>{formatChord(k, MAC)}</kbd>
-                        <button
-                          aria-label={`Remove ${formatChord(k, MAC)} from ${c.label}`}
-                          className="text-ui-muted hover:text-ui-text"
-                          onClick={() =>
-                            save(
-                              new Map(keymap).set(
-                                c.id,
-                                keys.filter((other) => other !== k),
-                              ),
-                            )
-                          }
-                        >
-                          ✕
-                        </button>
-                      </span>
-                    ))}
-                    <button
-                      aria-label={`Add a shortcut to ${c.label}`}
-                      className="text-ui-muted hover:text-ui-text px-1"
-                      disabled={keys.length >= 4}
-                      onClick={() => setRecording({ id: c.id, clash: null, note: '' })}
+              <div role="list" aria-label={`${group} shortcuts`}>
+                {rows.map((c) => {
+                  const keys = keymap.get(c.id) ?? [];
+                  const isDefault =
+                    keys.length === c.keys.length && keys.every((k, i) => k === DEFAULTS.get(c.id)![i]);
+                  return (
+                    <div
+                      key={c.id}
+                      role="listitem"
+                      aria-label={c.label}
+                      className="hover:bg-ui-raised/50 flex items-center gap-2 rounded px-1 py-0.5"
                     >
-                      +
-                    </button>
-                    {!isDefault && (
+                      <span className="min-w-0 flex-1 truncate" title={c.label}>
+                        {c.label}
+                      </span>
+                      {keys.map((k) => (
+                        <span
+                          key={k}
+                          className={`border-ui-border inline-flex items-center gap-1 rounded border px-1 tabular-nums ${clashes.has(k) ? 'border-danger text-danger' : ''}`}
+                          title={clashes.has(k) ? 'Also used by another command' : undefined}
+                        >
+                          <kbd>{formatChord(k, MAC)}</kbd>
+                          <button
+                            aria-label={`Remove ${formatChord(k, MAC)} from ${c.label}`}
+                            className="text-ui-muted hover:text-ui-text"
+                            onClick={() =>
+                              save(
+                                new Map(keymap).set(
+                                  c.id,
+                                  keys.filter((other) => other !== k),
+                                ),
+                              )
+                            }
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      ))}
                       <button
-                        aria-label={`Reset ${c.label}`}
-                        className="text-ui-muted hover:text-ui-text px-1"
-                        onClick={() => save(new Map(keymap).set(c.id, c.keys))}
+                        aria-label={`Add a shortcut to ${c.label}`}
+                        className="text-ui-muted hover:text-ui-text inline-flex h-6 min-w-6 items-center justify-center px-1"
+                        disabled={keys.length >= 4}
+                        onClick={() => setRecording({ id: c.id, clash: null, note: '' })}
                       >
-                        ↺
+                        +
                       </button>
-                    )}
-                  </div>
-                );
-              })}
+                      {!isDefault && (
+                        <button
+                          aria-label={`Reset ${c.label}`}
+                          className="text-ui-muted hover:text-ui-text inline-flex h-6 min-w-6 items-center justify-center px-1"
+                          onClick={() => save(new Map(keymap).set(c.id, c.keys))}
+                        >
+                          ↺
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </section>
           );
         })}

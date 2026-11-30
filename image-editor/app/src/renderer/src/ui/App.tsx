@@ -536,7 +536,7 @@ export function App() {
             ),
             actions: (
               <button
-                className="text-ui-muted hover:text-ui-text px-1"
+                className="text-ui-muted hover:text-ui-text inline-flex h-6 min-w-6 items-center justify-center px-1"
                 aria-label="Add foreground colour to swatches"
                 title="Add foreground colour to swatches"
                 onClick={() => swatches.add(snap.colors.foreground)}
@@ -557,7 +557,7 @@ export function App() {
             ),
             actions: (
               <button
-                className="text-ui-muted hover:text-ui-text px-1"
+                className="text-ui-muted hover:text-ui-text inline-flex h-6 min-w-6 items-center justify-center px-1"
                 aria-label="New snapshot"
                 title="New snapshot: keep this state even when older steps are dropped"
                 onClick={() => editor?.takeSnapshot()}
@@ -590,7 +590,7 @@ export function App() {
         <Button onClick={() => editor?.redo()} disabled={!snap?.history.canRedo} title="Redo (Ctrl+Shift+Z)">
           Redo
         </Button>
-        <span className="text-ui-muted ml-3 truncate" aria-label="Document">
+        <span role="group" className="text-ui-muted ml-3 truncate" aria-label="Document">
           {snap?.doc?.name ?? ''}
           {snap?.file.dirty ? <span aria-label="unsaved changes"> •</span> : null}
         </span>

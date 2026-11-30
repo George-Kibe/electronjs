@@ -66,10 +66,7 @@ test(`[${target}] clipboard: paste as document and as layer, copy layer and copy
     await expect(footer(win)).toContainText('300 × 200 px');
     await expect(footer(win)).toContainText(/strokes RGBA/, { timeout: 15_000 });
     await editRole(app, 'paste');
-    await expect(win.getByRole('option', { name: /Pasted Layer 1/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(win.getByRole('row', { name: /Pasted Layer 1/ })).toHaveAttribute('aria-selected', 'true');
     await expect(win.getByRole('list', { name: 'History' })).toContainText('Paste');
     const box = (await docCanvas(win).boundingBox())!;
     const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];

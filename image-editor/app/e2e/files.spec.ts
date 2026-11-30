@@ -46,8 +46,8 @@ test(`[${target}] saves a project and reopens it with layers and pixels intact (
 
   const { win, close } = await launch([file]);
   await expect(documentLabel(win)).toHaveText('artwork.iep');
-  await expect(win.getByRole('option', { name: /Layer 1/ })).toBeVisible();
-  await expect(win.getByRole('option', { name: /Background/ })).toBeVisible();
+  await expect(win.getByRole('row', { name: /Layer 1/ })).toBeVisible();
+  await expect(win.getByRole('row', { name: /Background/ })).toBeVisible();
   await expect(win.locator('footer')).toContainText('400 × 300 px');
   await expect(win.locator('footer')).toContainText(/strokes RGBA/, { timeout: 15_000 });
   const [cx, cy] = await canvasCentre(win);

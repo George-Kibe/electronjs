@@ -54,7 +54,7 @@ export function StatusBar({ snap, onZoom }: { snap: EditorSnapshot; onZoom: (z: 
         {doc.sourceProfile ? ` (converted from ${doc.sourceProfile})` : ''}
       </span>
       <span className="w-28">{snap.cursor ? `X ${snap.cursor.x}  Y ${snap.cursor.y}` : ''}</span>
-      <span className="flex w-20 items-center gap-1" aria-label="Colour under the cursor">
+      <span role="group" className="flex w-20 items-center gap-1" aria-label="Colour under the cursor">
         {snap.cursor?.color && (
           <>
             <span

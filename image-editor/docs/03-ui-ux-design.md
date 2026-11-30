@@ -199,6 +199,13 @@ Space, arrows, [ ], 0–9) cannot be given to a command. The menus show the shor
 - All menus, panels and dialogs are keyboard-operable, with visible focus and screen-reader labels. Layers
   panel: `role="tree"` with `aria-level`, `aria-selected`, and announced names such as
   "Layer 'Product', visible, opacity 100 percent, has mask".
+  *As built (M5 slice 1, NFR-UX-01):* the Layers panel is a `treegrid` (rows with `aria-level`,
+  `aria-selected`, `aria-expanded` for groups; one cell holds the row's buttons). The document tabs are a
+  tablist of tabs only: Delete or Ctrl+W closes the focused tab (each ✕ is for the pointer). Every target
+  is at least 24 × 24 px (WCAG 2.5.8): buttons, the colour wells (a 2 × 2 grid), swatches, the layer row
+  controls. The brand colour is #087f5b, so white text on it has 5:1 contrast. Toggle buttons are named by
+  their visible label and what they do. `e2e/a11y.spec.ts` runs axe-core (ADR-0012) over every window,
+  options bar and dialog and fails on any WCAG 2.2 A/AA violation.
 - The canvas has `role="img"` with a live-updated description (document size, active layer, selection
   bounds, tool). Keyboard alternatives to pointer-only actions: nudge with arrows, numeric transform
   fields, "Select → All/None", crop by numeric entry.
