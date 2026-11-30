@@ -159,6 +159,20 @@ describe('the offline installer’s bundled models (docs/01 Q3)', () => {
     expect(await store.status()).toEqual([{ id: model.id, installed: false, downloading: null }]);
   });
 
+  it('a model downloaded before the offline installer counts as seeded: removed, it stays removed', async () => {
+    const bundle = dir();
+    writeFileSync(join(bundle, name), bytes);
+    const target = dir();
+    const store = new ModelStore({ dir: target, fetch: fetchOf(bytes), models: [model] });
+    await store.download(model.id); // installed before the first start of the offline build
+    expect(await store.seed(bundle)).toEqual([]);
+    await store.remove(model.id);
+    expect(await store.seed(bundle)).toEqual([]);
+    expect((await store.status())[0]!.installed).toBe(false);
+    // The marker was replaced, never left half-written.
+    expect(readdirSync(target).filter((f) => f.startsWith('seeded'))).toEqual(['seeded.json']);
+  });
+
   it('skips a bundle that is missing, the wrong size or damaged (it can still be downloaded)', async () => {
     const target = dir();
     const store = new ModelStore({ dir: target, fetch: fetchOf(bytes), models: [model] });

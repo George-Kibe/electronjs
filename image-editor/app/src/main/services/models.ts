@@ -181,8 +181,21 @@ export class ModelStore {
       // first start, or no marker yet
     }
     const copied: ModelId[] = [];
+    // The marker is replaced atomically: an interrupted write keeps the previous one.
+    const remember = async (m: ModelInfo) => {
+      seeded.push(m.sha256);
+      await writeFile(`${marker}.part`, JSON.stringify(seeded));
+      await rename(`${marker}.part`, marker);
+    };
     for (const m of this.models) {
-      if (seeded.includes(m.sha256) || this.active.has(m.id) || (await this.installed(m))) continue;
+      if (seeded.includes(m.sha256) || this.active.has(m.id)) continue;
+      // Already installed (downloaded before the offline installer): the first-start decision is made too,
+      // so removing it later is not undone by the next start.
+      if (await this.installed(m)) {
+        await mkdir(this.opts.dir, { recursive: true });
+        await remember(m);
+        continue;
+      }
       const src = join(from, basename(this.path(m)));
       const size = await stat(src).then(
         (s) => s.size,
@@ -209,8 +222,7 @@ export class ModelStore {
         await rm(part, { force: true });
         continue; // a damaged bundle is skipped: the model can still be downloaded
       }
-      seeded.push(m.sha256);
-      await writeFile(marker, JSON.stringify(seeded));
+      await remember(m);
       copied.push(m.id);
       this.opts.onStatus?.(this.statusOf(m, true));
     }
