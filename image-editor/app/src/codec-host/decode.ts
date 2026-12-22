@@ -8,6 +8,10 @@ import { type ImageKind, sniffImage, SNIFF_BYTES } from '@shared/image/sniff';
 import type { CodecErrorCode } from '@shared/schemas';
 import { openImage } from './convert';
 
+// libvips keeps its last operations for reuse, by file name, and some keep their file open (a tiled TIFF's).
+// A file that another program had replaced then opened with its old picture, and on Windows it was locked.
+sharp.cache(false);
+
 export class CodecError extends Error {
   constructor(
     public readonly code: CodecErrorCode,

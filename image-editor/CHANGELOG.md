@@ -214,6 +214,8 @@ All notable changes to ImageEditor are documented here. The format follows
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
 - Opening or exporting no longer waits forever if the image codec stops. The app says what happened.
+- Some TIFF files (tiled ones) opened with their old picture after another program had saved them again. On
+  Windows they also stayed locked, so they could not be replaced or deleted until the app closed.
 - If a window stops working, the app now offers to reload it, and your unsaved documents can be recovered. The
   window used to stay blank and could not be closed.
 

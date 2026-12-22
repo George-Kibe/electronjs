@@ -22,6 +22,9 @@ const files: Record<string, Buffer> = {};
 test.beforeAll(async () => {
   for (const [name, { file }] of Object.entries(await imageCases())) files[name] = file;
   files['tiff with ICC'] = flatTiff([200, 100, 50], 16, WIDE_RGB);
+  files['tiff in tiles'] = await colour()
+    .tiff({ compression: 'lzw', tile: true, tileWidth: 16, tileHeight: 16 })
+    .toBuffer();
   files['cmyk jpeg'] = await colour().toColourspace('cmyk').jpeg().toBuffer();
   const whole = files['png rgb 8-bit']!;
   files['png cut short'] = whole.subarray(0, whole.length / 2);
@@ -47,14 +50,16 @@ const openedTab = (win: Page, name: string) =>
   expect(win.getByRole('tab', { name: `${fileName(name)}.png` })).toHaveAttribute('aria-selected', 'true');
 
 /** The open document's pixels, by Quick Export. */
-async function pixels(app: ElectronApplication, win: Page, name: string): Promise<Pixels> {
-  const out = join(dir, `${fileName(name)}-out`);
-  await stubSaveDialog(app, out);
+async function pixels(
+  app: ElectronApplication,
+  win: Page,
+  name: string,
+  out = `${fileName(name)}-out`,
+): Promise<Pixels> {
+  await stubSaveDialog(app, join(dir, out));
   await win.keyboard.press('ControlOrMeta+Alt+Shift+Quote');
-  await expect(
-    win.getByRole('status').filter({ hasText: `Exported ${fileName(name)}-out.png` }),
-  ).toBeVisible();
-  const { data, info } = await sharp(`${out}.png`, { ignoreIcc: true })
+  await expect(win.getByRole('status').filter({ hasText: `Exported ${out}.png` })).toBeVisible();
+  const { data, info } = await sharp(join(dir, `${out}.png`), { ignoreIcc: true })
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
@@ -127,6 +132,13 @@ test(`[${target}] codec-host opens TIFF and CMYK JPEG, and converts colour profi
     results[name] = difference(await pixels(app, win, name), await sharpImport(files[name]!));
   }
   expect(results).toEqual(Object.fromEntries(names.map((n) => [n, 0])));
+
+  // Exporting over the file that was opened: codec-host must not still have it open, which locks it on Windows.
+  const tiles = 'tiff in tiles';
+  await open(app, win, tiles);
+  await openedTab(win, tiles);
+  const exported = await pixels(app, win, tiles, fileName(tiles));
+  expect(difference(exported, await sharpImport(files[tiles]!))).toBe(0);
   await close();
 });
 

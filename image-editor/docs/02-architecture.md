@@ -397,6 +397,10 @@ sequenceDiagram
     UI->>UI: slice into tiles → new Document → render
 ```
 
+codec-host runs with libvips' operation cache off. The cache goes by file name and can keep the file open: a
+tiled TIFF that another program had replaced opened with its old picture, and stayed locked on Windows. It
+saved no time (measured at 24 MP).
+
 ### 7.2 Save `.iep` and export
 
 - **Save `.iep`:** the file worker serialises the manifest plus sparse tiles (deflate) and a preview PNG into a

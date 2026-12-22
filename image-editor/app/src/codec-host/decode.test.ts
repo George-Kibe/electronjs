@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fc from 'fast-check';
@@ -102,6 +102,17 @@ describe('decodeToRgba: TIFF and CMYK JPEG (real sharp/libvips)', () => {
   it('carries the source EXIF block for export (FR-DOC-09)', async () => {
     const { header } = await decode('cmyk-exif.jpg');
     expect(Buffer.from(header.exif!).toString('latin1')).toContain('Acme');
+  });
+
+  it('neither keeps a file open, which locks it on Windows, nor remembers its picture', async () => {
+    const tiles = { compression: 'lzw', tile: true, tileWidth: 16, tileHeight: 16 } as const;
+    await colour().tiff(tiles).toFile(f('tiled.tif'));
+    await decode('tiled.tif');
+    expect(sharp.cache().files.current).toBe(0);
+    await translucent().tiff(tiles).toFile(f('new.tif'));
+    renameSync(f('new.tif'), f('tiled.tif'));
+    const { data } = await decode('tiled.tif');
+    expect(data.equals(await translucent().raw().toBuffer())).toBe(true);
   });
 
   it('reports a damaged file as damaged', async () => {
