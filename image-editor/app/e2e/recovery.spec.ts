@@ -61,3 +61,54 @@ test(`[${target}] recovery: a crash leaves a snapshot that the next launch resto
   await expect.poll(() => recoveryFiles(profile)).toHaveLength(0);
   await third.close().catch(() => undefined);
 });
+
+test(`[${target}] recovery: a window whose page crashed offers to reload, and the document comes back (ADR-0013)`, async () => {
+  const profile = newProfile();
+  const { app, win, close } = await launch([], profile, { E2E_AUTOSAVE_SECONDS: '1' });
+  await win.getByRole('spinbutton', { name: 'Width' }).fill('300');
+  await win.getByRole('spinbutton', { name: 'Height' }).fill('200');
+  await win.getByRole('button', { name: 'Create' }).click();
+  await expect(win.locator('footer')).toContainText(/strokes RGBA/, { timeout: 15_000 });
+  const box = (await docCanvas(win).boundingBox())!;
+  const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+  await paintLine(win, [cx - 60, cy], [cx + 60, cy]);
+  await expect.poll(() => recoveryFiles(profile), { timeout: 15_000 }).toHaveLength(1);
+
+  // Playwright cannot follow a crashed page, so from here on main looks into it. A page that is going away
+  // never answers: give up after a while and ask again.
+  const page = (code: string) =>
+    app
+      .evaluate(({ BrowserWindow }, js) => {
+        const answer = BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript(js);
+        return Promise.race([answer, new Promise((resolve) => setTimeout(resolve, 2_000, null))]);
+      }, code)
+      .catch(() => null);
+  /** Crashes the page and answers the question that follows with button `response`. */
+  const crash = (response: number) =>
+    app.evaluate(({ BrowserWindow, dialog }, button) => {
+      const g = globalThis as unknown as { asked: string[] };
+      g.asked = [];
+      dialog.showMessageBox = (async (_win: unknown, options: Electron.MessageBoxOptions) => {
+        g.asked.push(`${options.message} ${options.buttons?.join('/')}`);
+        return { response: button, checkboxChecked: false };
+      }) as typeof dialog.showMessageBox;
+      BrowserWindow.getAllWindows()[0]!.webContents.forcefullyCrashRenderer();
+    }, response);
+
+  await crash(0);
+  await expect.poll(() => page('document.body.innerText')).toContain('Recover an unsaved document');
+  expect(await app.evaluate(() => (globalThis as unknown as { asked: string[] }).asked)).toEqual([
+    'This window stopped working. Reload/Close Window',
+  ]);
+  await page(`document.querySelector('[aria-label="Recover Untitled-1"]').click()`);
+  await expect.poll(() => page(`document.querySelector('footer').innerText`)).toContain('300 × 200 px');
+
+  // Unsaved again: closing must not wait for an answer from the dead page.
+  await expect.poll(() => page('document.title')).toMatch(/ • /);
+  await crash(1);
+  // The last window: on Windows and Linux the app then quits, so evaluate may fail. That counts as closed.
+  await expect
+    .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length).catch(() => 0))
+    .toBe(0);
+  await close().catch(() => undefined);
+});

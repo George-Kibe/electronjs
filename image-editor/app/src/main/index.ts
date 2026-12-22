@@ -10,6 +10,7 @@ import { CloseGuard } from './close-guard';
 import { createHandlers } from './ipc/handlers';
 import { registerIpc } from './ipc/router';
 import { menuTemplate } from './menu';
+import { offerReload } from './renderer-gone';
 import { serveAppRequest } from './security/app-protocol';
 import { applyNavigationPolicy, applySessionPolicy, makeSenderCheck } from './security/policy';
 import { secureWebPreferences } from './security/web-preferences';
@@ -182,7 +183,12 @@ function createWindow(
     handovers.delete(id);
     updates.refreshUnsavedWork();
   });
-  void win.loadURL(isDev ? devServerUrl! : `${APP_ORIGIN}/index.html`);
+  const load = () => void win.loadURL(isDev ? devServerUrl! : `${APP_ORIGIN}/index.html`);
+  win.webContents.on('render-process-gone', (_e, { reason }) => {
+    void offerReload(win, guard, reason, { ask: (o) => dialog.showMessageBox(win, o), reload: load });
+    updates.refreshUnsavedWork();
+  });
+  load();
   return win;
 }
 
