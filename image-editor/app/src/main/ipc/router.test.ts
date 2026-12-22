@@ -11,6 +11,7 @@ function setup(overrides: Partial<Handlers> = {}, trusted = true) {
     'dialog.openImage': vi.fn(() => null),
     'files.registerDropped': vi.fn(() => []),
     'codec.decode': vi.fn(() => ({ requestId: crypto.randomUUID() })),
+    'file.readBytes': vi.fn(() => new Uint8Array(3)),
     ...overrides,
   } as unknown as Handlers;
   const onError = vi.fn();
@@ -39,6 +40,7 @@ describe('registerIpc', () => {
       'batch.run',
       'batch.savePreset',
       'batch.segmented',
+      'codec.convert',
       'codec.decode',
       'codec.encode',
       'crash.report',
@@ -83,6 +85,14 @@ describe('registerIpc', () => {
       error: { code: 'VALIDATION_FAILED' },
     });
     expect(handlers['codec.decode']).not.toHaveBeenCalled();
+    const id = crypto.randomUUID();
+    for (const head of [0, 1.5, 4097, '512'])
+      expect(await call('file.readBytes', { id, head })).toMatchObject({
+        ok: false,
+        error: { code: 'VALIDATION_FAILED' },
+      });
+    expect(handlers['file.readBytes']).not.toHaveBeenCalled();
+    expect(await call('file.readBytes', { id, head: 512 })).toMatchObject({ ok: true });
     expect(await call('dialog.openImage')).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
   });
 

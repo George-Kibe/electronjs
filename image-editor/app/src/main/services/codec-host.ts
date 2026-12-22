@@ -29,24 +29,33 @@ export class CodecHost {
     return child;
   }
 
-  /** Starts a decode and hands the result port to `target`. Returns the request id. */
-  decode(path: string, target: WebContents): string {
+  /** Starts a job and hands the other end of its port to `target`. Returns the request id. */
+  private open(target: WebContents, job: (requestId: string) => CodecJob): string {
     const requestId = randomUUID();
     const { port1, port2 } = new MessageChannelMain();
-    const job: CodecJob = { type: 'decode', requestId, path, limitInputPixels: MAX_INPUT_PIXELS };
-    this.process().postMessage(job, [port1]);
+    this.process().postMessage(job(requestId), [port1]);
     target.postMessage('codec.port', { requestId }, [port2]);
     return requestId;
   }
 
+  /** Decodes a TIFF or CMYK JPEG (ADR-0013); the pixels stream to the renderer over the port. */
+  decode(path: string, target: WebContents): string {
+    return this.open(target, (requestId) => ({
+      type: 'decode',
+      requestId,
+      path,
+      limitInputPixels: MAX_INPUT_PIXELS,
+    }));
+  }
+
   /** Opens an encode session: the renderer streams pixels over the port and receives the file bytes. */
   encode(target: WebContents): string {
-    const requestId = randomUUID();
-    const { port1, port2 } = new MessageChannelMain();
-    const job: CodecJob = { type: 'encode', requestId };
-    this.process().postMessage(job, [port1]);
-    target.postMessage('codec.port', { requestId }, [port2]);
-    return requestId;
+    return this.open(target, (requestId) => ({ type: 'encode', requestId }));
+  }
+
+  /** Opens a colour conversion session: the renderer streams pixels with their ICC profile, and gets sRGB. */
+  convert(target: WebContents): string {
+    return this.open(target, (requestId) => ({ type: 'convert', requestId }));
   }
 
   /**

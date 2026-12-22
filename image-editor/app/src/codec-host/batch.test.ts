@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BatchAction } from '@shared/batch';
 import type { BatchEvent, BatchItem, BatchRun } from '@shared/batch';
+import { flatTiff, GREY, iccp, png, WIDE_RGB } from '../../test/fixtures/images/make';
 import { runBatch, type Segment } from './batch';
 
 const root = mkdtempSync(join(tmpdir(), 'ie-batch-'));
@@ -355,4 +356,38 @@ describe('batch (FR-BAT-01..04)', () => {
     }
     expect(Math.min(...a) / Math.min(...b)).toBeGreaterThanOrEqual(0.8);
   }, 120_000);
+
+  it('converts 16-bit images with a colour profile to sRGB, turned upright (docs/09 §2)', async () => {
+    writeFileSync(join(inputs, 'deep.tif'), flatTiff([200, 100, 50], 16, WIDE_RGB));
+    writeFileSync(join(inputs, 'deep-grey.tif'), flatTiff([100], 16, GREY));
+    const wide = Buffer.concat(
+      Array.from({ length: 6 * 4 }, () => Buffer.from([200, 200, 100, 100, 50, 50])),
+    );
+    writeFileSync(
+      join(inputs, 'deep.png'),
+      png(16, 2, { width: 6, height: 4, pixels: wide, extra: [iccp(WIDE_RGB)] }),
+    );
+    const names = ['deep.tif', 'deep-grey.tif', 'deep.png'];
+    const items = names.map((n) => ({ input: join(inputs, n), output: `${n}.png`, format: 'png' as const }));
+    const r = await batch(items, [{ type: 'autoOrient' }]);
+    expect(r.finished).toMatchObject({ done: 3, failed: 0 });
+    // The colours by hand, as in decode.test.ts; sharp alone left Display P3 values (212, 108, 58).
+    for (const [name, want] of [
+      ['deep.tif.png', [227, 100, 42]],
+      ['deep-grey.tif.png', [119, 119, 119]],
+      ['deep.png.png', [227, 100, 42]],
+    ] as const)
+      expect(px(await raw(join(r.folder, name)), 2, 2), name).toEqual(want);
+  });
+
+  it('refuses a file that is not one of the supported formats, whatever its name (ADR-0013)', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>';
+    writeFileSync(join(inputs, 'drawing.png'), svg);
+    const r = await batch([{ input: join(inputs, 'drawing.png'), output: 'a.png', format: 'png' }], []);
+    expect(r.finished).toMatchObject({ done: 0, failed: 1 });
+    expect(r.events).toContainEqual(
+      expect.objectContaining({ status: 'failed', message: 'This file is not a supported image.' }),
+    );
+    expect(r.files).toEqual([]);
+  });
 });

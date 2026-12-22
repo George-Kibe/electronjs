@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { BmpError, decodeBmp, encodeBmp } from './bmp';
+import { decodeBmp, encodeBmp } from './bmp';
+import { ImageError } from './error';
 
 const LIMITS = { maxSide: 20_000, maxPixels: 400_000_000 };
 
@@ -73,7 +74,7 @@ describe('BMP codec (docs/09 §1)', () => {
     expect(() => decodeBmp(encodeBmp(image(4, 4), 4, 4, 24).subarray(0, 60), LIMITS)).toThrow(/truncated/);
   });
 
-  it('never throws anything but BmpError on random corruption (fuzz)', () => {
+  it('never throws anything but ImageError on random corruption (fuzz)', () => {
     const valid = encodeBmp(image(7, 5), 7, 5, 32);
     fc.assert(
       fc.property(
@@ -84,7 +85,7 @@ describe('BMP codec (docs/09 §1)', () => {
           try {
             decodeBmp(bytes, { maxSide: 20_000, maxPixels: 10_000 });
           } catch (err) {
-            expect(err).toBeInstanceOf(BmpError);
+            expect(err).toBeInstanceOf(ImageError);
           }
         },
       ),

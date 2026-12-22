@@ -3,6 +3,7 @@ import type { CodecToRenderer, DecodedHeader } from '@shared/codec-protocol';
 import type { FileRef } from '@shared/schemas';
 import { ApiError } from '@shared/ipc-errors';
 import { api } from './api';
+import type { DecodedImage } from './image-decode';
 
 // Ports arrive from the preload via window.postMessage, possibly before the invoke() that requested them
 // resolves, so keep early arrivals until someone asks for them.
@@ -42,8 +43,8 @@ export function codecPort(requestId: string, timeoutMs = 30_000): Promise<Messag
   });
 }
 
-/** Decodes an image in the codec host; pixels stream over a direct MessagePort (docs/04 §1.1). */
-export async function decodeImage(ref: FileRef): Promise<{ header: DecodedHeader; rgba: Uint8Array }> {
+/** Decodes a TIFF or CMYK JPEG in codec-host; pixels stream over a direct MessagePort (docs/04 §1.1). */
+export async function decodeInCodecHost(ref: FileRef): Promise<DecodedImage> {
   const { requestId } = await api.codec.decode(ref);
   const port = await codecPort(requestId);
   return new Promise((resolve, reject) => {
@@ -58,13 +59,16 @@ export async function decodeImage(ref: FileRef): Promise<{ header: DecodedHeader
         rgba?.set(msg.data, msg.offset);
       } else if (msg.type === 'done') {
         port.close();
-        if (header && rgba) resolve({ header, rgba });
+        if (header && rgba) resolve({ ...header, rgba });
         else reject(new Error('The image decoder returned no data.'));
       } else if (msg.type === 'error') {
         port.close();
         reject(new ApiError({ code: msg.code, message: msg.message }));
       }
     };
+    port.addEventListener('close', () =>
+      reject(new Error('The image decoder stopped unexpectedly, so this image could not be opened.')),
+    );
     port.start();
   });
 }

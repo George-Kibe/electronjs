@@ -1,6 +1,6 @@
 import { lstat, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import sharp, { type Sharp } from 'sharp';
+import sharp, { type Sharp, type SharpOptions } from 'sharp';
 import { MAX_INPUT_PIXELS } from '@shared/constants';
 import {
   BatchAction,
@@ -11,7 +11,8 @@ import {
 } from '@shared/batch';
 import { defaultOptions, type MetadataPolicy } from '@shared/export-options';
 import { MODELS, type ModelId } from '@shared/models';
-import { CodecError, toCodecError } from './decode';
+import { openImage } from './convert';
+import { CodecError, knownFormat, toCodecError } from './decode';
 import { encodeRgba } from './encode';
 
 /**
@@ -121,12 +122,14 @@ async function processImage(
   admit: (pixels: number) => Promise<() => void>,
   segment?: Segment,
 ): Promise<Uint8Array> {
-  let img = sharp(item.input, { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'error', sequentialRead: true });
-  const meta = await img.metadata();
+  await knownFormat(item.input);
+  const input: SharpOptions = { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'error', sequentialRead: true };
+  const meta = await sharp(item.input, input).metadata();
   if (!meta.width || !meta.height)
     throw new CodecError('CORRUPT_IMAGE', 'This file is not an image this app can read.');
   const release = await admit(meta.width * meta.height);
   try {
+    let img = await openImage(item.input, meta, input);
     let w = meta.width;
     let h = meta.height;
     let stage = -1;
@@ -202,6 +205,7 @@ async function processImage(
           const raw = await flatten(img);
           const path = watermarks[a.image];
           if (!path) throw new CodecError('INTERNAL', 'The watermark image is missing.');
+          await knownFormat(path);
           const mark = await sharp(path, { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'error' })
             .resize(Math.max(1, Math.round(raw.width * a.scale)), null, {
               fit: 'inside',

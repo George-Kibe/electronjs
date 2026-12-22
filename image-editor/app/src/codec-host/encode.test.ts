@@ -1,9 +1,9 @@
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { defaultOptions, type ExportFormat, type ExportOptions } from '@shared/export-options';
-import { decodeBmp } from './bmp';
+import { decodeBmp } from '@shared/image/bmp';
 import { encodeRgba } from './encode';
-import { parseExif } from './exif';
+import { parseExif } from '@shared/image/exif';
 
 const W = 40;
 const H = 30;

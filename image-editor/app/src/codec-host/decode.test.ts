@@ -1,114 +1,148 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import fc from 'fast-check';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_INPUT_PIXELS } from '@shared/constants';
-import { encodeBmp } from './bmp';
-import { decodeToRgba, iccDescription } from './decode';
+import { encodeBmp } from '@shared/image/bmp';
+import { colour, flatTiff, GREY, imageCases, translucent, WIDE_RGB } from '../../test/fixtures/images/make';
+import { CodecError, decodeToRgba } from './decode';
 
 const dir = mkdtempSync(join(tmpdir(), 'ie-codec-'));
 const f = (name: string) => join(dir, name);
+const decode = (name: string, limit = MAX_INPUT_PIXELS) => decodeToRgba(f(name), limit);
 const px = (data: Buffer, width: number, x: number, y: number) => [
   ...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4),
 ];
 
 beforeAll(async () => {
-  // 4×2 image, left half red, right half blue, stored with EXIF orientation 6 (rotate 90° CW to display).
+  // 4×2 image, left half red, right half blue, stored with orientation 6 (rotate 90° CW to display).
   const raw = Buffer.alloc(4 * 2 * 3);
   for (let y = 0; y < 2; y++)
     for (let x = 0; x < 4; x++) raw.set(x < 2 ? [255, 0, 0] : [0, 0, 255], (y * 4 + x) * 3);
   await sharp(raw, { raw: { width: 4, height: 2, channels: 3 } })
-    .png()
     .withMetadata({ orientation: 6 })
-    .toFile(f('rotated.png'));
-  // Display P3 tagged image with a colour that differs in sRGB.
-  await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 0, g: 160, b: 0 } } })
-    .withIccProfile('p3')
-    .png()
-    .toFile(f('p3.png'));
-  await sharp({
-    create: { width: 3, height: 3, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 0.5 } },
-  })
-    .png()
-    .toFile(f('alpha.png'));
+    .tiff({ compression: 'lzw' })
+    .toFile(f('rotated.tif'));
+  await translucent().tiff({ compression: 'lzw' }).toFile(f('alpha.tif'));
   await sharp({ create: { width: 20_001, height: 2, channels: 3, background: '#fff' } })
-    .png()
-    .toFile(f('too-wide.png'));
-  writeFileSync(f('junk.jpg'), 'definitely not an image');
-  writeFileSync(f('image.bmp'), encodeBmp(new Uint8Array([255, 0, 0, 255, 0, 0, 255, 128]), 2, 1, 32));
-  await sharp({ create: { width: 4, height: 4, channels: 3, background: '#123456' } })
+    .tiff()
+    .toFile(f('too-wide.tif'));
+  await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 120, g: 140, b: 100 } } })
+    .toColourspace('cmyk')
+    .jpeg({ quality: 95 })
+    .toFile(f('cmyk.jpg'));
+  await colour()
     .withExif({ IFD0: { Make: 'Acme' } })
+    .toColourspace('cmyk')
     .jpeg()
-    .toFile(f('exif.jpg'));
-  const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#888' } })
-    .jpeg()
-    .toBuffer();
-  writeFileSync(f('truncated.jpg'), jpeg.subarray(0, jpeg.length / 2));
+    .toFile(f('cmyk-exif.jpg'));
+  const tiff = await colour().tiff({ compression: 'lzw' }).toBuffer();
+  writeFileSync(f('truncated.tif'), tiff.subarray(0, tiff.length / 2));
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-describe('decodeToRgba (real sharp/libvips)', () => {
-  it('applies EXIF orientation', async () => {
-    const { header, data } = await decodeToRgba(f('rotated.png'), MAX_INPUT_PIXELS);
-    expect(header).toMatchObject({
-      width: 2,
-      height: 4,
-      orientation: 6,
-      format: 'png',
-      byteLength: 2 * 4 * 4,
-    });
+describe('decodeToRgba: TIFF and CMYK JPEG (real sharp/libvips)', () => {
+  it('applies the orientation', async () => {
+    const { header, data } = await decode('rotated.tif');
+    expect(header).toMatchObject({ width: 2, height: 4, byteLength: 2 * 4 * 4 });
     expect(px(data, 2, 0, 0)).toEqual([255, 0, 0, 255]); // top after rotation = former left
     expect(px(data, 2, 0, 3)).toEqual([0, 0, 255, 255]);
   });
 
-  it('converts embedded ICC profiles to sRGB and names the source profile', async () => {
-    const { header, data } = await decodeToRgba(f('p3.png'), MAX_INPUT_PIXELS);
-    expect(header.sourceProfile).toMatch(/P3/i);
-    const [r, g, b] = px(data, 2, 0, 0);
-    expect([r, g, b]).not.toEqual([0, 160, 0]); // converted
-    expect(g).toBeGreaterThan(150);
-  });
-
   it('keeps straight (unpremultiplied) alpha', async () => {
-    const { data } = await decodeToRgba(f('alpha.png'), MAX_INPUT_PIXELS);
-    expect(px(data, 3, 1, 1)).toEqual([10, 20, 30, 128]);
+    const { data } = await decode('alpha.tif');
+    expect(data.equals(await translucent().raw().toBuffer())).toBe(true);
   });
 
-  it('rejects documents beyond the maximum side', async () => {
-    await expect(decodeToRgba(f('too-wide.png'), MAX_INPUT_PIXELS)).rejects.toMatchObject({
-      code: 'TOO_LARGE',
-    });
+  it('converts an ICC profile to sRGB, in 8 and 16 bits, colour and grey', async () => {
+    // By hand from the profile: gamma 2.2 and its primaries to sRGB; and gamma 1.8 to sRGB's curve.
+    // sharp alone gives 212, 108, 58 for 16-bit colour (Display P3 values) and 100 for 16-bit grey.
+    for (const depth of [8, 16] as const) {
+      writeFileSync(f(`rgb${depth}.tif`), flatTiff([200, 100, 50], depth, WIDE_RGB));
+      writeFileSync(f(`grey${depth}.tif`), flatTiff([100], depth, GREY));
+      writeFileSync(f(`plain${depth}.tif`), flatTiff([200, 100, 50], depth));
+      const rgb = await decode(`rgb${depth}.tif`);
+      expect(px(rgb.data, 6, 5, 3), `${depth}-bit`).toEqual([227, 100, 42, 255]);
+      expect(rgb.header.sourceProfile).toBe('Wide test RGB');
+      expect(px((await decode(`grey${depth}.tif`)).data, 6, 0, 0)).toEqual([119, 119, 119, 255]);
+      const plain = await decode(`plain${depth}.tif`);
+      expect(px(plain.data, 6, 0, 0)).toEqual([200, 100, 50, 255]);
+      expect(plain.header.sourceProfile).toBeNull();
+    }
   });
 
-  it('enforces the pixel budget before decoding (bomb guard)', async () => {
-    await expect(decodeToRgba(f('p3.png'), 3)).rejects.toMatchObject({ code: 'TOO_LARGE' });
+  it('converts CMYK JPEG to sRGB', async () => {
+    const { header, data } = await decode('cmyk.jpg');
+    expect(header).toMatchObject({ width: 8, height: 8 });
+    // A muted colour, which CMYK can hold. The round trip through ink is close (8 off), not exact.
+    const [r, g, b, a] = px(data, 8, 3, 3);
+    expect(Math.max(...[r! - 120, g! - 140, b! - 100].map(Math.abs))).toBeLessThanOrEqual(10);
+    expect(a).toBe(255);
   });
 
-  it('opens BMP files with the built-in decoder (sharp has no BMP support)', async () => {
-    const { header, data } = await decodeToRgba(f('image.bmp'), MAX_INPUT_PIXELS);
-    expect(header).toMatchObject({ format: 'bmp', width: 2, height: 1, exif: null });
-    expect([...data]).toEqual([255, 0, 0, 255, 0, 0, 255, 128]);
+  it('refuses every other format before libvips opens it (ADR-0013)', async () => {
+    for (const [name, { file }] of Object.entries(await imageCases())) {
+      writeFileSync(f('other'), file);
+      await expect(decode('other'), name).rejects.toMatchObject({ code: 'UNSUPPORTED_FORMAT' });
+    }
+    writeFileSync(f('image.bmp'), encodeBmp(new Uint8Array(4), 1, 1, 32));
+    writeFileSync(f('drawing.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
+    writeFileSync(f('junk.tif'), 'definitely not an image');
+    for (const name of ['image.bmp', 'drawing.svg', 'junk.tif', 'missing.tif'])
+      await expect(decode(name), name).rejects.toMatchObject({ code: 'UNSUPPORTED_FORMAT' });
+  });
+
+  it('rejects documents beyond the maximum side, and the pixel budget before decoding', async () => {
+    await expect(decode('too-wide.tif')).rejects.toMatchObject({ code: 'TOO_LARGE' });
+    await expect(decode('alpha.tif', 3)).rejects.toMatchObject({ code: 'TOO_LARGE' });
   });
 
   it('carries the source EXIF block for export (FR-DOC-09)', async () => {
-    const { header } = await decodeToRgba(f('exif.jpg'), MAX_INPUT_PIXELS);
+    const { header } = await decode('cmyk-exif.jpg');
     expect(Buffer.from(header.exif!).toString('latin1')).toContain('Acme');
   });
 
-  it('maps unreadable input to clear codes', async () => {
-    await expect(decodeToRgba(f('junk.jpg'), MAX_INPUT_PIXELS)).rejects.toMatchObject({
-      code: 'UNSUPPORTED_FORMAT',
-    });
-    await expect(decodeToRgba(f('truncated.jpg'), MAX_INPUT_PIXELS)).rejects.toMatchObject({
-      code: 'CORRUPT_IMAGE',
-    });
-    await expect(decodeToRgba(f('missing.png'), MAX_INPUT_PIXELS)).rejects.toMatchObject({
-      code: 'UNSUPPORTED_FORMAT',
-    });
+  it('reports a damaged file as damaged', async () => {
+    await expect(decode('truncated.tif')).rejects.toMatchObject({ code: 'CORRUPT_IMAGE' });
   });
 
-  it('falls back to a generic ICC description for malformed profiles', () => {
-    expect(iccDescription(Buffer.alloc(10))).toBe('Embedded ICC profile');
+  it('opens or refuses damaged TIFFs, and does not crash (fuzz, docs/06 §8)', async () => {
+    const files = [
+      flatTiff([200, 100, 50], 16, WIDE_RGB),
+      flatTiff([100], 8, GREY),
+      await colour().tiff({ compression: 'lzw' }).toBuffer(),
+      await translucent().tiff({ compression: 'deflate', predictor: 'horizontal' }).toBuffer(),
+      await colour().tiff({ compression: 'jpeg' }).toBuffer(),
+      await colour().tiff({ compression: 'lzw', tile: true, tileWidth: 16, tileHeight: 16 }).toBuffer(),
+    ];
+    const edit = fc.tuple(fc.nat(), fc.integer({ min: 0, max: 255 }));
+    const outcomes = { opened: 0, refused: 0 };
+    await fc.assert(
+      fc.asyncProperty(
+        fc.nat(files.length - 1),
+        fc.array(edit, { minLength: 1, maxLength: 8 }),
+        async (i, e) => {
+          const file = Buffer.from(files[i]!);
+          // Half of the edits go to the end, where libvips writes the directory.
+          e.forEach(([at, value], k) => {
+            const tail = Math.min(300, file.length - 4);
+            file[k % 2 ? file.length - 1 - (at % tail) : 4 + (at % (file.length - 4))] = value;
+          });
+          writeFileSync(f('fuzz.tif'), file);
+          try {
+            const { header, data } = await decode('fuzz.tif', 1_000_000);
+            expect(data.length).toBe(header.width * header.height * 4);
+            outcomes.opened++;
+          } catch (err) {
+            expect(err).toBeInstanceOf(CodecError);
+            outcomes.refused++;
+          }
+        },
+      ),
+      { numRuns: 400, seed: 13 }, // the same files on every run: this is native code
+    );
+    expect(Math.min(outcomes.opened, outcomes.refused)).toBeGreaterThan(20); // both happen
   });
 });
