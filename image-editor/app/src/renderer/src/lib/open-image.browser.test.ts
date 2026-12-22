@@ -125,15 +125,19 @@ describe('opening an image file (FR-DOC-02, ADR-0013)', () => {
     }
   });
 
-  it('stops a file that takes too long', async () => {
+  it('stops an image that takes too long, opened or pasted, and says so', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const terminate = vi.spyOn(Worker.prototype, 'terminate');
-    const asked = new Promise<void>((resolve) => (codec.answer = () => resolve())); // and never answers
-    const opening = expect(open('png rgb with ICC')).rejects.toThrow(/took too long/);
-    await asked;
-    vi.advanceTimersByTime(120_000);
-    await opening;
-    expect(terminate).toHaveBeenCalledOnce();
+    const name = 'png rgb with ICC';
+    const paste = () => openPastedImage(new Blob([files.get(name)! as BlobPart]));
+    for (const start of [() => open(name), paste]) {
+      const asked = new Promise<void>((resolve) => (codec.answer = () => resolve())); // and never answers
+      const opening = expect(start()).rejects.toThrow(/took too long/);
+      await asked;
+      vi.advanceTimersByTime(120_000);
+      await opening;
+    }
+    expect(terminate).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -149,7 +153,7 @@ describe('pasting an image (FR-DOC-12)', () => {
     for (const [name, message] of [
       ['tiff', /cannot be pasted/],
       ['text', /cannot be pasted/],
-      ['cut', /cannot be pasted/],
+      ['cut', /damaged/],
       ['large', /larger than 20000 pixels/],
     ] as const) {
       const data =

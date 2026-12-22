@@ -62,8 +62,8 @@ export async function openImage(ref: FileRef): Promise<DecodedImage> {
 /** Decodes a pasted image (FR-DOC-02/12) the same way. There is no file codec-host could open. */
 export async function openPastedImage(blob: Blob): Promise<DecodedImage> {
   const image = await decodeInWorker(new Uint8Array(await blob.arrayBuffer())).catch((err: unknown) => {
-    if (err instanceof ApiError && err.error.code === 'TOO_LARGE') throw err;
-    return 'codec-host' as const;
+    if (err instanceof ApiError && err.error.code === 'UNSUPPORTED_FORMAT') return 'codec-host' as const;
+    throw err;
   });
   if (image === 'codec-host')
     throw new Error('The clipboard holds an image in a format that cannot be pasted.');

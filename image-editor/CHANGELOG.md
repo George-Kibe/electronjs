@@ -220,9 +220,10 @@ All notable changes to ImageEditor are documented here. The format follows
   window used to stay blank and could not be closed.
 
 ### Changed
-- PNG, JPEG, WebP, AVIF, GIF and BMP files are now decoded inside the app's sandbox, so a file made to attack
-  the app can do much less harm. They look the same as before, with one exception: what the first frame of a
-  GIF leaves uncovered is transparent instead of black.
+- The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so
+  a file made to attack the app can do much less harm. TIFF and CMYK JPEG files, colour profiles and Batch are
+  still handled outside it. Images look the same as before, with one exception: what the first frame of a GIF
+  leaves uncovered is transparent instead of black.
 - Exporting large images takes less time: the pixels of a 96-megapixel image reach the encoder in 0.6 seconds
   instead of 8.
 - Renamed the project from `image-resizer` to `image-editor`. Removed the legacy plain-JS resizer

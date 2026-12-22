@@ -52,19 +52,36 @@ function propertiesOf(b: Uint8Array, iprp: Box, item: number): Box[] {
   return found;
 }
 
-/** The EXIF item's data, without the 4-byte offset in front of it. */
-function readExif(b: Uint8Array, meta: Box[]): Uint8Array | null {
+/** The items that describe the main picture. A file can hold more pictures, with camera data of their own. */
+function describing(b: Uint8Array, iref: Box | undefined, main: number): Set<number> {
+  const items = new Set<number>();
+  if (!iref) return items;
+  const dv = view(b);
+  const idBytes = dv.getUint8(iref.start) === 0 ? 2 : 4;
+  for (const { type, start } of boxes(b, iref.start + 4, iref.end)) {
+    if (type !== 'cdsc') continue;
+    const count = dv.getUint16(start + idBytes);
+    for (let i = 0, at = start + idBytes + 2; i < count; i++, at += idBytes)
+      if (uint(dv, at, idBytes) === main) items.add(uint(dv, start, idBytes));
+  }
+  return items;
+}
+
+/** The data of the main picture's EXIF item, without the 4-byte offset in front of it. */
+function readExif(b: Uint8Array, meta: Box[], main: number): Uint8Array | null {
   const dv = view(b);
   const box = (type: string) => meta.find((x) => x.type === type);
   const iinf = box('iinf');
   const iloc = box('iloc');
   if (!iinf || !iloc) return null;
+  const ofMain = describing(b, box('iref'), main);
   let item = -1;
   const entries = iinf.start + 4 + (dv.getUint8(iinf.start) === 0 ? 2 : 4);
   for (const e of boxes(b, entries, iinf.end)) {
     const idBytes = dv.getUint8(e.start) >= 3 ? 4 : 2;
-    if (e.type === 'infe' && ascii(b, e.start + 4 + idBytes + 2, 4) === 'Exif')
-      item = uint(dv, e.start + 4, idBytes);
+    if (e.type !== 'infe' || ascii(b, e.start + 4 + idBytes + 2, 4) !== 'Exif') continue;
+    const id = uint(dv, e.start + 4, idBytes);
+    if (ofMain.has(id)) item = id;
   }
   const version = dv.getUint8(iloc.start);
   const sizes = dv.getUint16(iloc.start + 4);
@@ -110,8 +127,10 @@ export function readAvif(b: Uint8Array): ImageHeader {
   let size: [number, number] | null = null;
   let icc: Uint8Array | null = null;
   let turned = false;
+  let channels = 3;
   for (const p of propertiesOf(b, iprp, main)) {
     if (p.type === 'ispe') size ??= [dv.getUint32(p.start + 4), dv.getUint32(p.start + 8)];
+    else if (p.type === 'pixi') channels = dv.getUint8(p.start + 4);
     else if (p.type === 'irot') turned = (dv.getUint8(p.start) & 1) === 1;
     else if (p.type === 'colr' && ['prof', 'rICC'].includes(ascii(b, p.start, 4)))
       icc ??= b.subarray(p.start + 4, p.end);
@@ -119,10 +138,12 @@ export function readAvif(b: Uint8Array): ImageHeader {
   if (!size) throw corrupt();
   let exif: Uint8Array | null = null;
   try {
-    exif = readExif(b, meta);
+    exif = readExif(b, meta, main);
   } catch {
     // Damaged tables lose the camera data, not the picture.
   }
   const [width, height] = turned ? [size[1], size[0]] : size;
-  return { kind: 'avif', width, height, components: 3, orientation: 1, icc, exif, file: () => [b] };
+  // A grey picture comes with a grey profile or an RGB one. Chromium gives it as equal R, G and B, so both fit.
+  const components = channels === 1 && icc && ascii(icc, 16, 4) === 'GRAY' ? 1 : 3;
+  return { kind: 'avif', width, height, components, orientation: 1, icc, exif, file: () => [b] };
 }

@@ -9,29 +9,28 @@ export function profileFits(icc: Uint8Array, components: number): boolean {
   return ascii(icc, 16, 4) === { 1: 'GRAY', 3: 'RGB ', 4: 'CMYK' }[components];
 }
 
+/** What is read of a profile to name it: a crafted one could claim any number of tags, or megabytes of text. */
+const MAX_TAGS = 200;
+const MAX_NAME_BYTES = 512;
+
 /** The profile's name for display, e.g. "Display P3", from its 'desc' tag (v2 'desc' or v4 'mluc'). */
 export function iccDescription(icc: Uint8Array): string {
+  const dv = view(icc);
+  const text = (encoding: string, from: number, bytes: number) =>
+    new TextDecoder(encoding)
+      .decode(icc.subarray(from, from + Math.min(bytes, MAX_NAME_BYTES)))
+      .replace(/\0+$/, '');
+  let name = '';
   try {
-    const dv = view(icc);
-    const count = dv.getUint32(128);
-    for (let i = 0; i < count; i++) {
-      const at = 132 + i * 12;
-      dv.getUint32(at); // past the end: a RangeError, so a false count cannot loop for long
+    for (let i = Math.min(dv.getUint32(128), MAX_TAGS), at = 132; i > 0 && !name; i--, at += 12) {
       if (ascii(icc, at, 4) !== 'desc') continue;
-      const offset = dv.getUint32(at + 4);
-      const type = ascii(icc, offset, 4);
-      if (type === 'desc') {
-        const text = icc.subarray(offset + 12, offset + 12 + dv.getUint32(offset + 8));
-        return new TextDecoder('latin1').decode(text).replace(/\0+$/, '') || 'Embedded ICC profile';
-      }
-      if (type === 'mluc') {
-        const from = offset + dv.getUint32(offset + 24);
-        const text = icc.subarray(from, from + dv.getUint32(offset + 20));
-        return new TextDecoder('utf-16be').decode(text).replace(/\0+$/, '') || 'Embedded ICC profile';
-      }
+      const tag = dv.getUint32(at + 4);
+      const type = ascii(icc, tag, 4);
+      if (type === 'desc') name = text('latin1', tag + 12, dv.getUint32(tag + 8));
+      else if (type === 'mluc') name = text('utf-16be', tag + dv.getUint32(tag + 24), dv.getUint32(tag + 20));
     }
   } catch {
-    // Not readable: the generic name below.
+    // Not readable: the generic name.
   }
-  return 'Embedded ICC profile';
+  return name || 'Embedded ICC profile';
 }

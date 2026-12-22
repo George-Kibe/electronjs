@@ -48,8 +48,10 @@ export function decodeBmp(
   if (compression === 3 || compression === 6) {
     if (bpp !== 16 && bpp !== 32) throw new ImageError('CORRUPT_IMAGE', 'The BMP bit fields are invalid.');
     const at = 14 + 40; // masks live after the 40-byte header, or inside V4/V5 headers at the same place
-    if (at + 12 > buf.length) throw new ImageError('CORRUPT_IMAGE', 'The BMP file is truncated.');
-    const alpha = compression === 6 || headerSize >= 56 ? dv.getUint32(at + 12, true) : 0;
+    const withAlpha = compression === 6 || headerSize >= 56;
+    if (at + (withAlpha ? 16 : 12) > buf.length)
+      throw new ImageError('CORRUPT_IMAGE', 'The BMP file is truncated.');
+    const alpha = withAlpha ? dv.getUint32(at + 12, true) : 0;
     masks = [dv.getUint32(at, true), dv.getUint32(at + 4, true), dv.getUint32(at + 8, true), alpha];
   } else if (bpp === 16) {
     masks = [0x7c00, 0x03e0, 0x001f, 0];

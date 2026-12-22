@@ -5,14 +5,17 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   apng,
   colour,
+  description,
   flatTiff,
   gif,
   GREY,
   iccp,
+  iccProfile,
   type ImageCase,
   imageCases,
   png,
   pngChunk,
+  translucent,
   WIDE_RGB,
   withJpegProfile,
 } from '../../../test/fixtures/images/make';
@@ -82,6 +85,31 @@ describe('image headers (ADR-0013)', () => {
     expect((await values(rebuilt(read(swapped)))).equals(await values(jpeg))).toBe(true);
     // A missing piece: no profile, but the picture still opens.
     expect(read(Buffer.concat([jpeg.subarray(0, 2), jpeg.subarray(second)])).icc).toBeNull();
+  });
+
+  it('take only the main picture’s EXIF from an AVIF, as libvips does', async () => {
+    const file = await translucent()
+      .withExif({ IFD0: { Make: 'Acme' } })
+      .avif()
+      .toBuffer();
+    const libvips = async () => !!(await sharp(file).metadata()).exif;
+    expect([!!read(file).exif, await libvips()]).toEqual([true, true]);
+    file.writeUInt16BE(2, file.indexOf('cdsc') + 8); // the EXIF now describes the alpha, picture 2
+    expect([!!read(file).exif, await libvips()]).toEqual([false, false]);
+  });
+
+  it('accept a grey profile for a grey AVIF, and only there', () => {
+    const file = Buffer.from(cases['avif with ICC']!.file);
+    const channels = file.indexOf('pixi') + 8;
+    const space = file.indexOf('colr') + 8 + 16;
+    const kept = (count: number, profile: string) => {
+      file[channels] = count;
+      file.write(profile, space, 'latin1');
+      const { components, icc } = read(file);
+      return icc && components;
+    };
+    expect([kept(3, 'RGB '), kept(3, 'GRAY')]).toEqual([3, null]);
+    expect([kept(1, 'RGB '), kept(1, 'GRAY')]).toEqual([3, 1]);
   });
 
   it('count the first frame of a GIF that reaches past its screen', () => {
@@ -187,6 +215,17 @@ describe('ICC profiles', () => {
     for (const broken of [Buffer.alloc(10), Buffer.alloc(300, 0xff), WIDE_RGB.subarray(0, 140)])
       expect(iccDescription(broken)).toBe('Embedded ICC profile');
     expect(iccp(WIDE_RGB).length).toBeGreaterThan(20);
+  });
+
+  it('are named quickly, whatever they hold', () => {
+    const named = (name: string) => iccProfile('RGB ', { desc: description(name) });
+    const manyTags = Buffer.alloc(MAX_ICC_BYTES);
+    manyTags.writeUInt32BE(0xffffffff, 128);
+    const start = performance.now();
+    expect(iccDescription(named('\0'.repeat(MAX_ICC_BYTES / 2) + 'x'))).toBe('Embedded ICC profile');
+    expect(iccDescription(named('x'.repeat(MAX_ICC_BYTES / 2)))).toBe('x'.repeat(512));
+    expect(iccDescription(manyTags)).toBe('Embedded ICC profile');
+    expect(performance.now() - start).toBeLessThan(2000); // took hours
   });
 });
 

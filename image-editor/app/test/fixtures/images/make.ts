@@ -123,10 +123,10 @@ const tag = (type: string, ...data: Uint8Array[]) => {
 };
 const xyz = (x: number, y: number, z: number) => tag('XYZ ', s15(x), s15(y), s15(z));
 const gamma = (g: number) => tag('curv', u32(1), Buffer.from([Math.floor(g), Math.round((g % 1) * 256)]));
-const description = (name: string) =>
+export const description = (name: string) =>
   tag('desc', u32(name.length + 1), Buffer.from(`${name}\0`, 'latin1'), Buffer.alloc(78));
 
-function iccProfile(space: 'RGB ' | 'GRAY', tags: Record<string, Buffer>): Buffer {
+export function iccProfile(space: 'RGB ' | 'GRAY', tags: Record<string, Buffer>): Buffer {
   const entries = Object.entries(tags);
   const table = Buffer.alloc(4 + entries.length * 12);
   table.writeUInt32BE(entries.length, 0);
