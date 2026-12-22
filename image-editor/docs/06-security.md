@@ -3,8 +3,8 @@
 | | |
 | --- | --- |
 | Status | Draft v0.1 |
-| Last updated | 2026-09-27 |
-| Related | [Architecture](02-architecture.md) · [SECURITY.md](../../SECURITY.md) · [ADR-0008](adr/0008-codec-host-utility-process.md) |
+| Last updated | 2026-12-22 |
+| Related | [Architecture](02-architecture.md) · [SECURITY.md](../../SECURITY.md) · [ADR-0008](adr/0008-codec-host-utility-process.md) · [ADR-0013](adr/0013-browser-native-decoding.md) |
 
 ## 1. Assets & threats
 
@@ -25,37 +25,45 @@ and ImageMagick parser CVEs, and PSD parser crashes in many tools. **Image decod
 ## 2. Isolation design
 
 ```
-               untrusted bytes
-┌──────────┐   path only    ┌───────────────────────┐   RGBA pixels   ┌──────────────────────┐
-│  Main    │──────────────▶│ codec-host             │───────────────▶│ Renderer (sandboxed)  │
-│ (no image│  (MessagePort │ utilityProcess, sharp  │   (MessagePort) │ engine + workers      │
-│  parsing)│   brokered)   │ no IPC to main except   │                 │ PSD/zip in workers    │
-└──────────┘               │ status; restartable     │                 └──────────────────────┘
+              file bytes, not parsed   ┌──────────────────────────────────────────────┐
+┌──────────┐ ─────────────────────────▶│ Renderer, in Chromium's sandbox              │
+│ Main     │                           │  decode worker, one per image: our header    │
+│ (parses  │                           │    checks, then Chromium's decoders          │
+│ no image)│                           │  file worker: PSD, .iep                      │
+└────┬─────┘                           └──────────────────────▲───────────────────────┘
+     │ path only                                              │ pixels, ICC profiles
+     ▼                                                        ▼ (MessagePort set up by main)
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│ codec-host: a utilityProcess with sharp. Its own process, but not in a sandbox.     │
+│ TIFF, CMYK JPEG, colour conversion, encoding, batch. No IPC to main except status.  │
+└─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Parser | Where | Containment |
 | --- | --- | --- |
-| PNG/JPEG/WebP/AVIF/GIF/TIFF/BMP (libvips via sharp) | codec-host `utilityProcess` | Separate OS process. A crash kills only codec-host, and main restarts it with backoff. It receives no user settings and holds no secrets. |
+| PNG, JPEG, WebP, AVIF, GIF, BMP: opened or pasted ([ADR-0013](adr/0013-browser-native-decoding.md)) | Decode worker in the renderer: header readers and a BMP decoder in JavaScript (`shared/image/`), Chromium's decoders for the rest | Chromium's sandbox. The content must match a format on our list, the size is checked before decoding, and Chromium gets only the parts of a PNG, JPEG or WebP that hold the picture. A file Chromium refuses is an error: it is never passed on to sharp. Each file has its own worker. If a decoder crash takes the page down, main offers to reload the window, and autosave has the unsaved work. |
+| TIFF and CMYK JPEG, and every input of a batch run (libvips via sharp) | codec-host `utilityProcess` | Separate OS process, but **not sandboxed**. It checks the content itself and refuses any other format, whatever the renderer asks for (libvips would also open SVG, for example). A crash kills only codec-host, and main starts a new one for the next request. It receives no user settings and holds no secrets. |
+| ICC profiles (LittleCMS via sharp) | codec-host `utilityProcess` | As above. It receives pixels and the profile, not the file. If it fails, Chromium converts the colours. |
 | PSD (ag-psd, pure JS) | Renderer worker | Memory-safe JS. Resource limits enforced (below). A worker crash or hang is terminated after a timeout. |
 | `.iep` zip (fflate, pure JS) | Renderer worker | Memory-safe JS + limits ([05 §2.4](05-data-model.md#24-safety-limits-on-load)) |
 | AI model (ONNX) | Renderer AI worker | Only loads hash-verified models from our pinned list |
-| Clipboard images | Chromium's decoders (renderer, sandboxed) | Chromium sandbox |
 
-**Future hardening:** Electron's `utilityProcess` does not run with Chromium's full sandbox when native
-modules are loaded. For stronger containment we can later: (a) move common formats to browser-native
-decoding (`createImageBitmap` in a worker, inside the Chromium sandbox) and keep sharp only for
-ICC/TIFF/encode, or (b) apply OS sandboxing to codec-host (AppContainer / seatbelt / seccomp-bpf). This is
-tracked for M5.
+**What is left outside the sandbox.** Electron's `utilityProcess` does not run with Chromium's full sandbox
+when native modules are loaded, so a memory-safety bug in what sharp still parses (TIFF, CMYK JPEG, ICC
+profiles, and every format in a batch run) would run code with the user's rights. Possible next steps: (a)
+decode batch images in the Batch window, as background removal does (batch is the largest part that is left),
+or (b) apply OS sandboxing to codec-host (AppContainer / seatbelt / seccomp-bpf).
 
 ## 3. Resource limits (decompression bombs)
 
 | Limit | Value | Enforcement |
 | --- | --- | --- |
-| Max input pixels | 400 MP (e.g. 20,000 × 20,000) | sharp `limitInputPixels` (checks header before decoding) |
+| Max input pixels | 400 MP (e.g. 20,000 × 20,000) | `checkSize` (`shared/image/header.ts`) on the header before decoding, and again on what was decoded; sharp's `limitInputPixels` in codec-host |
 | Max document size | 20,000 × 20,000 | Engine refuses larger ones and offers to downscale on import |
+| ICC profile | 8 MB, and for the image's own colour space (RGB or grey) | Others are ignored, as when a file has no profile. A PNG's profile is inflated into a buffer of that size. |
 | PSD | Declared dimensions ≤ 20,000², layers ≤ 1,000, total declared channel bytes ≤ memory budget | Checked from headers before allocating. *As built:* `scanPsd` reads the header and every layer record (bounds-checked) before ag-psd runs, and ag-psd's `totalMemoryLimit` is the same budget. |
 | `.iep` | Same, plus zip entry size checks | [05 §2.4](05-data-model.md#24-safety-limits-on-load) |
-| Worker timeouts | PSD parse 60 s, zip 60 s, AI 120 s | Terminated. The user sees an error with a retry option. *As built (PSD):* the page ends the file worker; the next request starts a new one. |
+| Worker timeouts | Image decode 120 s, PSD parse 60 s, zip 60 s, AI 120 s | Terminated. The user sees an error with a retry option. *As built (PSD):* the page ends the file worker; the next request starts a new one. |
 | SVG | Not supported in v1 | (If added later: rasterize via librsvg in codec-host with external resource loading disabled.) |
 
 ## 4. Electron hardening
@@ -128,7 +136,7 @@ with these specifics:
 
 | Activity | Frequency |
 | --- | --- |
-| Fuzzing: PSD and `.iep` readers (fast-check + a mutated corpus via Jazzer.js), codec-host decode of the mutated image corpus (crash = test failure) | Nightly (time-boxed), with a 1-minute smoke on PR |
+| Fuzzing: the PSD, `.iep`, image header, BMP and EXIF readers (fast-check), and damaged TIFFs through libvips (`codec-host/decode.test.ts`; a crash fails the test) | Every PR, in the unit tests. *Not yet:* a longer nightly run on a larger corpus (Jazzer.js) |
 | Limits tests: bomb PNG, huge-dimension JPEG header, zip bomb `.iep`, PSD with absurd layer counts | Every PR |
 | IPC abuse tests: calling `writeAtomic`/`batch.run` with forged refs or paths is rejected | Every PR |
 | Electronegativity, CodeQL, dependency audit | Every PR |

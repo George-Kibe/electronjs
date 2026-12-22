@@ -10,6 +10,7 @@
     "src/codec-host/**/*",
     "src/shared/**/*",
     "electron.vite.config.ts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "test/fixtures/images/*.ts"
   ]
 }

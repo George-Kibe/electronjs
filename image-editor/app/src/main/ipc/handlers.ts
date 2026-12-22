@@ -3,7 +3,7 @@ import { BATCH_INPUT_EXTENSIONS } from '@shared/batch';
 import { BatchError, type BatchService } from '../services/batch';
 import { ModelError, type ModelStore } from '../services/models';
 import type { MovedDocument } from '@shared/ipc-contract';
-import { readFile, stat } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { FORMAT_INFO } from '@shared/export-options';
 import { MAX_FILE_BYTES } from '@shared/ipc-contract';
@@ -20,7 +20,11 @@ export type HandlerDeps = {
   dialog: Pick<Dialog, 'showOpenDialog' | 'showSaveDialog'>;
   /** The window a request came from (dialogs are attached to it). */
   window: (sender: WebContents) => BrowserWindow | null;
-  codec: { decode(path: string, target: WebContents): string; encode(target: WebContents): string };
+  codec: {
+    decode(path: string, target: WebContents): string;
+    encode(target: WebContents): string;
+    convert(target: WebContents): string;
+  };
   writeAtomic(path: string, data: Uint8Array): Promise<void>;
   appInfo: {
     productName: string;
@@ -170,8 +174,17 @@ export function createHandlers(deps: HandlerDeps): Handlers {
 
     'files.registerDropped': (paths) => registerAll(paths),
 
-    'file.readBytes': async (ref) => {
+    'file.readBytes': async ({ head, ...ref }) => {
       const path = resolveOrThrow(ref);
+      if (head) {
+        const file = await open(path, 'r');
+        try {
+          const { buffer, bytesRead } = await file.read(new Uint8Array(head), 0, head, 0);
+          return buffer.slice(0, bytesRead);
+        } finally {
+          await file.close();
+        }
+      }
       if ((await stat(path)).size > MAX_FILE_BYTES)
         throw new HandlerError('TOO_LARGE', 'This file is too large to open.');
       return new Uint8Array(await readFile(path));
@@ -197,6 +210,8 @@ export function createHandlers(deps: HandlerDeps): Handlers {
     'codec.decode': (ref, event) => ({ requestId: deps.codec.decode(resolveOrThrow(ref), event.sender) }),
 
     'codec.encode': (_req, event) => ({ requestId: deps.codec.encode(event.sender) }),
+
+    'codec.convert': (_req, event) => ({ requestId: deps.codec.convert(event.sender) }),
 
     'recent.list': () => deps.recent.list(),
 

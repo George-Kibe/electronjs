@@ -26,12 +26,13 @@ export const api: ImageEditorApi = {
   },
   files: { registerDropped: (files) => unwrap(bridge.files.registerDropped(files)) },
   file: {
-    readBytes: (ref) => unwrap(bridge.file.readBytes(ref)),
+    readBytes: (ref, head) => unwrap(bridge.file.readBytes(ref, head)),
     writeAtomic: (ref, data) => unwrap(bridge.file.writeAtomic(ref, data)),
   },
   codec: {
     decode: (ref) => unwrap(bridge.codec.decode(ref)),
     encode: () => unwrap(bridge.codec.encode()),
+    convert: () => unwrap(bridge.codec.convert()),
   },
   recent: {
     list: () => unwrap(bridge.recent.list()),

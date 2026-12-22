@@ -21,7 +21,11 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function setup(over: Partial<HandlerDeps> = {}, launchPaths: string[] = []) {
   const refs = new FileRefRegistry();
-  const codec = { decode: vi.fn(() => 'req-1'), encode: vi.fn(() => 'req-2') };
+  const codec = {
+    decode: vi.fn(() => 'req-1'),
+    encode: vi.fn(() => 'req-2'),
+    convert: vi.fn(() => 'req-3'),
+  };
   const dialog = {
     showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [image] })),
     showSaveDialog: vi.fn(async () => ({ canceled: false, filePath: join(dir, 'out') })),
@@ -300,19 +304,27 @@ describe('IPC handlers', () => {
 
   it('reads the bytes of chosen files only', async () => {
     const { handlers, refs, event } = setup();
-    const ref = refs.register(project);
-    expect(new TextDecoder().decode(await handlers['file.readBytes'](ref, event))).toBe(
-      readFileSync(project, 'utf8'),
-    );
+    const file = join(dir, 'bytes.iep');
+    writeFileSync(file, 'project-bytes');
+    const ref = refs.register(file);
+    // With `head`, only the first bytes, to recognise the format; a shorter file gives what it has.
+    for (const [head, text] of [
+      [undefined, 'project-bytes'],
+      [7, 'project'],
+      [4096, 'project-bytes'],
+    ] as const)
+      expect(new TextDecoder().decode(await handlers['file.readBytes']({ ...ref, head }, event))).toBe(text);
     await expect(handlers['file.readBytes']({ id: crypto.randomUUID() }, event)).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
   });
 
-  it('opens encode sessions for the calling window', async () => {
+  it('opens encode and colour conversion sessions for the calling window', async () => {
     const { handlers, codec, event } = setup();
     expect(await handlers['codec.encode'](undefined, event)).toEqual({ requestId: 'req-2' });
     expect(codec.encode).toHaveBeenCalledWith((event as { sender: unknown }).sender);
+    expect(await handlers['codec.convert'](undefined, event)).toEqual({ requestId: 'req-3' });
+    expect(codec.convert).toHaveBeenCalledWith((event as { sender: unknown }).sender);
   });
 
   it('forwards the unsaved-changes state and close confirmation to main', async () => {

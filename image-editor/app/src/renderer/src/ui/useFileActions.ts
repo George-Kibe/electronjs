@@ -4,7 +4,6 @@ import { defaultOptions, ExportOptions, FORMAT_INFO } from '@shared/export-optio
 import type { FileRef } from '@shared/schemas';
 import type { Editor } from '../engine/editor';
 import { api, errorMessage, events } from '../lib/api';
-import { decodeImage } from '../lib/codec';
 import {
   encodeExport,
   readProject,
@@ -14,6 +13,7 @@ import {
   writePsdBytes,
 } from '../lib/files';
 import { installedFaces } from '../lib/fonts';
+import { openImage } from '../lib/open-image';
 import { applyFonts } from '../engine/io/psd-fonts';
 import type { UnsavedChoice } from './components/UnsavedDialog';
 
@@ -169,15 +169,9 @@ export function useFileActions(
           editor.openImported(doc, ref, replace);
           setNotice(notices.length ? `Opened ${ref.displayName} with changes: ${notices.join(' ')}` : null);
         } else {
-          const { header, rgba } = await decodeImage(ref);
-          editor.loadImage(
-            header.width,
-            header.height,
-            rgba,
-            { name: ref.displayName, sourceProfile: header.sourceProfile, exif: header.exif },
-            ref,
-            replace,
-          );
+          const { width, height, rgba, sourceProfile, exif } = await openImage(ref);
+          const source = { name: ref.displayName, sourceProfile, exif };
+          editor.loadImage(width, height, rgba, source, ref, replace);
           setNotice(null);
         }
         remember(ref);

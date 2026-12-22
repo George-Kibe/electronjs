@@ -1,17 +1,10 @@
-/**
- * Small BMP codec (docs/09 §1): sharp/libvips has no BMP support. The decoder reads untrusted input, so
- * every field is validated before any pixel is touched. Supports 1/4/8-bit palettes and 16/24/32-bit
- * BI_RGB / BI_BITFIELDS, bottom-up and top-down. RLE and embedded JPEG/PNG are rejected.
- */
-export class BmpError extends Error {
-  constructor(
-    readonly code: 'UNSUPPORTED_FORMAT' | 'CORRUPT_IMAGE' | 'TOO_LARGE',
-    message: string,
-  ) {
-    super(message);
-  }
-}
+import { ImageError } from './error';
 
+/**
+ * Small BMP codec in plain JavaScript (docs/09 §1): sharp/libvips has no BMP support. The decoder reads
+ * untrusted input, so every field is validated before any pixel is touched. Supports 1/4/8-bit palettes and
+ * 16/24/32-bit BI_RGB / BI_BITFIELDS, bottom-up and top-down. RLE and embedded JPEG/PNG are rejected.
+ */
 export function isBmp(head: Uint8Array): boolean {
   return head.length >= 2 && head[0] === 0x42 && head[1] === 0x4d;
 }
@@ -30,33 +23,35 @@ export function decodeBmp(
   buf: Uint8Array,
   limits: { maxSide: number; maxPixels: number },
 ): { width: number; height: number; rgba: Uint8Array } {
-  if (!isBmp(buf) || buf.length < 26) throw new BmpError('CORRUPT_IMAGE', 'The BMP file is truncated.');
+  if (!isBmp(buf) || buf.length < 26) throw new ImageError('CORRUPT_IMAGE', 'The BMP file is truncated.');
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const dataOffset = dv.getUint32(10, true);
   const headerSize = dv.getUint32(14, true);
   const core = headerSize === 12;
   if (![12, 40, 52, 56, 108, 124].includes(headerSize) || 14 + headerSize > buf.length)
-    throw new BmpError('UNSUPPORTED_FORMAT', 'This BMP variant is not supported.');
+    throw new ImageError('UNSUPPORTED_FORMAT', 'This BMP variant is not supported.');
   const width = core ? dv.getUint16(18, true) : dv.getInt32(18, true);
   const rawHeight = core ? dv.getInt16(20, true) : dv.getInt32(22, true);
   const bpp = core ? dv.getUint16(24, true) : dv.getUint16(28, true);
   const compression = core ? 0 : dv.getUint32(30, true);
   const topDown = rawHeight < 0;
   const height = Math.abs(rawHeight);
-  if (width <= 0 || height <= 0) throw new BmpError('CORRUPT_IMAGE', 'The BMP has no dimensions.');
+  if (width <= 0 || height <= 0) throw new ImageError('CORRUPT_IMAGE', 'The BMP has no dimensions.');
   if (width > limits.maxSide || height > limits.maxSide || width * height > limits.maxPixels)
-    throw new BmpError('TOO_LARGE', 'This image is too large to open.');
+    throw new ImageError('TOO_LARGE', 'This image is too large to open.');
   if (![1, 4, 8, 16, 24, 32].includes(bpp))
-    throw new BmpError('UNSUPPORTED_FORMAT', 'This BMP bit depth is not supported.');
+    throw new ImageError('UNSUPPORTED_FORMAT', 'This BMP bit depth is not supported.');
   if (compression !== 0 && compression !== 3 && compression !== 6)
-    throw new BmpError('UNSUPPORTED_FORMAT', 'Compressed BMP files are not supported.');
+    throw new ImageError('UNSUPPORTED_FORMAT', 'Compressed BMP files are not supported.');
 
   let masks: Masks | null = null;
   if (compression === 3 || compression === 6) {
-    if (bpp !== 16 && bpp !== 32) throw new BmpError('CORRUPT_IMAGE', 'The BMP bit fields are invalid.');
+    if (bpp !== 16 && bpp !== 32) throw new ImageError('CORRUPT_IMAGE', 'The BMP bit fields are invalid.');
     const at = 14 + 40; // masks live after the 40-byte header, or inside V4/V5 headers at the same place
-    if (at + 12 > buf.length) throw new BmpError('CORRUPT_IMAGE', 'The BMP file is truncated.');
-    const alpha = compression === 6 || headerSize >= 56 ? dv.getUint32(at + 12, true) : 0;
+    const withAlpha = compression === 6 || headerSize >= 56;
+    if (at + (withAlpha ? 16 : 12) > buf.length)
+      throw new ImageError('CORRUPT_IMAGE', 'The BMP file is truncated.');
+    const alpha = withAlpha ? dv.getUint32(at + 12, true) : 0;
     masks = [dv.getUint32(at, true), dv.getUint32(at + 4, true), dv.getUint32(at + 8, true), alpha];
   } else if (bpp === 16) {
     masks = [0x7c00, 0x03e0, 0x001f, 0];
@@ -69,7 +64,7 @@ export function decodeBmp(
     const entry = core ? 3 : 4;
     const at = 14 + headerSize;
     if (count > 256 || at + count * entry > buf.length)
-      throw new BmpError('CORRUPT_IMAGE', 'The BMP palette is invalid.');
+      throw new ImageError('CORRUPT_IMAGE', 'The BMP palette is invalid.');
     palette = new Uint8Array(256 * 3);
     for (let i = 0; i < count; i++)
       palette.set([buf[at + i * entry + 2]!, buf[at + i * entry + 1]!, buf[at + i * entry]!], i * 3);
@@ -77,7 +72,7 @@ export function decodeBmp(
 
   const stride = Math.floor((bpp * width + 31) / 32) * 4;
   if (dataOffset < 14 + headerSize || dataOffset + stride * height > buf.length)
-    throw new BmpError('CORRUPT_IMAGE', 'The BMP file is truncated.');
+    throw new ImageError('CORRUPT_IMAGE', 'The BMP file is truncated.');
 
   const rgba = new Uint8Array(width * height * 4);
   let anyAlpha = false;

@@ -577,8 +577,17 @@ the distribution accounts are the maintainer's.
       controls, every Button); the brand colour has 5:1 contrast with white text; toggles and the fx button
       are named by their visible text; labelled spans are groups. E2E green on 3 OSes (run 46387570237).
       The screen-reader pass (Narrator, VoiceOver, Orca) stays on the release checklist (docs/07 §8).
-- [ ] Slice 2 ⚑ — codec sandboxing: PNG, JPEG, WebP, AVIF, GIF and BMP decoded with `createImageBitmap` in a
-      sandboxed worker; sharp only for ICC conversion, TIFF and encoding (ADR to come, docs/06 §2).
+- [ ] Slice 2 ⚑ — codec sandboxing (NFR-SEC-01, [ADR-0013](adr/0013-browser-native-decoding.md)). As built:
+      opened and pasted PNG, JPEG, WebP, AVIF, GIF and BMP files are decoded in a worker of the sandboxed
+      renderer (`workers/decode.worker.ts`): our own header readers (`shared/image/`: allow-list, size limits,
+      orientation, ICC, EXIF), then `createImageBitmap` and an exact WebGL2 readback. codec-host keeps TIFF,
+      CMYK JPEG, ICC conversion (LittleCMS, over a new `codec.convert` port), encoding and batch, and refuses
+      any other format. Checked against sharp's import on about 70 generated files: no difference in any
+      channel (AVIF: 1 level). Also fixed: 16-bit images with a profile were not converted to sRGB (import and
+      batch); pixel chunks cloned the whole image each time (96 MP to the encoder: 8.3 s, now 0.6 s); a dead
+      codec-host left an open or export waiting forever; a window whose page crashed stayed blank and could
+      not be closed (`main/renderer-gone.ts` offers to reload it). Still outside the sandbox: batch, TIFF, CMYK
+      JPEG and ICC profiles.
 - [ ] Slice 3 — performance pass: a benchmark for every NFR (`pnpm bench`), run in CI on Linux and by the
       maintainer on the hardware matrix; results recorded.
 - [ ] Slice 4 — linear-light resampling (optional, an ADR: it changes colour maths).

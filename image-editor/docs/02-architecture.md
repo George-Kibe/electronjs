@@ -12,7 +12,7 @@
 | --- | --- |
 | Smooth editing of large, many-layer documents (G2, NFR-PERF-*) | Sparse **tiled** document + **WebGL2** compositor + GPU brush/filters ([ADR-0003](adr/0003-tiled-document-webgl2-engine.md)) |
 | Non-destructive editing and deep undo (G3) | Adjustment layers/masks evaluated at composite time. Command-based history over **immutable tiles** with disk spill ([ADR-0005](adr/0005-non-destructive-model-and-history.md)). |
-| Untrusted image files | Decoders isolated in a utilityProcess (sharp) and workers (PSD, zip) ([ADR-0008](adr/0008-codec-host-utility-process.md)) |
+| Untrusted image files | Decoded in sandboxed renderer workers: Chromium's decoders for the common formats, JavaScript for PSD and zip ([ADR-0013](adr/0013-browser-native-decoding.md)). What needs sharp runs in its own utilityProcess ([ADR-0008](adr/0008-codec-host-utility-process.md)). |
 | Private, offline AI | onnxruntime-web in a worker (WebGPU → WASM), models downloaded on demand ([ADR-0006](adr/0006-on-device-ai-models.md)) |
 | Correct colour on phone/camera images | Convert to sRGB 8-bit on import, tag on export ([ADR-0004](adr/0004-colour-management-srgb-8bit.md)) |
 | Same stack as the rest of the repo | Electron + electron-vite + React + TypeScript ([ADR-0002](adr/0002-app-stack-electron-react.md)) |
@@ -29,12 +29,14 @@ flowchart TB
         W2[[Worker: files<br/>PSD ag-psd, .iep fflate]]
         W3[[Worker: AI<br/>onnxruntime-web WebGPU/WASM]]
         W4[[Worker: scratch<br/>OPFS history spill]]
+        W5[[Worker: decode, one per image<br/>PNG, JPEG, WebP, AVIF, GIF, BMP]]
         UI <--> ENG
         ENG <--> W1 & W2 & W3 & W4
+        UI <--> W5
       end
       P[Preload<br/>window.api]
       M[Main process<br/>windows, menus, dialogs, recent files,<br/>atomic writes, autosave dir, updates, model downloads]
-      C[[utilityProcess: codec-host<br/>sharp/libvips: decode, ICC→sRGB, orient,<br/>encode, batch pipeline]]
+      C[[utilityProcess: codec-host<br/>sharp/libvips: TIFF, CMYK JPEG,<br/>ICC→sRGB, encode, batch pipeline]]
     end
     Renderer <--> P <--> M
     M -- MessagePort brokered --> C
@@ -45,8 +47,8 @@ flowchart TB
 | --- | --- | --- |
 | **Main** | App lifecycle, windows, native menus, file dialogs, recent files, reads/writes file bytes (atomic save), autosave directory, auto-update, AI model download + hash check, registering `app://` protocol with COOP/COEP headers | Privileged. **Never parses image content.** |
 | **Renderer** | UI + the engine. WebGL2 needs a web context, and running on the UI thread gives the lowest input latency. | Sandboxed. Only accesses files through refs from main. |
-| **Workers** (dedicated, per renderer) | CPU-heavy or untrusted parsing: flood fill, histograms, PSD, `.iep` zip, AI inference, history spill to OPFS | Keep the UI thread free. Contain parser bugs. |
-| **codec-host** (Electron `utilityProcess`) | sharp/libvips: decode common formats → straight RGBA8 sRGB, encode exports, run batch jobs | Native module that parses untrusted input, kept out of main and renderer. A crash only kills this process, and main restarts it. |
+| **Workers** (dedicated, per renderer) | CPU-heavy or untrusted parsing: image files, flood fill, histograms, PSD, `.iep` zip, AI inference, history spill to OPFS | Keep the UI thread free. Contain parser bugs. |
+| **codec-host** (Electron `utilityProcess`) | sharp/libvips: decode TIFF and CMYK JPEG → straight RGBA8 sRGB, convert ICC colours to sRGB, encode exports, run batch jobs | Native module that parses untrusted input, kept out of main and renderer. A crash only kills this process, and main restarts it. |
 
 **`app://` protocol + cross-origin isolation.** The renderer is served from a privileged custom scheme
 `app://editor/` (standard, secure, supportFetchAPI). Its handler adds `Cross-Origin-Opener-Policy: same-origin`
@@ -370,16 +372,34 @@ original by the selection's coverage.
 ```mermaid
 sequenceDiagram
     participant UI as Renderer
+    participant W as Decode worker
     participant M as Main
     participant C as codec-host (sharp)
-    UI->>M: api.file.open() → dialog
-    M->>M: user picks file → create FileRef, open MessagePort pair
-    M->>C: decode {path, limitInputPixels: 400 MP} + port A
-    M-->>UI: {docRequestId} + port B
-    C->>C: sharp(path).rotate() (EXIF) .toColourspace('srgb') (ICC convert) .ensureAlpha().raw()
-    C-->>UI: via port: {width, height, metadata, iccName} + RGBA8 buffer (transferred in 16 MB chunks)
+    UI->>M: api.dialog.openImage() → user picks a file → FileRef
+    UI->>M: api.file.readBytes(ref, 512) → recognise the format
+    alt PNG, JPEG, WebP, AVIF, GIF, BMP
+        UI->>M: api.file.readBytes(ref) → bytes, which main does not parse
+        UI->>W: bytes
+        W->>W: read the header: size limits, orientation, ICC, EXIF
+        W->>W: createImageBitmap → WebGL2 → straight RGBA8, turned upright
+        opt the file has an ICC profile
+            W->>C: profile + rows of RGBA8 (port from api.codec.convert)
+            C-->>W: the same rows in sRGB (LittleCMS)
+        end
+        W-->>UI: RGBA8
+    else TIFF, or a CMYK JPEG
+        UI->>M: api.codec.decode(ref)
+        M->>C: decode {path, limitInputPixels: 400 MP} + port A
+        M-->>UI: port B
+        C->>C: sharp(path).rotate() (EXIF) .toColourspace('srgb') (ICC) .ensureAlpha().raw()
+        C-->>UI: via port: size, profile name, EXIF + RGBA8 in 16 MB chunks
+    end
     UI->>UI: slice into tiles → new Document → render
 ```
+
+codec-host runs with libvips' operation cache off. The cache goes by file name and can keep the file open: a
+tiled TIFF that another program had replaced opened with its old picture, and stayed locked on Windows. It
+saved no time (measured at 24 MP).
 
 ### 7.2 Save `.iep` and export
 
@@ -433,12 +453,12 @@ app/
 ├── electron-builder.yml
 ├── src/
 │   ├── main/        (index.ts, windows.ts, menu.ts, protocol.ts, files.ts, recovery.ts, models.ts, updater.ts, ipc/)
-│   ├── codec-host/  (index.ts, decode.ts, encode.ts, batch.ts, metadata.ts)
+│   ├── codec-host/  (index.ts, decode.ts, convert.ts, encode.ts, batch.ts)
 │   ├── preload/     (index.ts)
 │   ├── renderer/
 │   │   ├── index.html
 │   │   └── src/{engine/, ui/, state/, workers/, i18n/, main.tsx}
-│   └── shared/      (ipc-contract.ts, schemas.ts, formats.ts, iep-schema.ts)
+│   └── shared/      (ipc-contract.ts, schemas.ts, formats.ts, iep-schema.ts, image/: headers, BMP, EXIF)
 ├── test/
 │   ├── unit/ golden/ fixtures/ fuzz/
 └── e2e/
@@ -455,7 +475,7 @@ app/
 | Editing model | Adjustment layers + masks, command history over immutable tiles, OPFS spill | [0005](adr/0005-non-destructive-model-and-history.md) |
 | AI | onnxruntime-web in a worker, permissive models, on-demand download | [0006](adr/0006-on-device-ai-models.md) |
 | Project format | `.iep` = zip(manifest.json + deflated sparse tiles + preview.png) | [0007](adr/0007-native-project-format-iep.md) |
-| Codecs | sharp in a utilityProcess. ag-psd and fflate in workers. | [0008](adr/0008-codec-host-utility-process.md) |
+| Codecs | Chromium's decoders in a sandboxed worker for opening the common formats. sharp in a utilityProcess for TIFF, ICC conversion, encoding and batch. ag-psd and fflate in workers. | [0008](adr/0008-codec-host-utility-process.md), [0013](adr/0013-browser-native-decoding.md) |
 
 ## 11. Risks
 
