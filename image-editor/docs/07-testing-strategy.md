@@ -27,7 +27,7 @@
 | Import | Vitest browser mode (Playwright Chromium) + Vitest (node) | Every kind of PNG, JPEG, WebP, AVIF, GIF and BMP (about 70 files, made in code by `test/fixtures/images/make.ts`: bit depths, orientations 1–8, ICC profiles, animation) opened by Chromium and compared with sharp's import of the same file: equal in every channel, AVIF within 1. The header readers against `sharp.metadata()`. TIFF and CMYK JPEG in codec-host in-process. | PR |
 | Export | Vitest (node) + codec-host in-process | Encode round trips, metadata policy | PR |
 | PSD | Vitest | Fixture PSDs (made in Photoshop, GIMP and Photopea) → model assertions + composite ΔE. Export → re-import → equality. | PR |
-| E2E | Playwright `_electron` | User journeys (below) | PR smoke (Linux) · nightly (3 OS) |
+| E2E | Playwright `_electron` | User journeys (below). *As built:* every spec, on the built and on the packaged app | PR (Windows, macOS, Ubuntu 24.04 and 26.04: a newer system can clash with what sharp brings along, ADR-0014) |
 | Fuzz | fast-check, Jazzer.js | PSD reader, `.iep` reader, image header readers, damaged TIFFs in codec-host | PR smoke 60 s · nightly 30 min |
 | Performance | Custom bench harness (`pnpm bench`) in Electron | NFR-PERF-* | Nightly + before release |
 | Memory | Scripted long sessions + `process.getProcessMemoryInfo()` + TilePool stats | NFR-MEM-* | Nightly |

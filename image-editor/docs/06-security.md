@@ -131,6 +131,8 @@ with these specifics:
   `pnpm audit`, gitleaks, SBOM per release, and Actions pinned by SHA.
 - **sharp/libvips updates are security updates.** Track libvips CVEs and ship within 14 days of a critical
   fix in a bundled codec (for example a libwebp-class bug).
+- On Linux we rename the symbols of the glib inside sharp's libvips after installing it, and change nothing else
+  in it ([ADR-0014](adr/0014-rename-bundled-glib-on-linux.md)). The lockfile's hash covers the files as downloaded.
 
 ## 8. Security testing
 

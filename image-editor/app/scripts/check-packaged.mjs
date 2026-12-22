@@ -1,8 +1,9 @@
 // Release check (docs/08 §2): every packaged app bundles sharp's native binaries for its own platform and
 // architecture, outside the asar. A build that misses them opens no images, so the release must stop here.
 // Usage: node scripts/check-packaged.mjs [dist] [--offline]
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { isGlibName, linuxBuilds, symbolsOf } from './rename-glib.mjs';
 
 const dist = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'dist';
 const resourcesOf = (dir) =>
@@ -29,6 +30,16 @@ for (const dir of builds) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${dir}: ${found.join(', ') || '(no @img packages)'}`);
   if (!ok) {
     console.error(`  ${dir} lacks @img/${want}: this build could not decode images.`);
+    failed = true;
+  }
+  if (platform !== 'linux') continue;
+  // ADR-0014: with its glib under the system's names, sharp crashes on newer distributions.
+  const files = linuxBuilds(img).flatMap((b) => [b.libvips, b.addon]);
+  const symbols = files.flatMap((f) => symbolsOf(readFileSync(f)));
+  const renamed = symbols.length > 0 && !symbols.some((s) => isGlibName(s.name));
+  console.log(`${renamed ? 'ok  ' : 'FAIL'} ${dir}: sharp's own glib is renamed`);
+  if (!renamed) {
+    console.error('  scripts/rename-glib.mjs did not run on it ("postinstall").');
     failed = true;
   }
 }

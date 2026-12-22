@@ -218,6 +218,7 @@ All notable changes to ImageEditor are documented here. The format follows
   Windows they also stayed locked, so they could not be replaced or deleted until the app closed.
 - If a window stops working, the app now offers to reload it, and your unsaved documents can be recovered. The
   window used to stay blank and could not be closed.
+- On newer Linux systems such as Ubuntu 26.04, TIFF and CMYK JPEG files did not open and every Batch run failed.
 
 ### Changed
 - The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so

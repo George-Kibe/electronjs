@@ -74,6 +74,11 @@ Installing sharp for each target platform and arch uses `pnpm install --config.s
 (os/cpu/libc lists) so that cross-arch builds get the right `@img/sharp-*` package. The CI verifies that
 codec-host starts and decodes a TIFF in the **packaged** app (post-package smoke test) on every OS and arch.
 
+On Linux, `scripts/rename-glib.mjs` changes sharp's files after every install (`postinstall`), because the glib
+inside them clashes with the system's on newer distributions
+([ADR-0014](adr/0014-rename-bundled-glib-on-linux.md)). Packages contain the changed files, and
+`check-packaged.mjs` refuses a build without them, for example after `pnpm install --ignore-scripts`.
+
 **Offline installers (docs/01 Q3, as built in M4 slice 6b).** `electron-builder.offline.yml` extends the
 regular config with `resources/models` (filled by `node test/fixtures/models/fetch.mjs && node
 scripts/bundle-models.mjs`, which checks every model's size and SHA-256 against `src/shared/models.ts`) and

@@ -17,3 +17,4 @@ Format and process: see [`0000-template.md`](0000-template.md) and the root [CON
 | [0011](0011-batch-background-removal.md) | Batch background removal runs the model in the Batch window | Proposed |
 | [0012](0012-axe-core-for-accessibility-tests.md) | axe-core checks accessibility in the E2E tests (MPL-2.0, test-only) | Accepted |
 | [0013](0013-browser-native-decoding.md) | Chromium decodes the common image formats, in a sandboxed worker | Accepted (three points for review) |
+| [0014](0014-rename-bundled-glib-on-linux.md) | On Linux, the glib inside sharp's libvips gets names of its own | Proposed (two points for review) |
