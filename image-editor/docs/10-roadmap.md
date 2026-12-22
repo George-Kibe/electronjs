@@ -568,14 +568,15 @@ decoding (⚑ codec-host), and the performance pass with linear-light resampling
 only for now: FR-GEN-06 (i18n, Swahili) waits. The external security review, the hardware-matrix runs and
 the distribution accounts are the maintainer's.
 
-- [ ] Slice 1 — accessibility audit (NFR-UX-01, WCAG 2.2 AA on the chrome). As built: `e2e/a11y.spec.ts`
+- [x] Slice 1 — accessibility audit (NFR-UX-01, WCAG 2.2 AA on the chrome). As built: `e2e/a11y.spec.ts`
       runs axe-core over every window, every tool's options bar, Free Transform, the image, adjustment,
       filter, layer style, colour, selection, export and preferences dialogs, a floating panel and the Batch
       window, and fails on any violation. Fixes: the Layers panel is a treegrid (rows with their level,
       selection and expanded state; a cell for the controls); the tab bar holds only tabs (Delete or Ctrl+W
       closes the focused one); every target is at least 24 px (the colour wells, swatches, layer row
       controls, every Button); the brand colour has 5:1 contrast with white text; toggles and the fx button
-      are named by their visible text; labelled spans are groups.
+      are named by their visible text; labelled spans are groups. E2E green on 3 OSes (run 46387570237).
+      The screen-reader pass (Narrator, VoiceOver, Orca) stays on the release checklist (docs/07 §8).
 - [ ] Slice 2 ⚑ — codec sandboxing: PNG, JPEG, WebP, AVIF, GIF and BMP decoded with `createImageBitmap` in a
       sandboxed worker; sharp only for ICC conversion, TIFF and encoding (ADR to come, docs/06 §2).
 - [ ] Slice 3 — performance pass: a benchmark for every NFR (`pnpm bench`), run in CI on Linux and by the
