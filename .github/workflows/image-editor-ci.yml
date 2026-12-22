@@ -76,8 +76,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # ubuntu-24.04, not ubuntu-latest: that image is now 26.04, which Playwright 1.56 cannot install browsers on.
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # Two Ubuntus: what is in a newer system can clash with what sharp brings along (NFR-COMP-01, ADR-0014).
+        os: [ubuntu-24.04, ubuntu-26.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
       CI: 'true'
@@ -92,7 +92,7 @@ jobs:
           node-version-file: image-editor/app/.nvmrc
           cache: pnpm
           cache-dependency-path: image-editor/app/pnpm-lock.yaml
-      - name: Allow Chromium's sandbox on Ubuntu 24.04 (AppArmor restricts unprivileged user namespaces)
+      - name: Allow Chromium's sandbox on Ubuntu (AppArmor restricts unprivileged user namespaces)
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The image pipes core dumps to a collector; a piped dump of a crashed renderer streams its whole
