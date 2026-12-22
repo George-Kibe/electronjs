@@ -38,7 +38,7 @@ test(`[${target}] floating panels: float, move, resize, collapse, keep, dock aga
   await expect(floating.getByRole('list', { name: 'History' })).toBeVisible(); // the drag did not collapse it
 
   // Resize from the keyboard (the corner); Alt+arrows on the title move it.
-  await floating.getByRole('separator', { name: 'Resize History panel' }).focus();
+  await floating.getByRole('button', { name: 'Resize History panel' }).focus();
   for (let i = 0; i < 3; i++) await win.keyboard.press('ArrowRight');
   await expect.poll(async () => Math.round((await floating.boundingBox())!.width - before.width)).toBe(30);
   await title.focus();

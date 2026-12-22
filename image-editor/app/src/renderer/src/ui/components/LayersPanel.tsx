@@ -122,7 +122,7 @@ export function LayersPanel({ editor, snap }: Props) {
                   }
                   onPointerUp={() => editor.endCoalesce()}
                   onKeyUp={() => editor.endCoalesce()}
-                  className="min-w-0 flex-1"
+                  className="h-6 min-w-0 flex-1"
                 />
                 <span className="w-9 text-right tabular-nums">{percent(active[k])}%</span>
               </label>
@@ -147,8 +147,10 @@ export function LayersPanel({ editor, snap }: Props) {
           </div>
         </div>
       )}
+      {/* A treegrid (NFR-UX-01, docs/03 §7): rows with their level, selection and expanded state, and one
+          cell holding the row's controls (an option cannot contain buttons). */}
       <ul
-        role="listbox"
+        role="treegrid"
         aria-label="Layers"
         aria-multiselectable
         tabIndex={0}
@@ -170,9 +172,10 @@ export function LayersPanel({ editor, snap }: Props) {
           return (
             <li
               key={row.id}
-              role="option"
+              role="row"
               aria-selected={selected}
               aria-level={row.depth + 1}
+              aria-expanded={row.type === 'group' ? !row.collapsed : undefined}
               draggable={renaming !== row.id}
               onClick={(e) => {
                 if (e.ctrlKey || e.metaKey) editor.selectLayer(row.id, 'toggle');
@@ -203,185 +206,189 @@ export function LayersPanel({ editor, snap }: Props) {
                 setDrop(null);
               }}
               style={{ paddingLeft: 8 + row.depth * 14 }}
-              className={`flex cursor-default items-center gap-1.5 py-1 pr-2 ${selected ? 'bg-ui-raised' : 'hover:bg-ui-raised/60'} ${marker}`}
+              className={`flex cursor-default items-center py-1 pr-2 ${selected ? 'bg-ui-raised' : 'hover:bg-ui-raised/60'} ${marker}`}
             >
-              <button
-                aria-label={`${row.visible ? 'Hide' : 'Show'} ${row.name}`}
-                aria-pressed={row.visible}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  editor.setLayerVisible(row.id, !row.visible);
-                }}
-                className="w-5 shrink-0 text-center"
-              >
-                {row.visible ? '👁' : '·'}
-              </button>
-              {row.type === 'group' ? (
+              <div role="gridcell" className="flex min-w-0 flex-1 items-center gap-1.5">
                 <button
-                  aria-label={`${row.collapsed ? 'Expand' : 'Collapse'} ${row.name}`}
-                  aria-expanded={!row.collapsed}
+                  aria-label={`${row.visible ? 'Hide' : 'Show'} ${row.name}`}
+                  aria-pressed={row.visible}
                   onClick={(e) => {
                     e.stopPropagation();
-                    editor.toggleCollapsed(row.id);
+                    editor.setLayerVisible(row.id, !row.visible);
                   }}
-                  className="text-ui-muted w-4 shrink-0"
+                  className="h-6 w-6 shrink-0 text-center"
                 >
-                  {row.collapsed ? '▸' : '▾'}
+                  {row.visible ? '👁' : '·'}
                 </button>
-              ) : (
-                <>
-                  {row.clipped && (
-                    <span
-                      aria-label="clipped to the layer below"
-                      title="Clipped to the layer below"
-                      className="text-ui-muted -ml-1 shrink-0"
-                    >
-                      ↳
-                    </span>
-                  )}
-                  {row.type === 'adjustment' && row.adjustment ? (
-                    <button
-                      aria-label={`${row.name}: ${ADJUSTMENT_LABELS[row.adjustment]} settings`}
-                      title={`${ADJUSTMENT_LABELS[row.adjustment]} adjustment: its settings are in the Properties panel`}
-                      className="bg-ui-bg border-ui-border flex h-8 w-8 shrink-0 items-center justify-center rounded border text-base"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        editor.setActiveLayer(row.id);
-                      }}
-                    >
-                      {ADJUSTMENT_ICONS[row.adjustment]}
-                    </button>
-                  ) : (
-                    /* What painting edits: the pixels or the mask (FR-LAY-04). */
-                    <button
-                      aria-label={
-                        row.type === 'text'
-                          ? `Edit ${row.name} text`
-                          : row.type === 'shape'
-                            ? `${row.name} shape`
-                            : `Edit ${row.name} pixels`
-                      }
-                      aria-pressed={row.mask ? row.id === snap.activeLayerId && !snap.editingMask : undefined}
-                      title={
-                        row.type === 'text'
-                          ? 'Text layer: double-click to edit the text'
-                          : row.type === 'shape'
-                            ? 'Shape layer: change it with the Shape tool’s options'
-                            : "Paint on the layer's pixels"
-                      }
-                      className={`relative shrink-0 rounded ${row.mask && row.id === snap.activeLayerId && !snap.editingMask ? 'ring-brand ring-2' : ''}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        editor.setActiveLayer(row.id);
-                        editor.editLayerMask(false);
-                      }}
-                      onDoubleClick={(e) => {
-                        if (row.type !== 'text') return;
-                        e.stopPropagation();
-                        editor.editTextLayer(row.id);
-                      }}
-                    >
-                      <Thumbnail editor={editor} row={row} />
-                      {(row.type === 'text' || row.type === 'shape') && (
-                        <span
-                          aria-hidden
-                          className="bg-ui-panel absolute right-0 bottom-0 rounded-tl px-0.5 text-[9px] leading-none font-bold"
-                        >
-                          {row.type === 'text' ? 'T' : '◆'}
-                        </span>
-                      )}
-                    </button>
-                  )}
-                  {row.mask && (
-                    <>
+                {row.type === 'group' ? (
+                  <button
+                    aria-label={`${row.collapsed ? 'Expand' : 'Collapse'} ${row.name}`}
+                    aria-expanded={!row.collapsed}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      editor.toggleCollapsed(row.id);
+                    }}
+                    className="text-ui-muted h-6 w-6 shrink-0"
+                  >
+                    {row.collapsed ? '▸' : '▾'}
+                  </button>
+                ) : (
+                  <>
+                    {row.clipped && (
+                      <span
+                        aria-label="clipped to the layer below"
+                        title="Clipped to the layer below"
+                        className="text-ui-muted -ml-1 shrink-0"
+                      >
+                        ↳
+                      </span>
+                    )}
+                    {row.type === 'adjustment' && row.adjustment ? (
                       <button
-                        aria-label={row.mask.linked ? 'Unlink mask from layer' : 'Link mask to layer'}
-                        aria-pressed={row.mask.linked}
-                        title={
-                          row.mask.linked
-                            ? 'The mask moves with the layer. Click to unlink.'
-                            : 'Click to link the mask to the layer.'
-                        }
-                        className="text-ui-muted w-3 shrink-0 text-[10px]"
+                        aria-label={`${row.name}: ${ADJUSTMENT_LABELS[row.adjustment]} settings`}
+                        title={`${ADJUSTMENT_LABELS[row.adjustment]} adjustment: its settings are in the Properties panel`}
+                        className="bg-ui-bg border-ui-border flex h-8 w-8 shrink-0 items-center justify-center rounded border text-base"
                         onClick={(e) => {
                           e.stopPropagation();
                           editor.setActiveLayer(row.id);
-                          editor.setLayerMaskLinked(!row.mask!.linked);
                         }}
                       >
-                        {row.mask.linked ? '⛓' : '·'}
+                        {ADJUSTMENT_ICONS[row.adjustment]}
                       </button>
+                    ) : (
+                      /* What painting edits: the pixels or the mask (FR-LAY-04). */
                       <button
-                        aria-label={`Edit ${row.name} mask`}
-                        aria-pressed={row.id === snap.activeLayerId && snap.editingMask}
-                        title={`Paint on the mask (white shows, black hides). Shift-click to ${row.mask.enabled ? 'disable' : 'enable'} it.`}
-                        className={`relative shrink-0 rounded ${row.id === snap.activeLayerId && snap.editingMask ? 'ring-brand ring-2' : ''}`}
+                        aria-label={
+                          row.type === 'text'
+                            ? `Edit ${row.name} text`
+                            : row.type === 'shape'
+                              ? `${row.name} shape`
+                              : `Edit ${row.name} pixels`
+                        }
+                        aria-pressed={
+                          row.mask ? row.id === snap.activeLayerId && !snap.editingMask : undefined
+                        }
+                        title={
+                          row.type === 'text'
+                            ? 'Text layer: double-click to edit the text'
+                            : row.type === 'shape'
+                              ? 'Shape layer: change it with the Shape tool’s options'
+                              : "Paint on the layer's pixels"
+                        }
+                        className={`relative shrink-0 rounded ${row.mask && row.id === snap.activeLayerId && !snap.editingMask ? 'ring-brand ring-2' : ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           editor.setActiveLayer(row.id);
-                          if (e.shiftKey) editor.setLayerMaskEnabled(!row.mask!.enabled);
-                          else editor.editLayerMask(true);
+                          editor.editLayerMask(false);
+                        }}
+                        onDoubleClick={(e) => {
+                          if (row.type !== 'text') return;
+                          e.stopPropagation();
+                          editor.editTextLayer(row.id);
                         }}
                       >
-                        <Thumbnail editor={editor} row={row} kind="mask" />
-                        {!row.mask.enabled && (
+                        <Thumbnail editor={editor} row={row} />
+                        {(row.type === 'text' || row.type === 'shape') && (
                           <span
-                            aria-label="mask disabled"
-                            className="text-danger absolute inset-0 flex items-center justify-center text-lg font-bold"
+                            aria-hidden
+                            className="bg-ui-panel absolute right-0 bottom-0 rounded-tl px-0.5 text-[9px] leading-none font-bold"
                           >
-                            ✕
+                            {row.type === 'text' ? 'T' : '◆'}
                           </span>
                         )}
                       </button>
-                    </>
-                  )}
-                </>
-              )}
-              {renaming === row.id ? (
-                <input
-                  aria-label="Layer name"
-                  defaultValue={row.name}
-                  autoFocus
-                  onFocus={(e) => e.target.select()}
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                    if (e.key === 'Escape') {
-                      e.currentTarget.value = row.name;
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  onBlur={(e) => {
-                    const name = e.target.value.trim();
-                    if (name && name !== row.name) editor.setLayerProps(row.id, { name });
-                    setRenaming(null);
-                  }}
-                  className="bg-ui-bg border-ui-border min-w-0 flex-1 rounded border px-1"
-                />
-              ) : (
-                <span className={`min-w-0 flex-1 truncate ${row.type === 'group' ? 'font-semibold' : ''}`}>
-                  {row.name}
-                </span>
-              )}
-              {row.styled && (
-                <button
-                  aria-label={`Edit ${row.name} layer style`}
-                  title="Layer style: click to change it"
-                  className="text-ui-muted shrink-0 text-[11px] italic"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    editor.beginLayerStyle(row.id);
-                  }}
-                >
-                  fx
-                </button>
-              )}
-              {lockedAny && (
-                <span aria-label="locked" title="Locked" className="text-ui-muted">
-                  🔒
-                </span>
-              )}
+                    )}
+                    {row.mask && (
+                      <>
+                        <button
+                          aria-label={row.mask.linked ? 'Unlink mask from layer' : 'Link mask to layer'}
+                          aria-pressed={row.mask.linked}
+                          title={
+                            row.mask.linked
+                              ? 'The mask moves with the layer. Click to unlink.'
+                              : 'Click to link the mask to the layer.'
+                          }
+                          className="text-ui-muted h-6 w-6 shrink-0 text-[10px]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            editor.setActiveLayer(row.id);
+                            editor.setLayerMaskLinked(!row.mask!.linked);
+                          }}
+                        >
+                          {row.mask.linked ? '⛓' : '·'}
+                        </button>
+                        <button
+                          aria-label={`Edit ${row.name} mask`}
+                          aria-pressed={row.id === snap.activeLayerId && snap.editingMask}
+                          title={`Paint on the mask (white shows, black hides). Shift-click to ${row.mask.enabled ? 'disable' : 'enable'} it.`}
+                          className={`relative shrink-0 rounded ${row.id === snap.activeLayerId && snap.editingMask ? 'ring-brand ring-2' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            editor.setActiveLayer(row.id);
+                            if (e.shiftKey) editor.setLayerMaskEnabled(!row.mask!.enabled);
+                            else editor.editLayerMask(true);
+                          }}
+                        >
+                          <Thumbnail editor={editor} row={row} kind="mask" />
+                          {!row.mask.enabled && (
+                            <span
+                              aria-label="mask disabled"
+                              className="text-danger absolute inset-0 flex items-center justify-center text-lg font-bold"
+                            >
+                              ✕
+                            </span>
+                          )}
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+                {renaming === row.id ? (
+                  <input
+                    aria-label="Layer name"
+                    defaultValue={row.name}
+                    autoFocus
+                    onFocus={(e) => e.target.select()}
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      if (e.key === 'Escape') {
+                        e.currentTarget.value = row.name;
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const name = e.target.value.trim();
+                      if (name && name !== row.name) editor.setLayerProps(row.id, { name });
+                      setRenaming(null);
+                    }}
+                    className="bg-ui-bg border-ui-border min-w-0 flex-1 rounded border px-1"
+                  />
+                ) : (
+                  <span className={`min-w-0 flex-1 truncate ${row.type === 'group' ? 'font-semibold' : ''}`}>
+                    {row.name}
+                  </span>
+                )}
+                {row.styled && (
+                  <button
+                    aria-label={`Edit ${row.name} layer style`}
+                    title="Layer style: click to change it"
+                    className="text-ui-muted shrink-0 text-[11px] italic"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      editor.beginLayerStyle(row.id);
+                    }}
+                  >
+                    fx
+                  </button>
+                )}
+                {lockedAny && (
+                  <span aria-label="locked" title="Locked" className="text-ui-muted">
+                    🔒
+                  </span>
+                )}
+              </div>
             </li>
           );
         })}
@@ -391,7 +398,7 @@ export function LayersPanel({ editor, snap }: Props) {
           ▭
         </Button>
         <Button
-          aria-label="Layer style"
+          aria-label="fx Layer style"
           title="Layer style: drop shadow, outer glow, stroke"
           onClick={() => editor.beginLayerStyle()}
         >

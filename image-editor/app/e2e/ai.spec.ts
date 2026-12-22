@@ -67,7 +67,7 @@ test(`[${target}] Remove Background and Select Subject: first-use download, a la
   await expect(prompt).toHaveCount(0, { timeout: 30_000 });
   const history = win.getByRole('list', { name: 'History' });
   await expect(history).toContainText('Remove Background', { timeout: 60_000 });
-  const layers = win.getByRole('listbox', { name: 'Layers' });
+  const layers = win.getByRole('treegrid', { name: 'Layers' });
   await expect(layers.getByRole('button', { name: 'Edit Background mask' })).toBeVisible();
   // The wall is hidden now (the checkerboard shows through); the mug stays.
   await expect.poll(() => at(60, 60)).not.toEqual(wall);

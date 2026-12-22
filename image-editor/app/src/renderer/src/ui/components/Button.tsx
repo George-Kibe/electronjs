@@ -9,7 +9,9 @@ export function Button({
   type = 'button',
   ...rest
 }: Props) {
-  const base = 'inline-flex items-center justify-center gap-1 rounded px-2 py-1 disabled:opacity-40';
+  // At least 24 × 24 px (WCAG 2.5.8, NFR-UX-01).
+  const base =
+    'inline-flex min-h-6 min-w-6 items-center justify-center gap-1 rounded px-2 py-1 disabled:opacity-40';
   const look =
     variant === 'primary'
       ? 'bg-brand text-white hover:opacity-90'

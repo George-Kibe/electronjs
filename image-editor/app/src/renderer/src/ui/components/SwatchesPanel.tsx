@@ -26,7 +26,7 @@ function Swatch(props: { color: RGB; label: string; onPick: (bg: boolean) => voi
           props.onDelete();
         }
       }}
-      className="border-ui-border h-4 w-4 rounded-sm border"
+      className="border-ui-border h-6 w-6 rounded-sm border"
       style={{ background: hex }}
     />
   );

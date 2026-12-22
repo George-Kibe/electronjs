@@ -36,7 +36,7 @@ test(`[${target}] keyboard shortcuts: change one, take one from another command,
   const profile = newProfile();
   const { app, win, close } = await launch([], profile);
   await newDocument(win);
-  const layers = win.getByRole('listbox', { name: 'Layers' }).getByRole('option');
+  const layers = win.getByRole('treegrid', { name: 'Layers' }).getByRole('row');
   await expect(layers).toHaveCount(1);
   expect(await accelerator(app, 'New Layer')).toBe('CmdOrCtrl+Shift+N');
 

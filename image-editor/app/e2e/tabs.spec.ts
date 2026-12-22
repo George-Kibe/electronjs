@@ -40,7 +40,7 @@ test(`[${target}] tabs: several documents, switching, closing, and the unsaved-c
   await expect(footer(win)).toContainText('300 × 200 px');
 
   // Closing a tab with unsaved changes asks; Cancel keeps it.
-  await win.getByRole('button', { name: 'Close Untitled-1' }).click();
+  await win.getByTitle('Close Untitled-1 (Ctrl+W)').click();
   const prompt = win.getByRole('dialog', { name: 'Save changes?' });
   await prompt.getByRole('button', { name: 'Cancel' }).click();
   await expect(win.getByRole('tab')).toHaveCount(1);

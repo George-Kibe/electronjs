@@ -45,8 +45,8 @@ test(`[${target}] several layers: select, align, distribute and group together (
     await win.getByRole('button', { name: 'New layer', exact: true }).click();
     await win.mouse.click(...at(x, y));
   }
-  const layers = win.getByRole('listbox', { name: 'Layers' });
-  const row = (name: string) => layers.getByRole('option', { name: new RegExp(name) });
+  const layers = win.getByRole('treegrid', { name: 'Layers' });
+  const row = (name: string) => layers.getByRole('row', { name: new RegExp(name) });
   await row('Layer 1').click({ modifiers: ['ControlOrMeta'] });
   await row('Layer 2').click({ modifiers: ['ControlOrMeta'] });
   for (const n of [1, 2, 3]) await expect(row(`Layer ${n}`)).toHaveAttribute('aria-selected', 'true');
@@ -68,7 +68,7 @@ test(`[${target}] several layers: select, align, distribute and group together (
   await win.keyboard.press('ControlOrMeta+g');
   await expect(row('Group 1')).toBeVisible();
   await expect(win.getByRole('list', { name: 'History' })).toContainText('Group Layers');
-  await expect(layers.getByRole('option')).toHaveCount(5); // Group 1, its 3 layers, Background
+  await expect(layers.getByRole('row')).toHaveCount(5); // Group 1, its 3 layers, Background
 
   // Shift-click selects a range; a plain click selects one again.
   await row('Background').click();

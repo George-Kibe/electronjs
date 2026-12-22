@@ -21,7 +21,7 @@ test(`[${target}] layer styles: a stroke and a drop shadow, live, one undo step 
   const ox = box.x + Math.round((box.width - W) / 2);
   const oy = box.y + Math.round((box.height - H) / 2);
   const at = (x: number, y: number): [number, number] => [ox + x + 0.5, oy + y + 0.5];
-  const layers = win.getByRole('listbox', { name: 'Layers' });
+  const layers = win.getByRole('treegrid', { name: 'Layers' });
   const history = win.getByRole('list', { name: 'History' });
 
   // A black rectangle on its own layer (the Shape tool), from (50, 50) to (150, 120).
@@ -32,7 +32,7 @@ test(`[${target}] layer styles: a stroke and a drop shadow, live, one undo step 
   await win.mouse.move(...at(300, 200));
 
   // The Layers panel's fx button opens Layer Style for it.
-  await win.getByRole('button', { name: 'Layer style', exact: true }).click();
+  await win.getByRole('button', { name: 'fx Layer style', exact: true }).click();
   const dialog = win.getByRole('dialog', { name: 'Layer Style — Rectangle 1' });
   await expect(dialog).toBeVisible();
 

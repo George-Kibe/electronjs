@@ -186,10 +186,10 @@ test(`[${target}] move tool: drag, keep off-canvas pixels, nudge, align, lock an
 
   // Auto-select picks the layer under the pointer.
   await win.getByRole('button', { name: 'New layer', exact: true }).click();
-  await expect(win.getByRole('option', { name: /Layer 2/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(win.getByRole('row', { name: /Layer 2/ })).toHaveAttribute('aria-selected', 'true');
   await win.getByRole('checkbox', { name: 'Auto-select' }).check();
   await drag(win, at(30, 100), at(30, 150));
-  await expect(win.getByRole('option', { name: /Layer 1/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(win.getByRole('row', { name: /Layer 1/ })).toHaveAttribute('aria-selected', 'true');
   await black(30, 150);
   await close();
 });

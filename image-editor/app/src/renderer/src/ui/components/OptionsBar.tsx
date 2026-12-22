@@ -103,7 +103,8 @@ function Toggle(props: { label: string; title: string; checked: boolean; onChang
     <Button
       aria-pressed={props.checked}
       active={props.checked}
-      aria-label={props.title}
+      // The visible label first, then what it does (WCAG 2.5.3: the name contains the visible text).
+      aria-label={`${props.label}: ${props.title}`}
       title={props.title}
       onClick={() => props.onChange(!props.checked)}
     >

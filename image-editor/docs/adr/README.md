@@ -15,3 +15,4 @@ Format and process: see [`0000-template.md`](0000-template.md) and the root [CON
 | [0009](0009-opt-in-crash-reports.md) | Opt-in crash reports with a small in-app reporter (Sentry envelope format, no minidumps) | Accepted |
 | [0010](0010-update-feed-in-a-monorepo.md) | Find this product's release through the GitHub API (update feed in a monorepo) | Accepted |
 | [0011](0011-batch-background-removal.md) | Batch background removal runs the model in the Batch window | Proposed |
+| [0012](0012-axe-core-for-accessibility-tests.md) | axe-core checks accessibility in the E2E tests (MPL-2.0, test-only) | Accepted |

@@ -2,7 +2,7 @@
 
 /* Design tokens (docs/03 §2). Chrome stays neutral so it never biases colour judgement. */
 @theme {
-  --color-brand: #0ca678;
+  --color-brand: #087f5b; /* white text on it: 5:1 (WCAG AA) */
   --color-ui-bg: #1e1f22;
   --color-ui-panel: #26282c;
   --color-ui-raised: #2e3035;
@@ -82,5 +82,13 @@ input[type='range'].hue-slider::-webkit-slider-thumb {
   /* A still dashed outline instead (docs/03 §7). */
   .marching-ants {
     animation: none;
+  }
+}
+
+/* WCAG 2.5.8 (NFR-UX-01): form fields are at least 24 px tall on every platform's font metrics. */
+@layer base {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+  select {
+    min-height: 1.5rem;
   }
 }

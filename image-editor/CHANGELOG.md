@@ -67,6 +67,9 @@ All notable changes to ImageEditor are documented here. The format follows
 - Edit › Transform › Distort and Perspective: drag a corner of the transform box anywhere (Distort), or
   drag a corner and its neighbour moves the opposite way (Perspective). In Free Transform, Ctrl-drag a
   corner to distort and Ctrl+Alt+Shift-drag to add perspective. The preview shows it live; Enter applies.
+- Accessibility: every window and dialog meets WCAG 2.2 AA. The Layers panel reads as a tree of rows to
+  screen readers, a focused document tab closes with Delete, every button and swatch is at least 24 px,
+  and the green buttons have stronger contrast.
 - An offline installer is available next to the regular ones: it includes both background-removal
   models, so Remove Background and Select Subject work without downloading anything.
 - Batch: a Remove Background action keeps the subject of every image and makes the rest transparent

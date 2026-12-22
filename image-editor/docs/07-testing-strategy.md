@@ -139,4 +139,6 @@ engine `doc/` + `history/` + `tiles/` 90 % · CPU references 95 % · renderer ov
 - [ ] Drag a document tab out of the window: it opens in a new window at the drop point (E2E covers
       Window › Move Tab to New Window; the drag gesture leaves the browser, so it is checked by hand)
 - [ ] AI model download → offline use afterwards (network disabled)
-- [ ] Screen reader smoke on the Layers panel, dialogs and menus
+- [ ] Screen reader smoke on the Layers panel, dialogs and menus (Narrator, VoiceOver, Orca). The automated
+      part runs on every PR: `e2e/a11y.spec.ts` (axe-core, ADR-0012) checks every window, options bar and
+      dialog for WCAG 2.2 A/AA.

@@ -29,7 +29,7 @@ test(`[${target}] opens a phone photo upright, paints on a new layer, undoes and
   await expect(win.locator('footer')).toContainText(/strokes RGBA/, { timeout: 15_000 });
   console.log(`[${process.platform}/${target}] GPU: ${await win.locator('footer').innerText()}`);
   await win.getByRole('button', { name: 'New layer' }).click();
-  await expect(win.getByRole('option', { name: /Layer 1/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(win.getByRole('row', { name: /Layer 1/ })).toHaveAttribute('aria-selected', 'true');
 
   const box = (await docCanvas(win).boundingBox())!;
   const cy = box.y + box.height / 2;

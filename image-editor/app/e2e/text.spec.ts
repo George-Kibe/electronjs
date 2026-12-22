@@ -42,7 +42,7 @@ test(`[${target}] type tool: click, type, commit; edit in place; rasterize (FR-T
   const box = (await docCanvas(win).boundingBox())!;
   const ox = box.x + Math.round((box.width - W) / 2);
   const oy = box.y + Math.round((box.height - H) / 2);
-  const layers = win.getByRole('listbox', { name: 'Layers' });
+  const layers = win.getByRole('treegrid', { name: 'Layers' });
   const history = win.getByRole('list', { name: 'History' });
   const textRegion = () => dark(win, ox + 40, oy + 40, 200, 70);
 
@@ -57,7 +57,7 @@ test(`[${target}] type tool: click, type, commit; edit in place; rasterize (FR-T
   await win.keyboard.type('Hello');
   await win.keyboard.press('Escape');
   await expect(editor).toHaveCount(0);
-  await expect(layers.getByRole('option', { name: /Hello/ })).toBeVisible();
+  await expect(layers.getByRole('row', { name: /Hello/ })).toBeVisible();
   await expect(layers.getByRole('button', { name: 'Edit Hello text' })).toBeVisible();
   await expect(history).toContainText('Type Layer');
   await win.mouse.move(ox + 380, oy + 230); // the cursor off the text
@@ -65,10 +65,10 @@ test(`[${target}] type tool: click, type, commit; edit in place; rasterize (FR-T
 
   // Undo removes it; redo brings it back.
   await win.keyboard.press('ControlOrMeta+z');
-  await expect(layers.getByRole('option', { name: /Hello/ })).toHaveCount(0);
+  await expect(layers.getByRole('row', { name: /Hello/ })).toHaveCount(0);
   await expect.poll(textRegion).toBe(0);
   await win.keyboard.press('ControlOrMeta+Shift+z');
-  await expect(layers.getByRole('option', { name: /Hello/ })).toBeVisible();
+  await expect(layers.getByRole('row', { name: /Hello/ })).toBeVisible();
 
   // A click on the text edits it in place (all selected): typing replaces it.
   await win.mouse.click(ox + 70, oy + 70);
@@ -111,7 +111,7 @@ test(`[${target}] a text layer saved in a project reopens as editable text (FR-T
     await close();
   }
   const { win, close } = await launch([`${saved}.iep`]);
-  const layers = win.getByRole('listbox', { name: 'Layers' });
+  const layers = win.getByRole('treegrid', { name: 'Layers' });
   await expect(layers.getByRole('button', { name: 'Edit Poster text' })).toBeVisible({ timeout: 15_000 });
   // Double-click the thumbnail: the text opens in place.
   await layers.getByRole('button', { name: 'Edit Poster text' }).dblclick();
@@ -197,7 +197,7 @@ test(`[${target}] type tool: right-to-left text and emoji (FR-TXT-03)`, async ()
   await win.keyboard.insertText('مرحبا 👍');
   await win.keyboard.press('Escape');
   await expect(
-    win.getByRole('listbox', { name: 'Layers' }).getByRole('option', { name: /مرحبا 👍/ }),
+    win.getByRole('treegrid', { name: 'Layers' }).getByRole('row', { name: /مرحبا 👍/ }),
   ).toBeVisible();
   await win.mouse.move(ox + 390, oy + 230);
   await expect.poll(() => dark(win, ox + 10, oy + 30, 380, 80)).toBeGreaterThan(80);
