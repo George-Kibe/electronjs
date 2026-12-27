@@ -4285,8 +4285,8 @@ export class Editor {
     if (this.doc) this.exec(cropDocument(this.doc, rect, deletePixels));
   }
 
-  /** Image › Image Size: resamples every layer (in the ops worker). */
-  resizeImage(width: number, height: number, filter: ResampleFilter): Promise<void> {
+  /** Image › Image Size: resamples every layer (in the ops worker), in linear light if asked (ADR-0015). */
+  resizeImage(width: number, height: number, filter: ResampleFilter, linear = false): Promise<void> {
     const doc = this.doc;
     if (!doc || (width === doc.width && height === doc.height)) return Promise.resolve();
     const sx = width / doc.width;
@@ -4294,7 +4294,7 @@ export class Editor {
     const g = doc.meta.guides;
     return this.runJob(
       'Image Size',
-      { op: 'resample', layers: this.layerTiles(), src: this.size(), dst: { width, height }, filter },
+      { op: 'resample', layers: this.layerTiles(), src: this.size(), dst: { width, height }, filter, linear },
       (grids) =>
         replacePixels('Image Size', grids, {
           width,
