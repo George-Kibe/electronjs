@@ -1,4 +1,4 @@
-import { deflateSync, inflateSync, strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
+import { deflateSync, inflateSync, strFromU8, strToU8, unzipSync } from 'fflate';
 import {
   ADJUSTMENT_KIND_NAMES,
   AdjustmentLayerEntry,
@@ -16,7 +16,10 @@ import {
 } from '@shared/iep-schema';
 import { MASK_TILE_BYTES } from '../doc/selection';
 import { TILE_BYTES, TILE_SIZE, parseTileKey, tileKey, type TileKey } from '../tiles/tile';
+import { crc32, joinCrc32 } from './crc32';
+import { deflateBound, deflatePixels } from './deflate';
 import type { DocSnapshot, LayerSnapshot, MaskSnapshot } from './snapshot';
+import { ZipFrame } from './zip';
 
 /** Thrown for files that are not valid projects; `message` is shown to the user. */
 export class IepError extends Error {
@@ -56,42 +59,57 @@ function uniformValue(data: Uint8Array): number | null {
   return first;
 }
 
-export function encodeTiles(tiles: ReadonlyArray<[TileKey, Uint8Array]>, channels: 1 | 4 = 4): Uint8Array {
-  const parts: Uint8Array[] = [];
-  let total = HEADER_BYTES;
-  for (const [key, data] of tiles) {
+/** Tiles as they go into `tiles.bin`, one after another, with their CRC-32. */
+export type PackedTiles = { bytes: Uint8Array; crc: number };
+type Tiles = ReadonlyArray<[TileKey, Uint8Array]>;
+
+/** Where tiles are put together, used again for the next ones. */
+let packing = new Uint8Array(0);
+
+/**
+ * Compresses tiles for a project file. Of tiles with four channels, one channel keeps the alpha: that is where masks have
+ * their coverage in memory.
+ */
+export function packTiles(tiles: Tiles, channels: 1 | 4): PackedTiles {
+  const room = tiles.length * (ENTRY_HEADER_BYTES + deflateBound(TILE_SIZE * TILE_SIZE * channels));
+  if (packing.byteLength < room) packing = new Uint8Array(room);
+  const dv = new DataView(packing.buffer);
+  let at = 0;
+  for (const [key, tile] of tiles) {
+    const data = channels === 1 && tile.byteLength === TILE_BYTES ? alphaOf(tile) : tile;
     const [tx, ty] = parseTileKey(key);
     const uniform = uniformValue(data);
-    let payload: Uint8Array;
-    if (uniform !== null) {
-      payload = new Uint8Array(4);
-      new DataView(payload.buffer).setUint32(0, uniform, true);
-    } else {
-      payload = deflateSync(data, { level: 6 });
-    }
-    const head = new Uint8Array(ENTRY_HEADER_BYTES);
-    const dv = new DataView(head.buffer);
-    dv.setInt32(0, tx, true);
-    dv.setInt32(4, ty, true);
-    dv.setUint8(8, uniform !== null ? KIND_UNIFORM : KIND_DATA);
-    dv.setUint32(9, payload.byteLength, true);
-    parts.push(head, payload);
-    total += head.byteLength + payload.byteLength;
+    const from = at + ENTRY_HEADER_BYTES;
+    let to = from + 4;
+    if (uniform !== null) dv.setUint32(from, uniform, true);
+    else to = deflatePixels(data, packing, from);
+    dv.setInt32(at, tx, true);
+    dv.setInt32(at + 4, ty, true);
+    dv.setUint8(at + 8, uniform !== null ? KIND_UNIFORM : KIND_DATA);
+    dv.setUint32(at + 9, to - from, true);
+    at = to;
   }
-  const out = new Uint8Array(total);
+  const bytes = packing.slice(0, at);
+  return { bytes, crc: crc32(bytes) };
+}
+
+function alphaOf(rgba: Uint8Array): Uint8Array {
+  const alpha = new Uint8Array(rgba.byteLength / 4);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3]!;
+  return alpha;
+}
+
+/** The start of a `tiles.bin` that holds so many tiles. */
+export function tilesHeader(count: number, channels: 1 | 4): Uint8Array {
+  const out = new Uint8Array(HEADER_BYTES);
   out.set(MAGIC, 0);
   const dv = new DataView(out.buffer);
   dv.setUint16(4, 1, true); // version
   dv.setUint8(6, channels);
   dv.setUint8(7, 0); // alpha mode: straight
   dv.setUint16(8, TILE_SIZE, true);
-  dv.setUint32(10, tiles.length, true);
+  dv.setUint32(10, count, true);
   // bytes 14..15 reserved (zero)
-  let at = HEADER_BYTES;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.byteLength;
-  }
   return out;
 }
 
@@ -174,27 +192,21 @@ function pick(obj: Record<string, unknown>, known: Set<string>): Record<string, 
   return Object.keys(extra).length ? extra : undefined;
 }
 
-/** Serialises a document to `.iep` bytes (docs/05 §2). `previewPng` is the flattened preview, if any. */
-export function writeIep(
-  doc: DocSnapshot,
-  opts: { appVersion: string; previewPng?: Uint8Array },
-): Uint8Array {
-  const files: Zippable = {
-    // First and stored, so tools can sniff the type (ODF/EPUB convention).
-    mimetype: [strToU8(IEP_MIMETYPE), { level: 0 }],
-  };
+/** A file in the project zip: its bytes, or the tiles of a `tiles.bin` that are not compressed yet. */
+type Part =
+  { path: string; bytes: Uint8Array; deflate?: boolean } | { path: string; tiles: Tiles; channels: 1 | 4 };
+
+/** What a document's project file holds (docs/05 §2), in the order it is written; all but the preview. */
+function partsOf(doc: DocSnapshot, appVersion: string): Part[] {
+  // First and stored, so tools can sniff the type (ODF/EPUB convention).
+  const parts: Part[] = [{ path: 'mimetype', bytes: strToU8(IEP_MIMETYPE) }];
   // Tile paths use a running index, not the id: ids come from files and must never become zip paths.
   let next = 0;
   // Masks live in memory as RGBA (coverage in alpha) and on disk as one channel (docs/05 §2.2).
   const writeMask = (m: MaskSnapshot, n: number) => {
-    const maskPath = `masks/${n}/tiles.bin`;
-    const alpha = m.tiles.map(([key, rgba]): [TileKey, Uint8Array] => {
-      const a = new Uint8Array(TILE_SIZE * TILE_SIZE);
-      for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3]!;
-      return [key, a];
-    });
-    files[maskPath] = [encodeTiles(alpha, 1), { level: 0 }];
-    return { background: m.background, enabled: m.enabled, linked: m.linked, tiles: maskPath };
+    const path = `masks/${n}/tiles.bin`;
+    parts.push({ path, tiles: m.tiles, channels: 1 });
+    return { background: m.background, enabled: m.enabled, linked: m.linked, tiles: path };
   };
   const entry = (l: LayerSnapshot): Record<string, unknown> => {
     const common = {
@@ -223,7 +235,7 @@ export function writeIep(
       return { ...common, adjustment: l.adjustment, ...(mask ? { mask } : {}) };
     }
     const tiles = `layers/${n}/tiles.bin`;
-    files[tiles] = [encodeTiles(l.tiles), { level: 0 }]; // payloads are already deflated
+    parts.push({ path: tiles, tiles: l.tiles, channels: 4 });
     // Layer styles (FR-LAY-07); none = no key.
     if (l.styles) Object.assign(common, { styles: l.styles });
     else delete (common as Record<string, unknown>)['styles'];
@@ -255,17 +267,17 @@ export function writeIep(
   };
   if (doc.exif) {
     document['exif'] = 'meta/exif.bin';
-    files['meta/exif.bin'] = [doc.exif, { level: 6 }];
+    parts.push({ path: 'meta/exif.bin', bytes: doc.exif, deflate: true });
   }
   if (doc.selection?.length) {
     document['selection'] = 'selection/tiles.bin';
-    files['selection/tiles.bin'] = [encodeTiles(doc.selection, 1), { level: 0 }];
+    parts.push({ path: 'selection/tiles.bin', tiles: doc.selection, channels: 1 });
   } else delete document['selection']; // never keep a stale reference from another version's file
   // Saved selections (FR-SEL-07): one channel each, at a running index (names and ids never become paths).
   if (doc.channels?.length)
     document['channels'] = doc.channels.map((c, i) => {
       const path = `channels/${i}/tiles.bin`;
-      files[path] = [encodeTiles(c.tiles, 1), { level: 0 }];
+      parts.push({ path, tiles: c.tiles, channels: 1 });
       return { id: c.id, name: c.name, tiles: path };
     });
   else delete document['channels'];
@@ -273,13 +285,90 @@ export function writeIep(
     ...doc.extra?.manifest,
     format: 'iep',
     version: IEP_VERSION,
-    app: { name: 'ImageEditor', version: opts.appVersion },
+    app: { name: 'ImageEditor', version: appVersion },
     document,
     layers,
   };
-  files['manifest.json'] = [strToU8(JSON.stringify(manifest, null, 1)), { level: 6 }];
-  if (opts.previewPng) files['preview.png'] = [opts.previewPng, { level: 0 }];
-  return zipSync(files);
+  parts.push({ path: 'manifest.json', bytes: strToU8(JSON.stringify(manifest, null, 1)), deflate: true });
+  return parts;
+}
+
+/** Tiles compressed together: 4 MB of pixels, about 25 ms of work. */
+const BATCH_TILES = 16;
+/** How many batches may be compressed ahead of the file being written. */
+const AHEAD = 32;
+
+function batchesOf(part: Part): Array<{ tiles: Tiles; channels: 1 | 4 }> {
+  if (!('tiles' in part)) return [];
+  const { tiles, channels } = part;
+  return Array.from({ length: Math.ceil(tiles.length / BATCH_TILES) }, (_, i) => ({
+    tiles: tiles.slice(i * BATCH_TILES, (i + 1) * BATCH_TILES),
+    channels,
+  }));
+}
+
+export type IepWriteOptions = {
+  appVersion: string;
+  /** Takes the file from front to back. The next piece comes when this one is dealt with. */
+  write(piece: Uint8Array): void | Promise<void>;
+  /** Compresses tiles. The app has its workers do that, several batches at once. */
+  pack?(tiles: Tiles, channels: 1 | 4): PackedTiles | Promise<PackedTiles>;
+  /** The flattened preview as a PNG. It goes last, so it can be made meanwhile; without one the file is as good. */
+  preview?: Promise<Uint8Array | null>;
+};
+
+/**
+ * Writes a document as an `.iep` file (docs/05 §2) in pieces, so that neither its pixels nor the file are in memory a
+ * second time. What is held is one layer, compressed, and the batches ahead of it.
+ */
+export async function writeIep(doc: DocSnapshot, opts: IepWriteOptions): Promise<void> {
+  const { write, pack = packTiles } = opts;
+  const preview = opts.preview?.catch(() => null);
+  const parts = partsOf(doc, opts.appVersion);
+  const batches = parts.flatMap(batchesOf);
+  const ahead: Array<Promise<PackedTiles>> = [];
+  let started = 0;
+  /** The next batches, compressed. Those after them are started too. */
+  const next = (count: number): Promise<PackedTiles[]> => {
+    while (started < batches.length && ahead.length < count + AHEAD) {
+      const { tiles, channels } = batches[started++]!;
+      const packed = Promise.resolve(pack(tiles, channels));
+      packed.catch(() => undefined); // a failure counts where the batch is written
+      ahead.push(packed);
+    }
+    return Promise.all(ahead.splice(0, count));
+  };
+
+  const zip = new ZipFrame();
+  for (const part of parts) {
+    if (!('tiles' in part)) {
+      await write(wholeFile(zip, part.path, part.bytes, part.deflate));
+      continue;
+    }
+    const header = tilesHeader(part.tiles.length, part.channels);
+    const pieces = [{ bytes: header, crc: crc32(header) }, ...(await next(batchesOf(part).length))];
+    let size = 0;
+    let crc = 0;
+    for (const piece of pieces) {
+      size += piece.bytes.byteLength;
+      crc = joinCrc32(crc, piece.crc, piece.bytes.byteLength);
+    }
+    await write(zip.header(part.path, size, crc));
+    for (const { bytes } of pieces) await write(bytes);
+  }
+  const png = await preview;
+  if (png) await write(wholeFile(zip, 'preview.png', png));
+  await write(zip.end());
+}
+
+/** A small file in the zip, its header and content in one piece. */
+function wholeFile(zip: ZipFrame, path: string, content: Uint8Array, deflate = false): Uint8Array {
+  const bytes = deflate ? deflateSync(content, { level: 6 }) : content;
+  const header = zip.header(path, bytes.length, crc32(content), deflate ? content.length : undefined);
+  const out = new Uint8Array(header.length + bytes.length);
+  out.set(header);
+  out.set(bytes, header.length);
+  return out;
 }
 
 /** Parses and validates `.iep` bytes into a document snapshot, enforcing docs/05 §2.4 limits. */

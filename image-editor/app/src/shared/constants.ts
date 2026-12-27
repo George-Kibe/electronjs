@@ -20,5 +20,8 @@ export const MAX_INPUT_PIXELS = 400_000_000;
 /** Pixel payloads are streamed from the codec host in chunks of this size. */
 export const CODEC_CHUNK_BYTES = 16 * 1024 * 1024;
 
-/** window.postMessage type the preload uses to hand a codec MessagePort to the page. */
-export const CODEC_PORT_MESSAGE = 'image-editor:codec-port';
+/** At most so many pieces of a file go to main in one message. A project has three or more for every layer. */
+export const MAX_PIECES = 1000;
+
+/** window.postMessage type the preload uses to hand the page a MessagePort from main. */
+export const PORT_MESSAGE = 'image-editor:port';

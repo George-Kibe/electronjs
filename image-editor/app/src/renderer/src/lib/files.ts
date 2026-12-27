@@ -1,12 +1,19 @@
+import { MAX_PIECES } from '@shared/constants';
 import type { ExportOptions } from '@shared/export-options';
+import type { RequestOf } from '@shared/ipc-contract';
+import { ApiError } from '@shared/ipc-errors';
+import { samplePreview, type PreviewSource } from '../engine/doc/preview';
 import type { SelectionClip } from '../engine/doc/selection';
 import type { DocSnapshot } from '../engine/io/snapshot';
-import type { IepReadResult } from '../engine/io/iep';
+import { writeIep, type IepReadResult } from '../engine/io/iep';
 import type { PsdImport } from '../engine/io/psd';
 import type { PsdExport } from '../engine/io/psd-write';
-import type { FilesRequest, FilesResponse } from '../workers/files.worker';
+import type { FilesRequest, FilesResponse, Pictures } from '../workers/files.worker';
+import type { WriteRequest, WriteResponse } from '../workers/write.worker';
 import { api } from './api';
 import { codecPort } from './codec';
+import { packTiles } from './ops';
+import { portFor } from './ports';
 
 /** Client for the file worker (one per window, created on first use). */
 let worker: Worker | null = null;
@@ -89,18 +96,145 @@ export function writePsdBytes(doc: DocSnapshot): Promise<PsdExport> {
   return request({ op: 'writePsd', doc });
 }
 
-export function writeProject(doc: DocSnapshot, appVersion: string): Promise<Uint8Array> {
-  return request({ op: 'writeIep', doc, appVersion });
+/** The longest side of the preview in a project file, and of the pictures in lists. */
+const PREVIEW_SIDE = 1024;
+const THUMBNAIL_SIDE = 256;
+
+/** Has the worker draw a document small. The page copies what that takes, a few milliseconds at a time. */
+async function pictures(source: PreviewSource, maxSide: number): Promise<Pictures> {
+  let since = performance.now();
+  const { sample, buffers } = await samplePreview(source, maxSide, async () => {
+    if (performance.now() - since < 4) return;
+    // Not `yield()`: that would go on before the messages of the workers that compress meanwhile.
+    await scheduler.postTask(() => undefined);
+    since = performance.now();
+  });
+  return request({ op: 'pictures', sample, smaller: THUMBNAIL_SIDE }, buffers);
+}
+
+/** A 256 px PNG of the composite for the recent-files list (FR-GEN-08). */
+export async function thumbnailPng(source: PreviewSource): Promise<Uint8Array> {
+  return (await pictures(source, THUMBNAIL_SIDE)).picture;
+}
+
+/**
+ * Saves a document as a project, to a file of the user's or as a recovery snapshot. The ops workers compress it, and what
+ * is ready goes on to the disk (docs/02 §7.2). Returns a thumbnail, or null if there is none.
+ */
+export async function saveProject(
+  doc: DocSnapshot,
+  source: PreviewSource,
+  to: RequestOf<'write.begin'>,
+  appVersion: string,
+): Promise<Uint8Array | null> {
+  const { id } = await api.write.begin(to);
+  const drawn = pictures(source, PREVIEW_SIDE).catch((err: unknown) => {
+    console.warn('[files] saved without a preview', err);
+    return null;
+  });
+  let file: FileWriter | undefined;
+  try {
+    const writer = (file = new FileWriter(
+      await portFor(id, 'Could not save. Your document is unchanged. Try again.'),
+    ));
+    await writeIep(doc, {
+      appVersion,
+      pack: packTiles,
+      write: (piece) => writer.add(piece),
+      preview: drawn.then((d) => d?.picture ?? null),
+    });
+    await writer.end();
+    await api.write.end(id);
+  } catch (err) {
+    await api.write.cancel(id).catch(() => undefined);
+    throw err;
+  } finally {
+    file?.close();
+  }
+  return (await drawn)?.small ?? null;
+}
+
+/** A document as the bytes of a project, for another window (FR-DOC-03). */
+export async function projectBytes(doc: DocSnapshot, appVersion: string): Promise<Uint8Array> {
+  const pieces: Uint8Array[] = [];
+  await writeIep(doc, { appVersion, pack: packTiles, write: (piece) => void pieces.push(piece) });
+  const out = new Uint8Array(pieces.reduce((n, piece) => n + piece.byteLength, 0));
+  let at = 0;
+  for (const piece of pieces) {
+    out.set(piece, at);
+    at += piece.byteLength;
+  }
+  return out;
+}
+
+const MESSAGE_BYTES = 4 * 1024 ** 2;
+/** Messages on their way: while one is written, the next one is copied. */
+const MOST_ON_THEIR_WAY = 3;
+
+/** The pieces of a file, handed to main by a worker of their own (docs/04 §1): some 4 MB in a message, or many small ones. */
+class FileWriter {
+  private readonly worker = new Worker(new URL('../workers/write.worker.ts', import.meta.url), {
+    type: 'module',
+    name: 'write',
+  });
+  private pieces: Uint8Array[] = [];
+  private bytes = 0;
+  private onTheirWay = 0;
+  private failure: Error | null = null;
+  private wake = () => {};
+
+  constructor(port: MessagePort) {
+    this.worker.postMessage({ port } satisfies WriteRequest, [port]);
+    this.worker.onmessage = ({ data }: MessageEvent<WriteResponse>) => {
+      this.onTheirWay--;
+      if (!data.ok) this.failure ??= new ApiError(data.error);
+      this.wake();
+    };
+    this.worker.onerror = (e) => {
+      console.error('[write worker] crashed', e.message);
+      this.failure ??= new Error('Could not save. Your document is unchanged. Try again.');
+      this.wake();
+    };
+  }
+
+  /** Takes a piece, which must not be used after that. Resolves when the next one may come. */
+  async add(piece: Uint8Array): Promise<void> {
+    this.pieces.push(piece);
+    this.bytes += piece.byteLength;
+    if (this.bytes >= MESSAGE_BYTES || this.pieces.length >= MAX_PIECES) this.send();
+    await this.fewerThan(MOST_ON_THEIR_WAY);
+  }
+
+  /** Resolves when main has written everything. */
+  async end(): Promise<void> {
+    this.send();
+    await this.fewerThan(1);
+  }
+
+  close(): void {
+    this.worker.terminate();
+  }
+
+  private send(): void {
+    const { pieces } = this;
+    this.pieces = [];
+    this.bytes = 0;
+    this.onTheirWay++;
+    const buffers = new Set(pieces.map((piece) => piece.buffer as ArrayBuffer));
+    this.worker.postMessage({ pieces } satisfies WriteRequest, [...buffers]);
+  }
+
+  /** Waits until main has answered all but so many messages. Rejects as soon as one has failed. */
+  private async fewerThan(messages: number): Promise<void> {
+    while (this.onTheirWay >= messages && !this.failure)
+      await new Promise<void>((resolve) => (this.wake = resolve));
+    if (this.failure) throw this.failure;
+  }
 }
 
 /** PNG of a snapshot's composite, for Copy / Copy Merged (FR-DOC-12). */
 export function encodeClipboardPng(doc: DocSnapshot, selection?: SelectionClip | null): Promise<Uint8Array> {
   return request({ op: 'encodePng', doc, selection });
-}
-
-/** A 256 px PNG of the composite for the recent-files list, or null if it cannot be made here. */
-export function thumbnailPng(doc: DocSnapshot): Promise<Uint8Array | null> {
-  return request({ op: 'thumbnail', doc, maxSide: 256 });
 }
 
 /** Flattens and encodes in the worker + codec host; returns the file bytes (not yet written). */

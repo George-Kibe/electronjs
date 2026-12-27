@@ -29,6 +29,11 @@ export const api: ImageEditorApi = {
     readBytes: (ref, head) => unwrap(bridge.file.readBytes(ref, head)),
     writeAtomic: (ref, data) => unwrap(bridge.file.writeAtomic(ref, data)),
   },
+  write: {
+    begin: (to) => unwrap(bridge.write.begin(to)),
+    end: (id) => unwrap(bridge.write.end(id)),
+    cancel: (id) => unwrap(bridge.write.cancel(id)),
+  },
   codec: {
     decode: (ref) => unwrap(bridge.codec.decode(ref)),
     encode: () => unwrap(bridge.codec.encode()),

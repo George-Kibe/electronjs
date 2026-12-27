@@ -227,6 +227,9 @@ All notable changes to ImageEditor are documented here. The format follows
   then replaced the file with the wrong document. Closing a tab with Save, and Revert, could affect the wrong
   tab in the same way. Every document now keeps its own file.
 - After the graphics card was reset, an export could contain an older state of the picture.
+- If the app stopped during an autosave, a hidden file as large as the document stayed on the disk. The next start
+  removes it.
+- An autosave that was still running when you saved or closed the document could be offered for recovery later.
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
 
 ### Changed
@@ -249,6 +252,11 @@ All notable changes to ImageEditor are documented here. The format follows
   a narrow frame around an image used to come out up to a fifth too bright or too dark.
 - The app gives memory back as soon as an image is opened or changed. With a 24-megapixel photo open it takes
   460 MB instead of 650.
+- Saving a large project takes seconds instead of a minute: 2.5 seconds instead of 60 for 24 megapixels with 10
+  layers. It also needs much less memory: 0.4 GB more while saving that project instead of 4.5. Project files with
+  photos get 1 to 6 % larger, very smooth pictures more.
+- Exporting an image with many layers takes less time: laying 10 layers of 24 megapixels over each other takes 4.5
+  seconds instead of 16.6. Layers with a blend mode other than Normal take as long as before.
 - Renamed the project from `image-resizer` to `image-editor`. Removed the legacy plain-JS resizer
   (available in git history at `3eadc27`). Its batch-resize purpose lives on as the Batch feature.
 

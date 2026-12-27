@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecoveryItem } from '@shared/ipc-contract';
 import type { Editor, EditorSnapshot } from '../engine/editor';
 import { api } from '../lib/api';
-import { readProject, thumbnailPng, writeProject } from '../lib/files';
+import { readProject, saveProject } from '../lib/files';
 
 /**
  * Autosave recovery (FR-DOC-10, NFR-REL-01, T-REC-01). While the document has unsaved changes, a project
- * snapshot is written every `intervalMs` (in the file worker, so the UI never stalls). When the document is
+ * snapshot is written every `intervalMs` (in workers and in pieces, so the UI never stalls). When the document is
  * saved, replaced or closed, its snapshot is discarded; only a crash leaves one behind, and the Welcome
  * screen offers it at the next launch. `intervalMs` 0 turns autosave off.
  */
@@ -32,19 +32,15 @@ export function useRecovery(
         const version = editor.documentVersionOf(tab.id);
         if (!tab.dirty || written.current.get(tab.id) === version) continue;
         const doc = editor.getDocSnapshot(tab.id);
-        if (!doc) continue;
+        const source = editor.getPreviewSource(tab.id);
+        if (!doc || !source) continue;
         try {
-          const [project, thumbnail] = await Promise.all([
-            writeProject(doc, appVersion),
-            thumbnailPng(doc).catch(() => null),
-          ]);
-          await api.recovery.write({
-            id: tab.id,
-            name: tab.name,
-            project,
-            thumbnail: thumbnail ?? undefined,
-          });
-          written.current.set(tab.id, version);
+          const thumbnail = await saveProject(doc, source, { recovery: tab.id }, appVersion);
+          await api.recovery.write({ id: tab.id, name: tab.name, thumbnail: thumbnail ?? undefined });
+          // Saved or closed meanwhile: its snapshot was discarded before this one was complete.
+          if (editor.getSnapshot().tabs.some((t) => t.id === tab.id && t.dirty))
+            written.current.set(tab.id, version);
+          else await api.recovery.discard(tab.id);
         } catch (err) {
           console.warn('[recovery] snapshot not written', err);
         }

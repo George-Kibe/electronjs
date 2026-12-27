@@ -135,6 +135,7 @@ test(`[${target}] runs cross-origin isolated with the security baseline`, async 
       'settings',
       'update',
       'window',
+      'write',
     ],
     networkBlocked: true,
     webgl2: true,

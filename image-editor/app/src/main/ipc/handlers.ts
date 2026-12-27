@@ -6,10 +6,11 @@ import type { MovedDocument } from '@shared/ipc-contract';
 import { open, readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { FORMAT_INFO } from '@shared/export-options';
-import { MAX_FILE_BYTES } from '@shared/ipc-contract';
+import { MAX_FILE_BYTES, type FilePieces } from '@shared/ipc-contract';
 import type { CrashReporter } from '../services/crash-reports';
 import type { FileRefRegistry } from '../services/file-refs';
 import type { RecentFiles } from '../services/recent-files';
+import type { PendingWrites } from '../services/pending-writes';
 import type { RecoveryStore } from '../services/recovery';
 import type { SettingsStore } from '../services/settings-store';
 import { UpdateBlockedError, type UpdateService } from '../services/updater';
@@ -26,6 +27,10 @@ export type HandlerDeps = {
     convert(target: WebContents): string;
   };
   writeAtomic(path: string, data: Uint8Array): Promise<void>;
+  /** Files that come in pieces. */
+  writes: Pick<PendingWrites, 'begin' | 'append' | 'end' | 'cancel'>;
+  /** Opens a port for the pieces of a write. The window gets its end as a 'write.port' event with the write's id. */
+  openWritePort(target: WebContents, id: string, onPieces: (message: FilePieces) => Promise<void>): void;
   appInfo: {
     productName: string;
     version: string;
@@ -35,7 +40,7 @@ export type HandlerDeps = {
     autosaveSecondsOverride: number | null;
     crashReportsAvailable: boolean;
   };
-  recovery: Pick<RecoveryStore, 'write' | 'list' | 'read' | 'discard'>;
+  recovery: Pick<RecoveryStore, 'projectPath' | 'write' | 'list' | 'read' | 'discard'>;
   settings: Pick<SettingsStore, 'get' | 'update'>;
   recent: Pick<RecentFiles, 'list' | 'add' | 'resolve' | 'remove' | 'clear'>;
   /** OS recent documents (macOS Dock menu, Windows jump list). */
@@ -85,6 +90,24 @@ const PROJECT = { label: 'ImageEditor project', extensions: ['iep'] };
 /** PSD export (FR-DOC-08): written by the renderer's file worker, saved by main like any other file. */
 const PSD = { label: 'Photoshop document', extensions: ['psd'] };
 
+const NOT_SAVING = 'Could not save — it was interrupted. Your document is unchanged. Try again.';
+
+/** The result of writing a file; a failure becomes one that tells the user why. */
+async function saving<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    const reason =
+      code === 'ENOSPC'
+        ? 'the disk is full'
+        : code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+          ? 'you do not have permission to write there'
+          : 'the file could not be written';
+    throw new HandlerError('WRITE_FAILED', `Could not save — ${reason}. Your document is unchanged.`);
+  }
+}
+
 function withExtension(path: string, extensions: string[]): string {
   const ext = extname(path).slice(1).toLowerCase();
   return extensions.includes(ext) ? path : `${path}.${extensions[0]}`;
@@ -106,6 +129,13 @@ export function createHandlers(deps: HandlerDeps): Handlers {
   const resolveOrThrow = (ref: { id: string }) => {
     const path = deps.refs.resolve(ref);
     if (!path) throw new HandlerError('NOT_FOUND', 'That file is no longer available. Open it again.');
+    return path;
+  };
+
+  /** The path of a ref the user chose to save to. */
+  const writable = (ref: { id: string }) => {
+    const path = deps.refs.resolveWritable(ref);
+    if (!path) throw new HandlerError('FORBIDDEN', 'Choose where to save the file first.');
     return path;
   };
 
@@ -190,22 +220,28 @@ export function createHandlers(deps: HandlerDeps): Handlers {
       return new Uint8Array(await readFile(path));
     },
 
-    'file.writeAtomic': async ({ ref, data }) => {
-      const path = deps.refs.resolveWritable(ref);
-      if (!path) throw new HandlerError('FORBIDDEN', 'Choose where to save the file first.');
-      try {
-        await deps.writeAtomic(path, data);
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code;
-        const reason =
-          code === 'ENOSPC'
-            ? 'the disk is full'
-            : code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
-              ? 'you do not have permission to write there'
-              : 'the file could not be written';
-        throw new HandlerError('WRITE_FAILED', `Could not save — ${reason}. Your document is unchanged.`);
-      }
+    'file.writeAtomic': async ({ ref, data }) => saving(deps.writeAtomic(writable(ref), data)),
+
+    'write.begin': async (to, event) => {
+      const path = 'ref' in to ? writable(to.ref) : deps.recovery.projectPath(to.recovery);
+      const id = await saving(deps.writes.begin(event.sender, path));
+      deps.openWritePort(event.sender, id, async ({ pieces }) => {
+        const result = await saving(deps.writes.append(event.sender, id, pieces));
+        if (result === 'unknown') throw new HandlerError('NOT_FOUND', NOT_SAVING);
+        if (result === 'too-large')
+          throw new HandlerError(
+            'TOO_LARGE',
+            'Could not save — the file would be larger than 2 GB, which cannot be opened again. Your document is unchanged.',
+          );
+      });
+      return { id };
     },
+
+    'write.end': async ({ id }, event) => {
+      if (!(await saving(deps.writes.end(event.sender, id)))) throw new HandlerError('NOT_FOUND', NOT_SAVING);
+    },
+
+    'write.cancel': ({ id }, event) => deps.writes.cancel(event.sender, id),
 
     'codec.decode': (ref, event) => ({ requestId: deps.codec.decode(resolveOrThrow(ref), event.sender) }),
 
@@ -236,9 +272,9 @@ export function createHandlers(deps: HandlerDeps): Handlers {
 
     'recent.clear': () => deps.recent.clear(),
 
-    'recovery.write': async ({ id, name, project, thumbnail }) => {
+    'recovery.write': async ({ id, name, thumbnail }) => {
       try {
-        await deps.recovery.write(id, name, project, thumbnail);
+        await deps.recovery.write(id, name, thumbnail);
       } catch {
         throw new HandlerError('WRITE_FAILED', 'Could not write a recovery snapshot.');
       }

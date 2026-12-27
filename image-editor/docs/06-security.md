@@ -96,8 +96,10 @@ with these specifics:
 - Navigation and window.open are denied. Help links open in the external browser after an `https:` check.
 - Fuses: `RunAsNode=false`, `EnableNodeOptionsEnvironmentVariable=false`, `EnableNodeCliInspectArguments=false`,
   `OnlyLoadAppFromAsar=true`, `EnableEmbeddedAsarIntegrityValidation=true`, `GrantFileProtocolExtraPrivileges=false`.
-- IPC: refs instead of paths. `writeAtomic` only accepts refs created by a save dialog (or the document's
-  own file ref for "Save"), so a compromised renderer cannot write arbitrary paths.
+- IPC: refs instead of paths. `writeAtomic` and `write.begin` only accept refs created by a save dialog (or the
+  document's own file ref for "Save"), so a compromised renderer cannot write arbitrary paths. The pieces of a
+  project come over a MessagePort (`write.port`). Main gives it only to the window whose request it has checked,
+  and validates every message on it like a request (`servePort` in `main/ipc/router.ts`).
 - Batch output directory is chosen through a dialog in main. codec-host validates that every output path
   is inside it (normalised, no symlink escape) before writing. *As built (M4):* the renderer holds only
   ids for inputs, the output folder and watermark images; main plans file names (no folders, no
