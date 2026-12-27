@@ -54,6 +54,12 @@ profiles, and every format in a batch run) would run code with the user's rights
 decode batch images in the Batch window, as background removal does (batch is the largest part that is left),
 or (b) apply OS sandboxing to codec-host (AppContainer / seatbelt / seccomp-bpf).
 
+**The AppImage on systems that block the sandbox.** Ubuntu since 24.04 lets a program make a sandbox only if an
+AppArmor profile allows it. The deb and rpm packages install one. An AppImage cannot, and its start script then
+passes `--no-sandbox`, because Chromium would not start otherwise. The page and its decoders have the user's
+rights there, against NFR-SEC-01. So the app asks before it starts that way (`main/unprotected-start.ts`), names
+the other packages, and quits by default. Where the sandbox works (Fedora, for example) nothing is asked.
+
 ## 3. Resource limits (decompression bombs)
 
 | Limit | Value | Enforcement |

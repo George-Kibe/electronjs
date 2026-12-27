@@ -10,7 +10,7 @@ extraResources:
     filter: ['*.onnx']
 artifactName: ${productName}-Offline-${version}-${arch}.${ext}
 nsis:
-  artifactName: ${productName}-Offline-Setup-${version}.${ext}
+  artifactName: ${productName}-Offline-Setup-${version}-${arch}.${ext}
 mac:
   target:
     - target: dmg

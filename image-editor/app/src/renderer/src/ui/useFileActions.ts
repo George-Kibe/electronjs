@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PRODUCT_NAME } from '@shared/constants';
 import { defaultOptions, ExportOptions, FORMAT_INFO } from '@shared/export-options';
 import type { FileRef } from '@shared/schemas';
 import type { Editor } from '../engine/editor';
+import type { DocSnapshot } from '../engine/io/snapshot';
 import { freeBuffers } from '../engine/tiles/free';
 import { api, errorMessage, events } from '../lib/api';
 import {
@@ -44,6 +45,9 @@ const isProjectFile = (ref: FileRef) => /\.iep$/i.test(ref.displayName);
 const isPsdFile = (ref: FileRef) => /\.ps[db]$/i.test(ref.displayName);
 
 export type FileActions = ReturnType<typeof useFileActions>;
+
+/** The document that is shown: the one a command is about if it does not say. */
+const shownIn = (editor: Editor | null) => editor?.getSnapshot().doc?.id ?? '';
 
 /** New document (FR-DOC-01): size, resolution metadata and background (straight RGBA). */
 export type NewDocumentSpec = {
@@ -90,74 +94,88 @@ export function useFileActions(
     }
   }, []);
 
+  /**
+   * Reading and writing files takes a while. Meanwhile another tab may be shown, so every command keeps to the
+   * document it began with. After a GPU crash another editor has the documents (App.tsx), so after every wait
+   * they are looked up here.
+   */
+  const latest = useRef(editor);
+  useLayoutEffect(() => {
+    latest.current = editor;
+  }, [editor]);
+
   /** Adds the file to Open Recent with a thumbnail, in the background (never fails the open or save). */
-  const remember = useCallback(
-    (ref: FileRef) => {
-      const snapshot = editor?.getDocSnapshot();
-      if (!snapshot) return;
-      void thumbnailPng(snapshot)
-        .catch(() => null)
-        .then((png) => api.recent.add(ref, png ?? undefined))
-        .catch(() => undefined);
-    },
-    [editor],
-  );
+  const remember = useCallback((ref: FileRef, doc: DocSnapshot) => {
+    void thumbnailPng(doc)
+      .catch(() => null)
+      .then((png) => api.recent.add(ref, png ?? undefined))
+      .catch(() => undefined);
+  }, []);
 
   const writeTo = useCallback(
-    async (ref: FileRef): Promise<boolean> => {
-      if (!editor) return false;
-      const token = editor.saveToken();
-      const snapshot = editor.getDocSnapshot();
-      if (!snapshot) return false;
+    async (ref: FileRef, id: string): Promise<boolean> => {
+      const token = latest.current?.saveToken(id);
+      const snapshot = latest.current?.getDocSnapshot(id);
+      if (!token || !snapshot) return false;
       const ok = await run(`Saving ${ref.displayName}…`, async () => {
         const bytes = await writeProject(snapshot, appVersion.current);
         await api.file.writeAtomic(ref, bytes);
-        editor.markSaved(ref, token);
+        latest.current?.markSaved(ref, token);
         return true;
       });
-      if (ok) remember(ref);
+      if (ok) remember(ref, snapshot);
       return ok === true;
     },
-    [editor, run, remember],
+    [run, remember],
   );
 
-  const saveAs = useCallback(async (): Promise<boolean> => {
-    const doc = editor?.getSnapshot().doc;
-    if (!editor || !doc) return false;
-    const ref = await run('', () =>
-      api.dialog.saveAs({ suggestedName: `${baseName(doc.name)}.iep`, kind: 'project' }),
-    );
-    return ref ? writeTo(ref) : false;
-  }, [editor, run, writeTo]);
+  const saveAs = useCallback(
+    async (id = shownIn(latest.current)): Promise<boolean> => {
+      const doc = latest.current?.describeDocument(id);
+      if (!doc) return false;
+      const ref = await run('', () =>
+        api.dialog.saveAs({ suggestedName: `${baseName(doc.name)}.iep`, kind: 'project' }),
+      );
+      return ref ? writeTo(ref, id) : false;
+    },
+    [run, writeTo],
+  );
 
-  const save = useCallback(async (): Promise<boolean> => {
-    const snap = editor?.getSnapshot();
-    if (!snap?.doc) return false;
-    const { ref, isProject, readOnlyReason } = snap.file;
-    return ref && isProject && !readOnlyReason ? writeTo(ref) : saveAs();
-  }, [editor, writeTo, saveAs]);
+  const save = useCallback(
+    async (id = shownIn(latest.current)): Promise<boolean> => {
+      const doc = latest.current?.describeDocument(id);
+      if (!doc) return false;
+      return doc.file && doc.isProject && !doc.readOnlyReason ? writeTo(doc.file, id) : saveAs(id);
+    },
+    [writeTo, saveAs],
+  );
 
-  /** Resolves true when it is safe to discard the current document (saved, discarded or clean). */
-  const confirmDiscard = useCallback(async (): Promise<boolean> => {
-    const snap = editor?.getSnapshot();
-    if (!snap?.doc || !snap.file.dirty) return true;
-    const choice = await new Promise<UnsavedChoice>((resolve) =>
-      setUnsaved({ name: snap.doc!.name, resolve }),
-    );
-    setUnsaved(null);
-    if (choice === 'cancel') return false;
-    if (choice === 'discard') return true;
-    return save();
-  }, [editor, save]);
+  /**
+   * Resolves true when it is safe to discard a document (saved, discarded or clean). If it is changed while it
+   * is being saved, the question comes again.
+   */
+  const confirmDiscard = useCallback(
+    async (id: string): Promise<boolean> => {
+      for (;;) {
+        const doc = latest.current?.describeDocument(id);
+        if (!doc?.dirty) return true;
+        const choice = await new Promise<UnsavedChoice>((resolve) => setUnsaved({ name: doc.name, resolve }));
+        setUnsaved(null);
+        if (choice !== 'save') return choice === 'discard';
+        if (!(await save(id))) return false;
+      }
+    },
+    [save],
+  );
 
-  /** Opens a file in a new tab, or (Revert) in place of the active one. */
+  /** Opens a file in a new tab, or (Revert) in the tab `replace`. */
   const load = useCallback(
-    async (ref: FileRef, replace = false) => {
-      if (!editor) return;
+    async (ref: FileRef, replace?: string) => {
       await run(`Opening ${ref.displayName}…`, async () => {
+        let id: string | null | undefined;
         if (isProjectFile(ref)) {
           const { doc, readOnlyReason } = await readProject(await api.file.readBytes(ref));
-          editor.openProject(doc, ref, readOnlyReason, replace);
+          id = latest.current?.openProject(doc, ref, readOnlyReason, replace);
           setNotice(readOnlyReason ? `${readOnlyReason} Use Save As to keep your changes.` : null);
         } else if (isPsdFile(ref)) {
           // FR-DOC-07: parsed in the file worker; fonts are checked here, where they are known.
@@ -167,19 +185,20 @@ export function useFileActions(
             notices.push(
               `Text in fonts that are not installed (${missing.join(', ')}) was opened as pixels.`,
             );
-          editor.openImported(doc, ref, replace);
+          id = latest.current?.openImported(doc, ref, replace);
           setNotice(notices.length ? `Opened ${ref.displayName} with changes: ${notices.join(' ')}` : null);
         } else {
           const { width, height, rgba, sourceProfile, exif } = await openImage(ref);
           const source = { name: ref.displayName, sourceProfile, exif };
-          editor.loadImage(width, height, rgba, source, ref, replace);
+          id = latest.current?.loadImage(width, height, rgba, source, ref, replace);
           freeBuffers(rgba); // the document has its tiles
           setNotice(null);
         }
-        remember(ref);
+        const opened = id && latest.current?.getDocSnapshot(id);
+        if (opened) remember(ref, opened);
       });
     },
-    [editor, run, remember],
+    [run, remember],
   );
 
   /** Opens a file in a new tab (FR-DOC-03), or switches to the tab that already shows it. */
@@ -194,14 +213,13 @@ export function useFileActions(
 
   /** File › Close (Ctrl+W) or a tab's ✕: asks about unsaved changes, then closes the tab. */
   const closeDocument = useCallback(
-    async (id?: string) => {
-      if (!editor) return false;
-      if (id) editor.activateDocument(id);
-      if (!(await confirmDiscard())) return false;
-      editor.closeDocument();
+    async (id = shownIn(latest.current)) => {
+      latest.current?.activateDocument(id); // shows what the question is about
+      if (!(await confirmDiscard(id))) return false;
+      latest.current?.closeDocument(id);
       return true;
     },
-    [editor, confirmDiscard],
+    [confirmDiscard],
   );
 
   /**
@@ -209,32 +227,37 @@ export function useFileActions(
    * with its file and save state; here the tab closes without asking (nothing is lost).
    */
   const moveToNewWindow = useCallback(
-    async (id?: string, at: { x: number; y: number } | null = null) => {
-      const doc = editor && editor.describeDocument(id ?? editor.getSnapshot().doc?.id ?? '');
-      const snapshot = doc && editor.getDocSnapshot(doc.id);
-      if (!doc || !snapshot) return;
-      await run(`Moving ${doc.name} to a new window…`, async () => {
-        const project = await writeProject(snapshot, appVersion.current);
-        await api.window.moveDocument({ project, document: doc, at });
-        editor.closeDocument(doc.id);
+    async (id = shownIn(latest.current), at: { x: number; y: number } | null = null) => {
+      const name = latest.current?.describeDocument(id)?.name;
+      if (name === undefined) return;
+      await run(`Moving ${name} to a new window…`, async () => {
+        for (;;) {
+          const version = latest.current?.documentVersionOf(id);
+          const document = latest.current?.describeDocument(id);
+          const snapshot = latest.current?.getDocSnapshot(id);
+          if (!document || !snapshot) return; // closed meanwhile
+          const project = await writeProject(snapshot, appVersion.current);
+          if (latest.current?.documentVersionOf(id) !== version) continue; // changed meanwhile: once more
+          await api.window.moveDocument({ project, document, at });
+          latest.current?.closeDocument(id);
+          return;
+        }
       });
     },
-    [editor, run],
+    [run],
   );
 
   /** Before the window closes: asks about every tab with unsaved changes, in turn. Cancel stops. */
   const confirmCloseAll = useCallback(async (): Promise<boolean> => {
     for (;;) {
-      const dirty = editor?.getSnapshot().tabs.find((t) => t.dirty);
-      if (!editor || !dirty) return true;
-      editor.activateDocument(dirty.id);
-      const choice = await new Promise<UnsavedChoice>((resolve) => setUnsaved({ name: dirty.name, resolve }));
-      setUnsaved(null);
-      if (choice === 'cancel') return false;
-      if (choice === 'save' && !(await save())) return false;
-      if (choice === 'discard') editor.closeDocument(dirty.id);
+      const id = latest.current?.getSnapshot().tabs.find((t) => t.dirty)?.id;
+      if (id === undefined) return true;
+      latest.current?.activateDocument(id); // shows what the question is about
+      if (!(await confirmDiscard(id))) return false;
+      // Still unsaved: that was the choice.
+      if (latest.current?.describeDocument(id)?.dirty) latest.current.closeDocument(id);
     }
-  }, [editor, save]);
+  }, [confirmDiscard]);
 
   const openDialog = useCallback(async () => {
     const ref = await run('', () => api.dialog.openImage());
@@ -268,45 +291,48 @@ export function useFileActions(
 
   /** FR-DOC-11: reload the file the document came from, discarding changes (after confirming). */
   const revert = useCallback(async () => {
-    const ref = editor?.getSnapshot().file.ref;
-    if (!ref) return;
-    if (await confirmDiscard()) await load(ref, true);
-  }, [editor, confirmDiscard, load]);
+    const id = shownIn(latest.current);
+    const ref = latest.current?.describeDocument(id)?.file;
+    if (ref && (await confirmDiscard(id))) await load(ref, id);
+  }, [confirmDiscard, load]);
 
   const exportWith = useCallback(
     async (options: ExportOptions) => {
-      const doc = editor?.getSnapshot().doc;
-      if (!editor || !doc) return;
+      const id = shownIn(latest.current);
+      const doc = latest.current?.describeDocument(id);
+      if (!doc) return;
       setLastExport(options);
       saveLastExport(options);
       setExporting(false);
       const suggestedName = `${baseName(doc.name)}.${FORMAT_INFO[options.format].extensions[0]}`;
       const ref = await run('', () => api.dialog.saveAs({ suggestedName, kind: options.format }));
-      if (!ref) return;
-      const snapshot = editor.getDocSnapshot()!;
+      const snapshot = latest.current?.getDocSnapshot(id);
+      if (!ref || !snapshot) return;
+      const version = latest.current!.documentVersionOf(id);
       await run(`Exporting ${ref.displayName}…`, async () => {
-        const bytes = await encodeExport(snapshot, editor.documentVersion, options);
+        const bytes = await encodeExport(snapshot, version, options);
         await api.file.writeAtomic(ref, bytes);
         setNotice(`Exported ${ref.displayName}`);
       });
     },
-    [editor, run],
+    [run],
   );
 
   /** File › Export as PSD… (FR-DOC-08): a copy; the document keeps its own file (a project or none). */
   const exportPsd = useCallback(async () => {
-    const doc = editor?.getSnapshot().doc;
-    if (!editor || !doc) return;
+    const id = shownIn(latest.current);
+    const doc = latest.current?.describeDocument(id);
+    if (!doc) return;
     const suggestedName = `${baseName(doc.name)}.psd`;
     const ref = await run('', () => api.dialog.saveAs({ suggestedName, kind: 'psd' }));
-    if (!ref) return;
-    const snapshot = editor.getDocSnapshot()!;
+    const snapshot = latest.current?.getDocSnapshot(id);
+    if (!ref || !snapshot) return;
     await run(`Exporting ${ref.displayName}…`, async () => {
       const { bytes, notices } = await writePsdBytes(snapshot);
       await api.file.writeAtomic(ref, bytes);
       setNotice([`Exported ${ref.displayName}.`, ...notices].join(' '));
     });
-  }, [editor, run]);
+  }, [run]);
 
   /** FR-DOC-06: PNG with the last PNG settings (or defaults). */
   const quickExport = useCallback(

@@ -599,7 +599,11 @@ the distribution accounts are the maintainer's.
         level of a true Gaussian, also at the canvas edges, where the three boxes were up to 48 levels off.
         E2E green on 3 OSes (run 52115161610).
   - [ ] 3c ⚑ — saving a large project in seconds instead of a minute (the `.iep` writer; same format).
-  - [ ] 3d — installers under 150 MB (NFR-SIZE-01).
+  - [x] 3d — installers under 150 MB (NFR-SIZE-01). As built: 108 to 136 MB (docs/08 §2), from up to 316. Two
+        libraries were packed twice, every app carried sharp for both architectures, and Windows had both in one
+        installer. `check-packaged.mjs` fails a build that reaches the limit. The AppImage also starts without
+        `libfuse2` now, and asks before it starts where the system allows it no sandbox
+        (`main/unprotected-start.ts`). E2E green on 3 OSes (run 52115373587).
   - [ ] 3e — the benchmarks in CI every night, on Linux.
 - [ ] Slice 4 — linear-light resampling (optional, an ADR: it changes colour maths).
 

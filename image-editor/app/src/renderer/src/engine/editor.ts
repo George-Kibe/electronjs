@@ -626,7 +626,12 @@ export type EditorState = {
   /** Documents open in other tabs, and the tab order (FR-DOC-03). */
   background: Session[];
   tabOrder: string[];
+  /** Goes on where it was, so that a version never means two different states. */
+  version: number;
 };
+
+/** A document and a state of it, as it is saved. */
+export type SaveToken = { id: string; top: Command | null };
 
 type DocSnapshotEntry = { id: string; name: string; state: DocState };
 
@@ -970,16 +975,16 @@ export class Editor {
     rgba: Uint8Array,
     meta: { name: string; sourceProfile: string | null; exif: Uint8Array | null },
     file: DocumentFile | null = null,
-    /** Revert: reload into the same tab. */
-    replace = false,
-  ): void {
+    /** Revert: the tab to reload it into. */
+    replace?: string,
+  ): string | null {
     const doc = new Document(
       width,
       height,
       createRasterLayer('Background', TileGrid.fromRgba(width, height, rgba)),
       meta,
     );
-    this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
+    return this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
   }
 
   /** Opens a project read by the file worker. */
@@ -987,24 +992,24 @@ export class Editor {
     snapshot: DocSnapshot,
     file: DocumentFile | null,
     readOnlyReason: string | null,
-    replace = false,
-  ): void {
+    replace?: string,
+  ): string | null {
     const doc = fromSnapshot(snapshot);
     if (file) doc.meta.name = file.displayName;
-    this.open(doc, { ref: file, isProject: file !== null, readOnlyReason }, undefined, replace);
+    return this.open(doc, { ref: file, isProject: file !== null, readOnlyReason }, undefined, replace);
   }
 
   /**
    * Opens a document imported from another format (a PSD, FR-DOC-07). It is not a project: Save asks where
    * to save one. Text that arrived without its rendering is drawn here (the file worker has no fonts).
    */
-  openImported(snapshot: DocSnapshot, file: DocumentFile | null, replace = false): void {
+  openImported(snapshot: DocSnapshot, file: DocumentFile | null, replace?: string): string | null {
     const doc = fromSnapshot(snapshot);
     if (file) doc.meta.name = file.displayName;
     for (const l of doc.allLayers())
       if (l.type === 'text' && l.tiles.size === 0)
         for (const [k, t] of this.renderTextModel(l.text, textOrigin(l)).tiles.entries()) l.tiles.set(k, t);
-    this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
+    return this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
   }
 
   /**
@@ -1178,19 +1183,27 @@ export class Editor {
     return null;
   }
 
-  /** Identifies the current history state; take it together with getDocSnapshot() when saving. */
-  saveToken(): Command | null {
-    return this.history?.top ?? null;
+  /** Identifies a document's current state; take it together with getDocSnapshot() when saving. */
+  saveToken(id: string = this.docId): SaveToken {
+    const history = id === this.docId ? this.history : this.background.get(id)?.history;
+    return { id, top: history?.top ?? null };
   }
 
   /**
-   * Records a successful save of the state identified by `token`: the document now lives at `ref` (a
-   * project) and is clean — unless it was edited while the file was being written.
+   * Records a successful save of the state identified by `token`: that document now lives at `ref` (a
+   * project) and is clean — unless it was edited while the file was being written. By now another tab may be
+   * shown, or its own closed.
    */
-  markSaved(ref: DocumentFile, token: Command | null): void {
-    if (!this.doc) return;
-    this.doc.meta.name = ref.displayName;
-    this.file = { ref, isProject: true, readOnlyReason: null, savedTop: token };
+  markSaved(ref: DocumentFile, token: SaveToken): void {
+    const file = { ref, isProject: true, readOnlyReason: null, savedTop: token.top };
+    const hidden = this.background.get(token.id);
+    if (hidden) {
+      hidden.doc.meta.name = ref.displayName;
+      hidden.file = file;
+    } else if (this.doc && token.id === this.docId) {
+      this.doc.meta.name = ref.displayName;
+      this.file = file;
+    } else return;
     this.changed();
   }
 
@@ -1209,6 +1222,7 @@ export class Editor {
       docId: this.docId,
       background: [...this.background.values()],
       tabOrder: [...this.tabOrder],
+      version: this.version,
     };
   }
 
@@ -1232,23 +1246,30 @@ export class Editor {
       this.background.set(s.id, s);
     }
     this.tabOrder = [...state.tabOrder];
-    this.version++;
+    this.version = state.version + 1;
     this.changed();
   }
 
   /**
-   * Shows `doc` in a new tab after the active one, or in place of the active one with `replace` (Revert).
+   * Shows `doc` in a new tab after the active one, or in the tab `replace` (Revert). Returns its id, or null if
+   * the tab to replace was closed meanwhile.
    */
   private open(
     doc: Document,
     file: Omit<EditorState['file'], 'savedTop'> = { ref: null, isProject: false, readOnlyReason: null },
     id: string = crypto.randomUUID(),
-    replace = false,
-  ): void {
+    replace?: string,
+  ): string | null {
+    if (replace !== undefined && !this.tabOrder.includes(replace)) return null;
     this.settleText();
     this.dropToolDrags();
+    const hidden = replace !== undefined && this.background.get(replace);
+    if (hidden) {
+      this.stash();
+      this.show(hidden);
+    }
     const at = this.tabOrder.indexOf(this.docId);
-    if (replace && at >= 0) this.tabOrder.splice(at, 1, id);
+    if (replace !== undefined) this.tabOrder.splice(at, 1, id);
     else {
       this.stash();
       this.tabOrder.splice(at + 1, 0, id);
@@ -1281,6 +1302,7 @@ export class Editor {
     this.version++;
     this.viewport.rotateTo(0); // a new document opens upright
     this.fitToScreen();
+    return id;
   }
 
   /** Points a history's callbacks at this Editor (new documents, and adopted ones after a GPU reset). */

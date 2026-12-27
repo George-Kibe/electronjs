@@ -383,7 +383,9 @@ original by the selection's coverage.
 - Tabs (FR-DOC-03): the Editor shows one document on its canvas; the others are background sessions
   (document, history, file state, view, snapshots). Switching swaps them; GPU textures rebuild lazily from
   the tiles, and the document version changes so caches keyed by it (the export flatten) never serve
-  another document.
+  another document. An editor that takes over after a GPU crash goes on counting from the old one's version.
+  Reading or writing a file takes a while, and another tab may be shown when it is done. So the file commands
+  (`ui/useFileActions.ts`) keep to the id of the document they began with, and look it up again after every wait.
 - The view (zoom/pan) is a separate store from the editor snapshot: overlays such as scrollbars and the crop
   box subscribe to it, so panning at 60 fps never re-renders the panels.
 

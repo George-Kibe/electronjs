@@ -1794,14 +1794,77 @@ describe('document tabs (FR-DOC-03)', () => {
     const editor = new Editor(editorCanvas());
     editor.newDocument(10, 10);
     editor.newDocument(20, 20);
+    const version = editor.documentVersion;
     const state = editor.exportState();
     editor.dispose();
     const next = new Editor(editorCanvas());
     next.adopt(state);
+    // Exports and autosaves tell states apart by their version, so none may come twice.
+    expect(next.documentVersion).toBeGreaterThan(version);
     expect(next.getSnapshot().tabs).toHaveLength(2);
     next.cycleDocument(1);
     expect(next.getSnapshot().doc).toMatchObject({ width: 10, height: 10 });
     next.dispose();
+  });
+
+  describe('a file that is ready when another tab is shown', () => {
+    const file = (displayName: string) => ({ id: displayName, displayName, displayDir: '/' });
+    /** Two documents with unsaved changes; the second is shown. */
+    function twoTabs() {
+      const editor = new Editor(editorCanvas());
+      const open = (size: number) => {
+        editor.newDocument(size, size);
+        editor.addLayer();
+        return editor.getSnapshot().doc!.id;
+      };
+      return { editor, first: open(10), second: open(20) };
+    }
+    const tabs = (editor: Editor) => editor.getSnapshot().tabs.map((t) => [t.name, t.active, t.dirty]);
+
+    it('saved: the document that was saved has the file and is clean', () => {
+      const { editor, first, second } = twoTabs();
+      const token = editor.saveToken(first);
+      expect(editor.getDocSnapshot(first)!.width).toBe(10);
+      editor.markSaved(file('First.iep'), token);
+      expect(tabs(editor)).toEqual([
+        ['First.iep', false, false],
+        ['Untitled-2', true, true],
+      ]);
+      expect(editor.describeDocument(first)).toMatchObject({
+        file: { displayName: 'First.iep' },
+        isProject: true,
+      });
+      expect(editor.describeDocument(second)).toMatchObject({ file: null, isProject: false });
+      editor.activateDocument(first);
+      expect(editor.getSnapshot().file).toMatchObject({ dirty: false, isProject: true });
+
+      // Changed while it was written: still unsaved. Closed meanwhile: nobody gets its file.
+      const older = editor.saveToken();
+      editor.addLayer();
+      editor.markSaved(file('First.iep'), older);
+      expect(editor.getSnapshot().file.dirty).toBe(true);
+      editor.closeDocument();
+      editor.markSaved(file('First.iep'), older);
+      expect(tabs(editor)).toEqual([['Untitled-2', true, true]]);
+      editor.dispose();
+    });
+
+    it('reloaded (Revert): it comes into its own tab, or nowhere if that was closed', () => {
+      const { editor, first, second } = twoTabs();
+      const saved = editor.getDocSnapshot(first)!;
+      const reloaded = editor.openProject(saved, file('First.iep'), null, first)!;
+      expect(editor.getSnapshot().tabs.map((t) => t.id)).toEqual([reloaded, second]);
+      expect(tabs(editor)).toEqual([
+        ['First.iep', true, false],
+        ['Untitled-2', false, true],
+      ]);
+      expect(editor.openProject(saved, file('First.iep'), null, first)).toBeNull();
+      expect(editor.getSnapshot().tabs.map((t) => t.id)).toEqual([reloaded, second]);
+      editor.activateDocument(second);
+      expect(editor.getSnapshot().doc).toMatchObject({ width: 20 });
+      expect(editor.getSnapshot().history.entries.map((e) => e.label)).toEqual(['New Layer']);
+      editor.dispose();
+    });
   });
 });
 
