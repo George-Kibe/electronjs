@@ -1,8 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch, newProfile, paintLine, docCanvas, stubSaveDialog, target } from './app';
+import { tempFolder } from './temp';
 
 const recentCards = (win: Page) => win.getByRole('list', { name: 'Recent files' }).getByRole('listitem');
 const footer = (win: Page) => win.locator('footer');
@@ -17,7 +16,7 @@ async function openRecentMenuLabels(app: ElectronApplication): Promise<string[]>
 
 test(`[${target}] welcome: new document presets, recent files with thumbnails, open recent (FR-DOC-01/02, FR-GEN-08)`, async () => {
   const profile = newProfile();
-  const dir = mkdtempSync(join(tmpdir(), 'ie-welcome-'));
+  const dir = tempFolder('welcome');
   const projectPath = join(dir, 'Poster.iep');
 
   const first = await launch([], profile);
