@@ -28,6 +28,7 @@ import { fileFetch, ModelStore } from './services/models';
 import { BatchService } from './services/batch';
 import { SettingsStore } from './services/settings-store';
 import { UpdateService } from './services/updater';
+import { showWhenDrawn } from './show-window';
 import { acceptsNoSandbox } from './unprotected-start';
 
 const devServerUrl = process.env['ELECTRON_RENDERER_URL'];
@@ -170,7 +171,7 @@ function createWindow(
     webPreferences: secureWebPreferences(join(import.meta.dirname, '../preload/index.cjs')),
   });
   if (handover) handovers.set(win.webContents.id, handover);
-  win.once('ready-to-show', () => win.show());
+  showWhenDrawn(win);
   win.webContents.on('did-finish-load', () => applyAppearance(settings.get(), [win]));
   const guard = new CloseGuard(() => win.webContents.send('app.closeRequested'), {
     close: () => win.close(),
@@ -305,7 +306,7 @@ if (!app.requestSingleInstanceLock()) {
         webPreferences: secureWebPreferences(join(import.meta.dirname, '../preload/index.cjs')),
       });
       batchWindow = win;
-      win.once('ready-to-show', () => win.show());
+      showWhenDrawn(win);
       win.webContents.on('did-finish-load', () => applyAppearance(settings.get(), [win]));
       // Closing the window stops its run (what finished stays; nothing partial is left).
       win.on('closed', () => {
