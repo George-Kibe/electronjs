@@ -173,6 +173,10 @@ export async function stubSaveDialog(app: ElectronApplication, path: string): Pr
   }, path);
 }
 
+/** Whether every window is on screen: Playwright finds and reads the page of a hidden one as well. */
+export const allVisible = (app: ElectronApplication): Promise<boolean> =>
+  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => w.isVisible()));
+
 /** The document canvas (layer thumbnails are canvases too). */
 export const docCanvas = (win: Page) => win.getByRole('img', { name: /^Canvas/ });
 

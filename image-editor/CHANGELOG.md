@@ -212,6 +212,7 @@ All notable changes to ImageEditor are documented here. The format follows
 ### Fixed
 - Dialog fields no longer lose focus while you type.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
+- On Linux the Batch window sometimes did not appear.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
 - Opening or exporting no longer waits forever if the image codec stops. The app says what happened.
 - A filter or gradient no longer waits forever if one of the workers computing it stops. The app says so.
