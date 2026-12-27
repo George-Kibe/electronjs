@@ -214,6 +214,8 @@ All notable changes to ImageEditor are documented here. The format follows
   as they were.
 
 ### Fixed
+- PSD files in another colour space, such as Adobe RGB or Display P3, open in the right colours. Exported PSD files say
+  that their colours are sRGB.
 - Dialogs: the arrow keys move the colour in the colour picker's square, and Enter after a preset's name in New
   Document saves the preset instead of creating the document. After a click on plain text in a dialog, or when the
   button in use goes away, Escape still closes the dialog, and shortcuts no longer reach the document behind it.

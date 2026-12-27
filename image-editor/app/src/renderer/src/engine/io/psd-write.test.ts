@@ -1,6 +1,8 @@
+import { readPsd } from 'ag-psd';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { iccDescription } from '@shared/image/icc';
 import {
   BLEND_MODES,
   createRasterLayer,
@@ -244,6 +246,12 @@ describe('PSD export (FR-DOC-08), round trip import → export → import (NFR-Q
     const t = back.layers[1]!;
     if (t.type !== 'text') throw new Error('stays text');
     expect(shape([t])).toEqual(shape([toSnapshot(doc).layers[1]!]));
+  });
+
+  it('says that its colours are sRGB', () => {
+    const { doc } = readPsdFile(new Uint8Array(readFileSync(join(FIXTURES, 'flat.psd'))), LIMIT);
+    const psd = readPsd(writePsdFile(doc).bytes, { skipLayerImageData: true, skipCompositeImageData: true });
+    expect(iccDescription(psd.imageResources!.iccProfile!)).toBe('sRGB IEC61966-2.1');
   });
 
   it('writes the composite, and exports shapes as pixels with a notice', () => {

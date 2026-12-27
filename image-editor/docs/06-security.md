@@ -69,7 +69,7 @@ the other packages, and quits by default. Where the sandbox works (Fedora, for e
 | ICC profile | 8 MB, and for the image's own colour space (RGB or grey) | Others are ignored, as when a file has no profile. A PNG's profile is inflated into a buffer of that size. |
 | PSD | Declared dimensions ≤ 20,000², layers ≤ 1,000, total declared channel bytes ≤ memory budget | Checked from headers before allocating. *As built:* `scanPsd` reads the header and every layer record (bounds-checked) before ag-psd runs, and ag-psd's `totalMemoryLimit` is the same budget. |
 | `.iep` | Same, plus zip entry size checks | [05 §2.4](05-data-model.md#24-safety-limits-on-load) |
-| Worker timeouts | Image decode 120 s, PSD parse 60 s, zip 60 s, AI 120 s | Terminated. The user sees an error with a retry option. *As built (PSD):* the page ends the file worker; the next request starts a new one. |
+| Worker timeouts | Image decode 120 s, PSD parse 60 s (and 60 s more to convert its colours), zip 60 s, AI 120 s | Terminated. The user sees an error with a retry option. *As built (PSD):* the page ends the file worker; the next request starts a new one. |
 | SVG | Not supported in v1 | (If added later: rasterize via librsvg in codec-host with external resource loading disabled.) |
 
 ## 4. Electron hardening
