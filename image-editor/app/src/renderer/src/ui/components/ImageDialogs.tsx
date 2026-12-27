@@ -126,8 +126,8 @@ export function ImageSizeDialog(props: {
           ))}
         </select>
       </label>
-      <div className={smaller ? '' : 'opacity-50'}>
-        <label className="flex items-center gap-2">
+      <div>
+        <label className={`flex items-center gap-2 ${smaller ? '' : 'opacity-50'}`}>
           <input
             type="checkbox"
             checked={linear}
