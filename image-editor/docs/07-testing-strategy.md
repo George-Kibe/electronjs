@@ -113,7 +113,7 @@ that client before quitting. Don't replace it with `firstWindow()` or with retri
 | Gaussian blur r=50 (24 MP) | < 1 s | 0.47 s |
 | AI background removal (12 MP) | < 4 s WebGPU / < 15 s WASM | 8.5 s WASM (no WebGPU on Linux) |
 | Cold start → welcome screen | < 2 s | 1.8 s |
-| Save `.iep` (24 MP, 10 layers) | < 3 s | **60 s** |
+| Save `.iep` (24 MP, 10 layers) | < 3 s | 2.5 s |
 | Memory: 24 MP, 20 layers, 100 history steps | < 4 GB | 3.7 GB |
 | Memory: no document | < 250 MB | 205 MB |
 
@@ -124,10 +124,10 @@ laptop with AMD graphics. Results are recorded in the release checklist.
 *As built (M5 slice 3):* `pnpm bench` measures all of these in the packaged app (`pnpm pack:dir` first), one
 after another, and fails if one is over its limit in `bench/budgets.ts`. `pnpm bench memory` runs one file of
 `bench/`. The numbers go to `bench-results/<system>.json`. With software drawing (SwiftShader), what needs a real
-GPU is recorded but does not count. So far it has only run on Linux, and not in CI. One limit is not met yet,
-saving; the next part of the slice is about it (docs/10).
+GPU is recorded but does not count. So far it has only run on Linux, and not in CI.
 
-The laptop: i7-1185G7 (4 cores), Intel Iris Xe, 32 GB, Ubuntu 26.04, a canvas of 1920×878 pixels, on battery.
+The laptop: i7-1185G7 (4 cores), Intel Iris Xe, 32 GB, Ubuntu 26.04, a canvas of 1920×878 pixels, on battery;
+saving was measured later, on mains power.
 
 What the numbers mean:
 - **Opening** ends when the picture can be read back from the canvas.
@@ -141,7 +141,9 @@ What the numbers mean:
   it. Two things are named beside it but do not count: the program's files in memory, which the system can drop at
   any time, and the GPU's buffers. macOS only tells how much is resident, with shared pages counted in every process,
   so there the number is recorded but not compared with the limit.
-- **Saving** ends when the file is on the disk under its name.
+- **Saving** ends when the file is on the disk under its name. The benchmark's file has 785 MB and goes to the folder
+  for temporary files, which is in memory on the laptop. On its SSD it took 2.5 to 2.6 s, and 4.2 s once when the
+  SSD was writing slowly (340 MB/s).
 
 E2E also records `brush-latency` (pointer → frame) and `adjust-latency` (adjustment change → frame) as test
 annotations on every OS. It asserts only that frames were measured, since CI uses SwiftShader.

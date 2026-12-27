@@ -1,4 +1,4 @@
-import type { IpcMainInvokeEvent } from 'electron';
+import type { IpcMainInvokeEvent, MessagePortMain } from 'electron';
 import { z } from 'zod';
 import { ipcContract, type Channel, type IpcResult, type ResponseOf } from '@shared/ipc-contract';
 import type { IpcError } from '@shared/schemas';
@@ -43,15 +43,47 @@ export function registerIpc(
     ipc.handle(channel, async (event, raw): Promise<IpcResult<unknown>> => {
       if (!isTrustedSender(event))
         return { ok: false, error: { code: 'FORBIDDEN', message: 'Untrusted sender.' } };
-      try {
-        const req = (request as z.ZodType).parse(raw);
-        const data = await handler(req as never, event);
-        return { ok: true, data: (response as z.ZodType).parse(data) };
-      } catch (err) {
-        const error = toIpcError(err);
-        if (error.code === 'INTERNAL' || error.code === 'VALIDATION_FAILED') onError(channel, err);
-        return { ok: false, error };
-      }
+      return answer(
+        channel,
+        async () => {
+          const req = (request as z.ZodType).parse(raw);
+          return (response as z.ZodType).parse(await handler(req as never, event));
+        },
+        onError,
+      );
     });
+  }
+}
+
+/**
+ * Answers every message on a port like a request: validated, and in the same envelope. Main hands the other end of the
+ * port only to the window whose request it has checked.
+ */
+export function servePort<T>(
+  name: string,
+  port: Pick<MessagePortMain, 'on' | 'start' | 'postMessage'>,
+  message: z.ZodType<T>,
+  handler: (message: T) => Promise<void>,
+  onError: (name: string, err: unknown) => void = () => undefined,
+): void {
+  port.on('message', ({ data }) => {
+    void answer(name, async () => handler(message.parse(data)), onError).then((result) =>
+      port.postMessage(result),
+    );
+  });
+  port.start();
+}
+
+async function answer<T>(
+  name: string,
+  work: () => Promise<T>,
+  onError: (name: string, err: unknown) => void,
+): Promise<IpcResult<T>> {
+  try {
+    return { ok: true, data: await work() };
+  } catch (err) {
+    const error = toIpcError(err);
+    if (error.code === 'INTERNAL' || error.code === 'VALIDATION_FAILED') onError(name, err);
+    return { ok: false, error };
   }
 }

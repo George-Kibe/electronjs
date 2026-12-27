@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { writeAtomic } from '../services/atomic-write';
 import { FileRefRegistry } from '../services/file-refs';
+import { PendingWrites } from '../services/pending-writes';
 import { RecentFiles } from '../services/recent-files';
 import { RecoveryStore } from '../services/recovery';
 import { SettingsStore } from '../services/settings-store';
@@ -36,6 +37,8 @@ function setup(over: Partial<HandlerDeps> = {}, launchPaths: string[] = []) {
     window: () => null,
     codec,
     writeAtomic,
+    writes: new PendingWrites(100),
+    openWritePort: vi.fn(),
     appInfo: {
       productName: 'ImageEditor',
       version: '0.1.0',
@@ -86,8 +89,21 @@ function setup(over: Partial<HandlerDeps> = {}, launchPaths: string[] = []) {
     openBatchWindow: vi.fn(),
     ...over,
   };
-  return { refs, codec, dialog, deps, handlers: createHandlers(deps), event: { sender: { id: 1 } } as never };
+  return {
+    refs,
+    codec,
+    dialog,
+    deps,
+    handlers: createHandlers(deps),
+    event: { sender: { id: 1, on: vi.fn() } } as never,
+  };
 }
+
+/** Hands pieces to the write that began last, as they come over its port. */
+const send = (deps: HandlerDeps, ...texts: Array<string | Uint8Array>) =>
+  vi.mocked(deps.openWritePort).mock.lastCall![2]({
+    pieces: texts.map((t) => (typeof t === 'string' ? new TextEncoder().encode(t) : t)),
+  });
 
 describe('IPC handlers', () => {
   it('records recent files by ref and reopens them by id, dropping files that are gone', async () => {
@@ -114,9 +130,17 @@ describe('IPC handlers', () => {
   });
 
   it('stores recovery snapshots by UUID only, and reports missing ones', async () => {
-    const { handlers, event } = setup();
+    const { handlers, deps, event } = setup();
     const id = crypto.randomUUID();
-    await handlers['recovery.write']({ id, name: 'Doc', project: new Uint8Array([7]) }, event);
+    // Nothing is offered before its project is there.
+    await expect(handlers['recovery.write']({ id, name: 'Doc' }, event)).rejects.toMatchObject({
+      code: 'WRITE_FAILED',
+    });
+    const write = await handlers['write.begin']({ recovery: id }, event);
+    await send(deps, new Uint8Array([7]));
+    await handlers['write.end'](write, event);
+    expect(await handlers['recovery.list'](undefined, event)).toEqual([]);
+    await handlers['recovery.write']({ id, name: 'Doc' }, event);
     expect((await handlers['recovery.list'](undefined, event)).map((i) => i.name)).toEqual(['Doc']);
     expect(await handlers['recovery.read']({ id }, event)).toEqual(new Uint8Array([7]));
     await handlers['recovery.discard']({ id }, event);
@@ -300,6 +324,52 @@ describe('IPC handlers', () => {
         message: expect.stringMatching(/disk is full/),
       },
     );
+  });
+
+  it('writes projects in pieces, only to refs the user chose, and says why it could not', async () => {
+    const { handlers, deps, refs, event } = setup();
+    for (const ref of [refs.register(image), { id: crypto.randomUUID() }])
+      await expect(handlers['write.begin']({ ref }, event)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(deps.openWritePort).not.toHaveBeenCalled();
+    const target = join(dir, 'pieces.iep');
+    writeFileSync(target, 'before');
+    const ref = refs.register(target);
+    const { id } = await handlers['write.begin']({ ref }, event);
+    // The port goes to the window that asked, under the id it is told.
+    expect(deps.openWritePort).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: 1 }),
+      id,
+      expect.any(Function),
+    );
+    await send(deps, 'in ', 'two ');
+    await send(deps, 'goes');
+    expect(readFileSync(target, 'utf8')).toBe('before');
+    await handlers['write.end']({ id }, event);
+    expect(readFileSync(target, 'utf8')).toBe('in two goes');
+
+    // Over, never begun, cancelled, too large, or a folder that is gone: the file stays as it is.
+    const notFound = { code: 'NOT_FOUND', message: expect.stringMatching(/Your document is unchanged/) };
+    await expect(send(deps, 'late')).rejects.toMatchObject(notFound);
+    for (const over of [id, crypto.randomUUID()])
+      await expect(handlers['write.end']({ id: over }, event)).rejects.toMatchObject(notFound);
+    const cancelled = await handlers['write.begin']({ ref }, event);
+    await handlers['write.cancel'](cancelled, event);
+    await expect(send(deps, 'late')).rejects.toMatchObject(notFound);
+    await expect(handlers['write.end'](cancelled, event)).rejects.toMatchObject(notFound);
+    await handlers['write.begin']({ ref }, event);
+    await expect(send(deps, new Uint8Array(101))).rejects.toMatchObject({
+      code: 'TOO_LARGE',
+      message: expect.stringMatching(/larger than 2 GB/),
+    });
+    expect(readFileSync(target, 'utf8')).toBe('in two goes');
+    const folder = join(dir, 'gone');
+    mkdirSync(folder);
+    const nowhere = refs.registerSaveTarget(join(folder, 'x.iep'));
+    rmSync(folder, { recursive: true });
+    await expect(handlers['write.begin']({ ref: nowhere }, event)).rejects.toMatchObject({
+      code: 'WRITE_FAILED',
+      message: expect.stringMatching(/Your document is unchanged/),
+    });
   });
 
   it('reads the bytes of chosen files only', async () => {

@@ -1,14 +1,25 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  MessageChannelMain,
+  nativeTheme,
+  net,
+  protocol,
+  session,
+} from 'electron';
 import { writeFileSync } from 'node:fs';
 import { homedir, hostname, totalmem, userInfo } from 'node:os';
 import { join } from 'node:path';
-import type { MovedDocument } from '@shared/ipc-contract';
+import { FilePieces, MAX_FILE_BYTES, type MovedDocument } from '@shared/ipc-contract';
 import { effectiveKeymap } from '@shared/keymap';
 import type { Settings } from '@shared/settings';
 import { APP_HOST, APP_ORIGIN, APP_SCHEME, PRODUCT_NAME } from '@shared/constants';
 import { CloseGuard } from './close-guard';
 import { createHandlers } from './ipc/handlers';
-import { registerIpc } from './ipc/router';
+import { registerIpc, servePort } from './ipc/router';
 import { menuTemplate } from './menu';
 import { offerReload } from './renderer-gone';
 import { serveAppRequest } from './security/app-protocol';
@@ -22,6 +33,7 @@ import { releaseFeedResolver } from './services/release-feed';
 import { FileRefRegistry } from './services/file-refs';
 import { launchPaths } from './services/launch-args';
 import { logger } from './services/logger';
+import { PendingWrites } from './services/pending-writes';
 import { RecentFiles } from './services/recent-files';
 import { RecoveryStore } from './services/recovery';
 import { fileFetch, ModelStore } from './services/models';
@@ -325,6 +337,7 @@ if (!app.requestSingleInstanceLock()) {
       void win.loadURL(isDev ? `${devServerUrl!}?window=batch` : `${APP_ORIGIN}/index.html?window=batch`);
     };
 
+    const onIpcError = (channel: string, err: unknown) => logger.error(`IPC ${channel} failed`, err);
     registerIpc(
       ipcMain,
       createHandlers({
@@ -333,6 +346,12 @@ if (!app.requestSingleInstanceLock()) {
         window: (sender) => BrowserWindow.fromWebContents(sender),
         codec,
         writeAtomic,
+        writes: new PendingWrites(MAX_FILE_BYTES),
+        openWritePort: (target, id, onPieces) => {
+          const { port1, port2 } = new MessageChannelMain();
+          servePort('write.port', port1, FilePieces, onPieces, onIpcError);
+          target.postMessage('write.port', { requestId: id }, [port2]);
+        },
         defaultDir: app.getPath('pictures'),
         setDocumentEdited: (edited, sender) => {
           const win = BrowserWindow.fromWebContents(sender);
@@ -373,7 +392,7 @@ if (!app.requestSingleInstanceLock()) {
         openBatchWindow,
       }),
       makeSenderCheck(() => (isDev ? devServerUrl! : APP_ORIGIN)),
-      (channel, err) => logger.error(`IPC ${channel} failed`, err),
+      onIpcError,
     );
 
     buildMenu();

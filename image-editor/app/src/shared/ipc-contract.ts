@@ -7,6 +7,7 @@ import {
   type BatchProgress,
   type BatchSegmentRequest,
 } from './batch';
+import { MAX_PIECES } from './constants';
 import { ModelId, ModelStatus } from './models';
 import { ExportFormat } from './export-options';
 import type { MenuCommandId } from './menu';
@@ -21,6 +22,17 @@ const Bytes = z.custom<Uint8Array>(
   (b) => b instanceof Uint8Array && b.byteLength <= MAX_FILE_BYTES,
   'Expected file bytes',
 );
+
+/** At most this much of a file in one message. */
+const MAX_PIECES_BYTES = 64 * 1024 ** 2;
+/** What a window sends over the port of a write (`write.begin`): the next pieces of the file. The answer is an `IpcResult`. */
+export const FilePieces = z.object({
+  pieces: z
+    .array(Bytes)
+    .max(MAX_PIECES)
+    .refine((pieces) => pieces.reduce((n, b) => n + b.byteLength, 0) <= MAX_PIECES_BYTES, 'Too much at once'),
+});
+export type FilePieces = z.infer<typeof FilePieces>;
 
 const RefId = FileRef.pick({ id: true });
 
@@ -39,6 +51,7 @@ export const RecentItem = z.object({
 export type RecentItem = z.infer<typeof RecentItem>;
 
 const RecoveryId = z.object({ id: z.uuid() });
+const WriteId = z.object({ id: z.uuid() });
 
 /** A document moving to another window (FR-DOC-03): its identity, file and save state. */
 export const MovedDocument = z.object({
@@ -90,6 +103,18 @@ export const ipcContract = {
   /** Temp file + fsync + rename (NFR-REL-01). Only refs from a save dialog or an opened project. */
   'file.writeAtomic': { request: z.object({ ref: RefId, data: Bytes }), response: z.void() },
   /**
+   * The same in pieces, for projects: `begin` with a writable ref or the id of a recovery snapshot. The pieces go over the
+   * MessagePort delivered via the 'write.port' event (`FilePieces`, in order, each answered). Then `end` puts the file in
+   * its place, or `cancel` leaves everything as it was. Only the window that began a write can go on with it; if the
+   * window goes, so does the write.
+   */
+  'write.begin': {
+    request: z.union([z.object({ ref: RefId }), z.object({ recovery: z.uuid() })]),
+    response: WriteId,
+  },
+  'write.end': { request: WriteId, response: z.void() },
+  'write.cancel': { request: WriteId, response: z.void() },
+  /**
    * Starts decoding a TIFF or CMYK JPEG (ADR-0013: the renderer decodes the other formats); the pixel stream
    * arrives on a MessagePort delivered via the 'codec.port' event.
    */
@@ -106,12 +131,14 @@ export const ipcContract = {
   'recent.open': { request: RecentId, response: FileRef },
   'recent.remove': { request: RecentId, response: z.void() },
   'recent.clear': { request: z.void(), response: z.void() },
-  /** Autosave recovery (FR-DOC-10): a project snapshot of a document with unsaved changes. */
+  /**
+   * Autosave recovery (FR-DOC-10): the snapshot of a document with unsaved changes is written (`write.begin` with its
+   * id) and may be offered from now on.
+   */
   'recovery.write': {
     request: z.object({
       id: z.uuid(),
       name: z.string().max(255),
-      project: Bytes,
       thumbnail: Thumbnail.optional(),
     }),
     response: z.void(),
@@ -217,6 +244,11 @@ export interface ImageEditorApi {
   file: {
     readBytes(ref: Pick<FileRef, 'id'>, head?: number): Promise<Uint8Array>;
     writeAtomic(ref: Pick<FileRef, 'id'>, data: Uint8Array): Promise<void>;
+  };
+  write: {
+    begin(to: RequestOf<'write.begin'>): Promise<ResponseOf<'write.begin'>>;
+    end(id: string): Promise<void>;
+    cancel(id: string): Promise<void>;
   };
   codec: {
     decode(ref: Pick<FileRef, 'id'>): Promise<ResponseOf<'codec.decode'>>;

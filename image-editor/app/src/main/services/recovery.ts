@@ -1,5 +1,5 @@
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { readFile, unlink } from 'node:fs/promises';
+import { mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { access, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { isPng } from './recent-files';
@@ -19,6 +19,9 @@ type Meta = z.infer<typeof Meta>;
 
 export type RecoveryItem = Meta & { thumbnail: Uint8Array | null };
 
+/** The files of this folder, whole or as `writeAtomic`'s temporary ones. */
+const OURS = /^\.?([0-9a-f-]{36})\.(?:iep|json|png)(\.[0-9a-f]{12}\.tmp)?$/;
+
 export type RecoveryDeps = {
   dir: string;
   writeAtomic(path: string, data: Uint8Array): Promise<void>;
@@ -27,21 +30,38 @@ export type RecoveryDeps = {
 export class RecoveryStore {
   constructor(private readonly deps: RecoveryDeps) {
     mkdirSync(deps.dir, { recursive: true });
+    this.tidy();
+  }
+
+  /**
+   * Removes what a crash left unfinished, which can be gigabytes: temporary files, and snapshots without metadata, which
+   * are never offered. Nobody else writes here, as the app runs only once.
+   */
+  private tidy(): void {
+    const files = readdirSync(this.deps.dir);
+    for (const file of files) {
+      const [, id, temporary] = OURS.exec(file) ?? [];
+      if (!id || (!temporary && files.includes(`${id}.json`))) continue;
+      try {
+        unlinkSync(join(this.deps.dir, file));
+      } catch {
+        // tried again next time
+      }
+    }
   }
 
   private path(id: string, ext: 'iep' | 'json' | 'png'): string {
     return join(this.deps.dir, `${Id.parse(id)}.${ext}`);
   }
 
-  /** Writes the project first and the metadata last, so a listed entry always has its project. */
-  async write(
-    id: string,
-    name: string,
-    project: Uint8Array,
-    thumbnail?: Uint8Array,
-    now = Date.now(),
-  ): Promise<void> {
-    await this.deps.writeAtomic(this.path(id, 'iep'), project);
+  /** Where the project of a snapshot is written (piece by piece, by PendingWrites). */
+  projectPath(id: string): string {
+    return this.path(id, 'iep');
+  }
+
+  /** Lists the snapshot whose project has just been written. The metadata comes last, so a listed one always has both. */
+  async write(id: string, name: string, thumbnail?: Uint8Array, now = Date.now()): Promise<void> {
+    await access(this.path(id, 'iep'));
     if (thumbnail && isPng(thumbnail)) await this.deps.writeAtomic(this.path(id, 'png'), thumbnail);
     const meta: Meta = { id, name, savedAt: now };
     await this.deps.writeAtomic(this.path(id, 'json'), new TextEncoder().encode(JSON.stringify(meta)));
@@ -55,6 +75,7 @@ export class RecoveryStore {
       try {
         const meta = Meta.parse(JSON.parse(readFileSync(join(this.deps.dir, file), 'utf8')));
         if (`${meta.id}.json` !== file) continue;
+        await access(this.path(meta.id, 'iep'));
         const thumbnail = await readFile(this.path(meta.id, 'png')).then(
           (b) => new Uint8Array(b),
           () => null,

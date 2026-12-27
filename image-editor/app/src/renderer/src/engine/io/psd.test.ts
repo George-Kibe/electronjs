@@ -221,9 +221,11 @@ describe('PSD import (FR-DOC-07, docs/09 §3)', () => {
     expect(byName(other.layers, 'Box').type).toBe('text');
   });
 
-  it('survives a save and reopen as .iep: every value it produced is in range', () => {
+  it('survives a save and reopen as .iep: every value it produced is in range', async () => {
     const live = fromSnapshot(doc);
-    const back = readIep(writeIep(toSnapshot(live), { appVersion: '0.1.0' }), { maxTileBytes: 1e9 });
+    const pieces: Uint8Array[] = [];
+    await writeIep(toSnapshot(live), { appVersion: '0.1.0', write: (piece) => void pieces.push(piece) });
+    const back = readIep(new Uint8Array(Buffer.concat(pieces)), { maxTileBytes: 1e9 });
     expect(back.readOnlyReason).toBeNull();
     expect(back.doc.layers.map((l) => l.name)).toEqual(doc.layers.map((l) => l.name));
   });

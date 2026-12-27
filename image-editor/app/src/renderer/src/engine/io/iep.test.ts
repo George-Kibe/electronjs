@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync, strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   createAdjustmentLayer,
   createShapeLayer,
@@ -18,10 +18,25 @@ import { ellipseMask, Mask, rectMask } from '../doc/selection';
 import { createTile, TILE_BYTES, TileGrid } from '../tiles/tile';
 import { DEFAULT_TEXT_STYLE, textModel } from '../text/text';
 import { DEFAULT_SHAPE_STYLE, shapeModel } from '../shape/shape';
-import { encodeTiles, IepError, readIep, writeIep } from './iep';
+import { IepError, packTiles, readIep, tilesHeader, writeIep } from './iep';
 import { fromSnapshot, toSnapshot } from './snapshot';
 
 const BUDGET = { maxTileBytes: 512 * 1024 * 1024 };
+
+/** The project file of a document, all its pieces together. */
+async function fileOf(doc: Document): Promise<Uint8Array> {
+  const pieces: Uint8Array[] = [];
+  await writeIep(toSnapshot(doc), { appVersion: '0.1.0', write: (piece) => void pieces.push(piece) });
+  return joined(pieces);
+}
+
+function joined(pieces: readonly Uint8Array[]): Uint8Array {
+  return new Uint8Array(Buffer.concat(pieces));
+}
+
+/** A `tiles.bin`, to put into a zip made by hand. */
+const encodeTiles = (tiles: Array<[string, Uint8Array]>, channels: 1 | 4 = 4) =>
+  joined([tilesHeader(tiles.length, channels), packTiles(tiles, channels).bytes]);
 
 function sampleDoc(): Document {
   const bg = createRasterLayer('Background', TileGrid.filled(300, 200, [255, 255, 255, 255]));
@@ -51,9 +66,8 @@ function sampleDoc(): Document {
   return doc;
 }
 
-function roundTrip(doc: Document): { doc: Document; readOnlyReason: string | null } {
-  const bytes = writeIep(toSnapshot(doc), { appVersion: '0.1.0' });
-  const read = readIep(bytes, BUDGET);
+async function roundTrip(doc: Document): Promise<{ doc: Document; readOnlyReason: string | null }> {
+  const read = readIep(await fileOf(doc), BUDGET);
   return { doc: fromSnapshot(read.doc), readOnlyReason: read.readOnlyReason };
 }
 
@@ -90,9 +104,9 @@ const sameBytes = (a: ArrayLike<number>, b: ArrayLike<number>) =>
   a.length === b.length && Buffer.compare(Buffer.from(a as Uint8Array), Buffer.from(b as Uint8Array)) === 0;
 
 describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
-  it('round-trips pixels, layer properties and document metadata exactly', () => {
+  it('round-trips pixels, layer properties and document metadata exactly', async () => {
     const original = sampleDoc();
-    const { doc, readOnlyReason } = roundTrip(original);
+    const { doc, readOnlyReason } = await roundTrip(original);
     expect(readOnlyReason).toBeNull();
     expect(doc.width).toBe(300);
     expect(doc.height).toBe(200);
@@ -117,27 +131,107 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
     }
   });
 
-  it('writes the mimetype first and uncompressed so the type can be sniffed', () => {
-    const bytes = writeIep(toSnapshot(sampleDoc()), { appVersion: '0.1.0' });
+  it('writes the mimetype first and uncompressed so the type can be sniffed', async () => {
+    const bytes = await fileOf(sampleDoc());
     // Local file header: signature, …, name length at 26, name at 30, then the stored data.
     expect(strFromU8(bytes.subarray(30, 38))).toBe('mimetype');
     expect(bytes[8]).toBe(0); // compression method 0 = stored
     expect(strFromU8(bytes.subarray(38, 38 + 33))).toBe('application/x-imageeditor-project');
   });
 
-  it('stores uniform tiles compactly (a white background costs bytes, not 256 KB per tile)', () => {
+  describe('in pieces, compressed by several workers at once (docs/02 §7.2)', () => {
+    /** Layers of `counts` tiles each. All of them are one and the same tile, so that they cost nothing. */
+    const manyTiles = (...counts: number[]) => {
+      const doc = toSnapshot(new Document(20_000, 20_000, [createRasterLayer('Layer', new TileGrid())]));
+      const tile = new Uint8Array(TILE_BYTES).map((_, i) => (i * 7919) % 251);
+      const layers = counts.map((count, n) => ({
+        ...doc.layers[0]!,
+        id: crypto.randomUUID(),
+        name: `Layer ${n}`,
+        tiles: Array.from({ length: count }, (_, i): [string, Uint8Array] => [
+          `${i % 70},${Math.floor(i / 70)}`,
+          tile,
+        ]),
+      }));
+      return { ...doc, layers } as typeof doc;
+    };
+
+    it('is the same file whichever batch is ready first, and no more than 32 batches are ahead', async () => {
+      vi.setSystemTime(new Date(2026, 11, 27, 12)); // zip files hold the time
+      onTestFinished(() => void vi.useRealTimers());
+      const doc = manyTiles(100, 400, 0, 5, 400, 400);
+      // Only the first tile of each batch, which is enough to see the order.
+      const pack = (tiles: Parameters<typeof packTiles>[0], channels: 1 | 4) =>
+        packTiles(tiles.slice(0, 1), channels);
+      const inTurn: Uint8Array[] = [];
+      await writeIep(doc, { appVersion: '1', pack, write: (piece) => void inTurn.push(piece) });
+
+      const waiting: Array<() => void> = [];
+      const pieces: Uint8Array[] = [];
+      let over = false;
+      const done = writeIep(doc, {
+        appVersion: '1',
+        pack: (tiles, channels) =>
+          new Promise((resolve) => waiting.push(() => resolve(pack(tiles, channels)))),
+        write: async (piece) => void pieces.push(piece),
+      }).finally(() => (over = true));
+      const pause = () => new Promise((resolve) => setTimeout(resolve));
+      await pause();
+      expect(waiting).toHaveLength(7 + 32); // batches of 16 tiles: the first layer's, and those ahead
+      while (!over) {
+        waiting.pop()?.(); // the last one first
+        await pause();
+      }
+      await done;
+      expect(sameBytes(joined(pieces), joined(inTurn))).toBe(true);
+    });
+
+    it('ends with the preview, and does without one that fails', async () => {
+      const doc = toSnapshot(sampleDoc());
+      const write = async (preview?: Promise<Uint8Array | null>) => {
+        const pieces: Uint8Array[] = [];
+        await writeIep(doc, { appVersion: '1', write: (piece) => void pieces.push(piece), preview });
+        return Object.entries(unzipSync(joined(pieces)));
+      };
+      const png = new Uint8Array([1, 2, 3]);
+      expect((await write(Promise.resolve(png))).at(-1)).toEqual(['preview.png', png]);
+      for (const none of [undefined, Promise.resolve(null), Promise.reject(new Error('no canvas'))])
+        expect((await write(none)).at(-1)![0]).toBe('manifest.json');
+    });
+
+    it('stops where a piece cannot be written or a batch fails', async () => {
+      const doc = manyTiles(100);
+      let writes = 0;
+      const full = () => {
+        if (++writes === 4) throw new Error('disk full');
+      };
+      await expect(writeIep(doc, { appVersion: '1', write: full })).rejects.toThrow('disk full');
+      expect(writes).toBe(4);
+      const pack = async (tiles: Parameters<typeof packTiles>[0], channels: 1 | 4) => {
+        if (tiles[0]![0] === '48,0') throw new Error('worker gone');
+        return packTiles(tiles.slice(0, 1), channels);
+      };
+      const pieces: Uint8Array[] = [];
+      await expect(
+        writeIep(doc, { appVersion: '1', pack, write: (piece) => void pieces.push(piece) }),
+      ).rejects.toThrow('worker gone');
+      expect(pieces).toHaveLength(1); // the mimetype
+    });
+  });
+
+  it('stores uniform tiles compactly (a white background costs bytes, not 256 KB per tile)', async () => {
     const doc = new Document(
       2560,
       2560,
       createRasterLayer('Background', TileGrid.filled(2560, 2560, [255, 255, 255, 255])),
     );
-    const bytes = writeIep(toSnapshot(doc), { appVersion: '0.1.0' });
+    const bytes = await fileOf(doc);
     expect(bytes.byteLength).toBeLessThan(10_000);
     const back = fromSnapshot(readIep(bytes, BUDGET).doc);
     expect(back.raster(back.layers[0]!.id).tiles.pixel(2559, 2559)).toEqual([255, 255, 255, 255]);
   });
 
-  it('round-trips nested groups with their pass-through, collapsed and blend settings', () => {
+  it('round-trips nested groups with their pass-through, collapsed and blend settings', async () => {
     const inner = createRasterLayer('Inner', TileGrid.filled(300, 200, [0, 0, 255, 255]), {
       blendMode: 'screen',
     });
@@ -148,7 +242,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       outer,
     ]);
     d.activeLayerId = inner.id;
-    const back = fromSnapshot(readIep(writeIep(toSnapshot(d), { appVersion: '0.1.0' }), BUDGET).doc);
+    const back = fromSnapshot(readIep(await fileOf(d), BUDGET).doc);
     expect(back.activeLayerId).toBe(inner.id);
     const o = back.layer(outer.id);
     const s = back.layer(sub.id);
@@ -159,13 +253,13 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
     expect(back.locate(inner.id).parent?.id).toBe(sub.id);
   });
 
-  it('keeps pixels outside the canvas (moved there, FR-TRF-07) within one canvas of margin', () => {
+  it('keeps pixels outside the canvas (moved there, FR-TRF-07) within one canvas of margin', async () => {
     const tiles = new TileGrid();
     const data = new Uint8ClampedArray(TILE_BYTES).fill(200);
     for (const key of ['-2,-1', '-1,0', '3,1', '0,1'])
       tiles.set(key, createTile(new Uint8ClampedArray(data)));
     const doc = new Document(300, 200, createRasterLayer('Moved', tiles)); // 2×1 tiles → x ∈ [-2, 4), y ∈ [-1, 2)
-    const back = roundTrip(doc).doc.layers[0] as RasterLayer;
+    const back = (await roundTrip(doc)).doc.layers[0] as RasterLayer;
     expect([...back.tiles.keys()].sort()).toEqual(['-1,0', '-2,-1', '0,1', '3,1']);
     expect(back.tiles.get('-2,-1')!.data).toEqual(data);
   });
@@ -182,14 +276,14 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
     );
   });
 
-  it('preserves unknown manifest, document and layer fields on re-save (forward compatibility)', () => {
+  it('preserves unknown manifest, document and layer fields on re-save (forward compatibility)', async () => {
     const bytes = zip(
       manifest({ future: { a: 1 }, document: { width: 256, height: 256, rulers: 'cm' } }, [
         layerEntry({ glow: { size: 3 } }),
       ]),
       { 'layers/0/tiles.bin': oneTile() },
     );
-    const again = writeIep(toSnapshot(fromSnapshot(readIep(bytes, BUDGET).doc)), { appVersion: '0.1.0' });
+    const again = await fileOf(fromSnapshot(readIep(bytes, BUDGET).doc));
     const m = JSON.parse(strFromU8(unzipSync(again)['manifest.json']!));
     expect(m.future).toEqual({ a: 1 });
     expect(m.document.rulers).toBe('cm');
@@ -233,9 +327,9 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       ]);
     };
 
-    it('round-trip their text, position, rendering and mask, editable', () => {
+    it('round-trip their text, position, rendering and mask, editable', async () => {
       const doc = textDoc();
-      const { doc: back, readOnlyReason } = roundTrip(doc);
+      const { doc: back, readOnlyReason } = await roundTrip(doc);
       expect(readOnlyReason).toBeNull();
       const t = back.layers[1]!;
       expect(t.type).toBe('text');
@@ -249,8 +343,8 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       expect(t.mask?.grid.get('0,0')!.data[3]).toBe(128);
     });
 
-    it('store the rendering as the layer’s cache, so the file shows where the fonts are missing', () => {
-      const files = unzipSync(writeIep(toSnapshot(textDoc()), { appVersion: '0.1.0' }));
+    it('store the rendering as the layer’s cache, so the file shows where the fonts are missing', async () => {
+      const files = unzipSync(await fileOf(textDoc()));
       const m = JSON.parse(strFromU8(files['manifest.json']!)) as { layers: Array<Record<string, unknown>> };
       const entry = m.layers[1]!;
       expect(entry['type']).toBe('text');
@@ -259,8 +353,8 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       expect(files[entry['cache'] as string]).toBeDefined();
     });
 
-    it('a transform this version cannot edit opens as pixels, read-only', () => {
-      const files = unzipSync(writeIep(toSnapshot(textDoc()), { appVersion: '0.1.0' }));
+    it('a transform this version cannot edit opens as pixels, read-only', async () => {
+      const files = unzipSync(await fileOf(textDoc()));
       const m = JSON.parse(strFromU8(files['manifest.json']!)) as { layers: Array<Record<string, unknown>> };
       m.layers[1]!['transform'] = [0, -1, 40, 1, 0, 60, 0, 0, 1]; // rotated 90°
       files['manifest.json'] = strToU8(JSON.stringify(m));
@@ -280,8 +374,8 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
           (t.paragraphs[0]!.runs[0]!.text = 'x'.repeat(100_001)),
       ],
       ['a box without its size', (t: { mode: string }) => (t.mode = 'box')],
-    ])('refuses text with %s (files are untrusted)', (_, damage) => {
-      const files = unzipSync(writeIep(toSnapshot(textDoc()), { appVersion: '0.1.0' }));
+    ])('refuses text with %s (files are untrusted)', async (_, damage) => {
+      const files = unzipSync(await fileOf(textDoc()));
       const m = JSON.parse(strFromU8(files['manifest.json']!)) as { layers: Array<Record<string, unknown>> };
       (damage as (t: unknown) => void)(m.layers[1]!['text']);
       files['manifest.json'] = strToU8(JSON.stringify(m));
@@ -308,8 +402,8 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
         createShapeLayer('Star 1', shape, { x: 20, y: 30 }, TileGrid.filled(150, 130, [0, 0, 0, 255])),
       ]);
 
-    it('round-trip their shape, position and rendering, editable', () => {
-      const { doc, readOnlyReason } = roundTrip(shapeDoc());
+    it('round-trip their shape, position and rendering, editable', async () => {
+      const { doc, readOnlyReason } = await roundTrip(shapeDoc());
       expect(readOnlyReason).toBeNull();
       const l = doc.layers[1]!;
       expect(l.type).toBe('shape');
@@ -336,8 +430,8 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       ['an unknown kind', (sh: { kind: string }) => (sh.kind = 'heart')],
     ] as Array<[string, (sh: never) => unknown]>)(
       'refuses a shape with %s (files are untrusted)',
-      (_, damage) => {
-        const files = unzipSync(writeIep(toSnapshot(shapeDoc()), { appVersion: '0.1.0' }));
+      async (_, damage) => {
+        const files = unzipSync(await fileOf(shapeDoc()));
         const m = JSON.parse(strFromU8(files['manifest.json']!)) as {
           layers: Array<Record<string, unknown>>;
         };
@@ -347,8 +441,8 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       },
     );
 
-    it('a rotated shape opens as pixels, read-only', () => {
-      const files = unzipSync(writeIep(toSnapshot(shapeDoc()), { appVersion: '0.1.0' }));
+    it('a rotated shape opens as pixels, read-only', async () => {
+      const files = unzipSync(await fileOf(shapeDoc()));
       const m = JSON.parse(strFromU8(files['manifest.json']!)) as { layers: Array<Record<string, unknown>> };
       m.layers[1]!['transform'] = [0, -1, 20, 1, 0, 30, 0, 0, 1];
       files['manifest.json'] = strToU8(JSON.stringify(m));
@@ -358,7 +452,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
     });
   });
 
-  it('round-trips adjustment layers with their settings, mask, clipping and blend mode (FR-ADJ-01)', () => {
+  it('round-trips adjustment layers with their settings, mask, clipping and blend mode (FR-ADJ-01)', async () => {
     const levels = defaultAdjustment('levels');
     levels.channels.rgb = { inBlack: 12, inWhite: 240, gamma: 1.1, outBlack: 0, outWhite: 255 };
     const mask = new TileGrid();
@@ -373,7 +467,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       }),
       createAdjustmentLayer('Invert', { kind: 'invert' }, { mask: null }),
     ]);
-    const { doc: back, readOnlyReason } = roundTrip(doc);
+    const { doc: back, readOnlyReason } = await roundTrip(doc);
     expect(readOnlyReason).toBeNull();
     const [, a, b] = back.layers;
     expect(a).toMatchObject({
@@ -423,7 +517,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
     });
   });
 
-  it('round-trips layer styles on raster, text and shape layers (FR-LAY-07)', () => {
+  it('round-trips layer styles on raster, text and shape layers (FR-LAY-07)', async () => {
     const styles: LayerStyles = {
       dropShadow: {
         enabled: true,
@@ -466,17 +560,13 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       },
     );
     const plain = createRasterLayer('P', TileGrid.filled(8, 8, [0, 0, 0, 255]));
-    const back = roundTrip(new Document(64, 64, [a, t, sh, plain])).doc.layers as RasterLayer[];
+    const back = (await roundTrip(new Document(64, 64, [a, t, sh, plain]))).doc.layers as RasterLayer[];
     expect(back[0]!.styles).toEqual(styles);
     expect(back[1]!.styles).toEqual({ stroke: styles.stroke });
     expect(back[2]!.styles).toEqual({ outerGlow: { ...styles.outerGlow, enabled: true } });
     expect(back[3]!.styles ?? null).toBeNull();
     const entries = JSON.parse(
-      strFromU8(
-        unzipSync(writeIep(toSnapshot(new Document(64, 64, [plain])), { appVersion: '0.1.0' }))[
-          'manifest.json'
-        ]!,
-      ),
+      strFromU8(unzipSync(await fileOf(new Document(64, 64, [plain])))['manifest.json']!),
     ).layers;
     expect('styles' in entries[0]).toBe(false);
   });
@@ -597,13 +687,13 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       expect(() => readIep(make(), BUDGET)).toThrow(message);
     });
 
-    it('checks the memory budget before inflating any tile', () => {
-      const bytes = writeIep(toSnapshot(sampleDoc()), { appVersion: '0.1.0' });
+    it('checks the memory budget before inflating any tile', async () => {
+      const bytes = await fileOf(sampleDoc());
       expect(() => readIep(bytes, { maxTileBytes: TILE_BYTES })).toThrow(/too large/);
     });
 
-    it('never throws anything but IepError on random corruption (fuzz)', () => {
-      const valid = writeIep(toSnapshot(sampleDoc()), { appVersion: '0.1.0' });
+    it('never throws anything but IepError on random corruption (fuzz)', async () => {
+      const valid = await fileOf(sampleDoc());
       fc.assert(
         fc.property(
           fc.array(fc.tuple(fc.nat(valid.length - 1), fc.integer({ min: 0, max: 255 })), { maxLength: 8 }),
@@ -631,25 +721,25 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       return true;
     };
 
-    it('round-trips a soft-edged selection exactly', () => {
+    it('round-trips a soft-edged selection exactly', async () => {
       const doc = sampleDoc();
       doc.selection = rectMask({ x0: 0, y0: 0, x1: doc.width, y1: 20 }, doc.width, doc.height).combine(
         'add',
         ellipseMask({ x0: 10.5, y0: 15.5, x1: doc.width - 10, y1: doc.height - 5 }, doc.width, doc.height),
       );
-      const back = roundTrip(doc).doc;
+      const back = (await roundTrip(doc)).doc;
       expect(same(back.selection, doc.selection)).toBe(true);
-      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      const files = unzipSync(await fileOf(doc));
       expect(files['selection/tiles.bin']![6]).toBe(1); // one channel
     });
 
-    it('writes nothing for no selection, and drops a stale reference from another version', () => {
+    it('writes nothing for no selection, and drops a stale reference from another version', async () => {
       const doc = sampleDoc();
       doc.meta.extra = { document: { selection: 'selection/tiles.bin' } };
-      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      const files = unzipSync(await fileOf(doc));
       expect(files['selection/tiles.bin']).toBeUndefined();
       expect(JSON.parse(strFromU8(files['manifest.json']!)).document.selection).toBeUndefined();
-      expect(roundTrip(doc).doc.selection).toBeNull();
+      expect((await roundTrip(doc)).doc.selection).toBeNull();
     });
 
     it('a missing or damaged selection only loses the selection', () => {
@@ -684,7 +774,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
     };
     const alpha = (grid: TileGrid, x: number, y: number) => grid.pixel(x, y)[3];
 
-    it('round-trips named channels exactly, one-channel tiles at index paths', () => {
+    it('round-trips named channels exactly, one-channel tiles at index paths', async () => {
       const doc = sampleDoc();
       const soft = ellipseMask({ x0: 10.5, y0: 15.5, x1: 200, y1: 150 }, doc.width, doc.height);
       doc.channels = [
@@ -695,7 +785,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
           rectMask({ x0: 0, y0: 0, x1: doc.width, y1: 40 }, doc.width, doc.height),
         ),
       ];
-      const { doc: back, readOnlyReason } = roundTrip(doc);
+      const { doc: back, readOnlyReason } = await roundTrip(doc);
       expect(readOnlyReason).toBeNull();
       expect(back.channels.map((c) => [c.id, c.name])).toEqual([
         ['C-Alpha 1', 'Alpha 1'],
@@ -710,7 +800,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
         expect(alpha(back.channels[0]!.grid, x, y), `${x},${y}`).toBe(soft.value(x, y));
       expect(alpha(back.channels[1]!.grid, 5, 39)).toBe(255);
       expect(alpha(back.channels[1]!.grid, 5, 41)).toBe(0);
-      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      const files = unzipSync(await fileOf(doc));
       expect(files['channels/1/tiles.bin']![6]).toBe(1); // one channel, named by index
       const manifest = JSON.parse(strFromU8(files['manifest.json']!));
       expect(manifest.document.channels[1]).toEqual({
@@ -720,7 +810,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       });
     });
 
-    it('a channel missing from the file (re-saved by an older version) opens read-only without it', () => {
+    it('a channel missing from the file (re-saved by an older version) opens read-only without it', async () => {
       const good = encodeTiles([['0,0', new Uint8Array(256 * 256).fill(255)]], 1);
       const open = (extra: Record<string, Uint8Array>) =>
         readIep(
@@ -770,7 +860,7 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       // A file without channels stays as it was, and a stale reference is never written back.
       const doc = sampleDoc();
       doc.meta.extra = { document: { channels: [{ id: 'x', name: 'x', tiles: 'channels/0/tiles.bin' }] } };
-      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      const files = unzipSync(await fileOf(doc));
       expect(JSON.parse(strFromU8(files['manifest.json']!)).document.channels).toBeUndefined();
     });
   });
@@ -787,12 +877,12 @@ describe('.iep writer/reader (FR-DOC-04, docs/05 §2)', () => {
       return { doc, id: layer.id };
     };
 
-    it('round-trips the mask exactly, stored as one channel', () => {
+    it('round-trips the mask exactly, stored as one channel', async () => {
       const { doc, id } = masked();
-      const back = roundTrip(doc).doc.raster(id).mask!;
+      const back = (await roundTrip(doc)).doc.raster(id).mask!;
       expect([back.background, back.enabled, back.linked]).toEqual([0, false, false]);
       expect(sameBytes(back.grid.get('0,0')!.data, doc.raster(id).mask!.grid.get('0,0')!.data)).toBe(true);
-      const files = unzipSync(writeIep(toSnapshot(doc), { appVersion: '0.1.0' }));
+      const files = unzipSync(await fileOf(doc));
       const entry = JSON.parse(strFromU8(files['manifest.json']!)).layers.find(
         (l: { id: string }) => l.id === id,
       );

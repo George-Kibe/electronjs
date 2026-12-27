@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { BatchProgress, BatchSegmentRequest } from '@shared/batch';
 import type { ModelStatus } from '@shared/models';
-import { CODEC_PORT_MESSAGE } from '../shared/constants';
+import { PORT_MESSAGE } from '../shared/constants';
 import type { Channel, ImageEditorBridge, IpcResult, RequestOf, ResponseOf } from '../shared/ipc-contract';
 import { isMenuCommand, type MenuCommandId } from '../shared/menu';
 import type { Settings } from '../shared/settings';
@@ -43,6 +43,11 @@ const api: ImageEditorBridge = {
   file: {
     readBytes: (ref, head) => call('file.readBytes', { id: ref.id, head }),
     writeAtomic: (ref, data) => call('file.writeAtomic', { ref: { id: ref.id }, data }),
+  },
+  write: {
+    begin: (to) => call('write.begin', to),
+    end: (id) => call('write.end', { id }),
+    cancel: (id) => call('write.cancel', { id }),
   },
   codec: {
     decode: (ref) => call('codec.decode', { id: ref.id }),
@@ -121,10 +126,7 @@ const api: ImageEditorBridge = {
 contextBridge.exposeInMainWorld('api', api);
 
 // MessagePorts cannot cross contextBridge; hand them to the page with a same-origin postMessage.
-ipcRenderer.on('codec.port', (event, message: { requestId: string }) => {
-  window.postMessage(
-    { type: CODEC_PORT_MESSAGE, requestId: message.requestId },
-    window.location.origin,
-    event.ports,
-  );
-});
+for (const channel of ['codec.port', 'write.port'])
+  ipcRenderer.on(channel, (event, { requestId }: { requestId: string }) => {
+    window.postMessage({ type: PORT_MESSAGE, requestId }, window.location.origin, event.ports);
+  });

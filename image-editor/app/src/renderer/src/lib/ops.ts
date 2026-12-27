@@ -1,8 +1,10 @@
+import type { PackedTiles } from '../engine/io/iep';
 import { filterReach } from '../engine/ops/filters';
 import { runSegment } from './ai';
 import type { LayerTiles, OpsJob } from '../engine/ops/jobs';
+import { freeBuffers } from '../engine/tiles/free';
 import { parseTileKey, TILE_SIZE, tileKeysInRect, type TileKey } from '../engine/tiles/tile';
-import type { OpsResponse } from '../workers/ops.worker';
+import type { OpsRequest, OpsResponse, PackedBatch, PackRequest } from '../workers/ops.worker';
 
 /**
  * Client for the ops workers of this window, each started on first use. The first runs every kind of job; those
@@ -14,7 +16,7 @@ const POOL_SIZE = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) -
 let seq = 0;
 const pending = new Map<
   number,
-  { worker: Worker; resolve(v: LayerTiles[]): void; reject(e: Error): void; onProgress?(p: number): void }
+  { worker: Worker; resolve(v: unknown): void; reject(e: Error): void; onProgress?(p: number): void }
 >();
 
 function ops(i = 0): Worker {
@@ -61,10 +63,19 @@ function post(
   onProgress?: (p: number) => void,
   transfer: Transferable[] = [],
 ): Promise<LayerTiles[]> {
+  return request(worker, { job }, transfer, onProgress);
+}
+
+function request<T>(
+  worker: Worker,
+  what: { job: OpsJob } | { pack: PackRequest },
+  transfer: Transferable[],
+  onProgress?: (p: number) => void,
+): Promise<T> {
   const id = ++seq;
-  return new Promise((resolve, reject) => {
-    pending.set(id, { worker, resolve, reject, onProgress });
-    worker.postMessage({ id, job }, transfer);
+  return new Promise<T>((resolve, reject) => {
+    pending.set(id, { worker, resolve: resolve as (v: unknown) => void, reject, onProgress });
+    worker.postMessage({ id, ...what } satisfies OpsRequest, transfer);
   });
 }
 
@@ -72,8 +83,12 @@ function post(
  * The tiles copied into one buffer, as views on it: one memcpy and a transfer instead of cloning many small
  * arrays (the live tiles themselves must never be transferred away).
  */
-function packed(tiles: LayerTiles['tiles']): { tiles: LayerTiles['tiles']; buffer: ArrayBuffer } {
-  const buffer = new ArrayBuffer(tiles.reduce((n, [, t]) => n + t.byteLength, 0));
+function packed(
+  tiles: LayerTiles['tiles'],
+  into?: ArrayBuffer,
+): { tiles: LayerTiles['tiles']; buffer: ArrayBuffer } {
+  const bytes = tiles.reduce((n, [, t]) => n + t.byteLength, 0);
+  const buffer = into && into.byteLength >= bytes ? into : new ArrayBuffer(bytes);
   let at = 0;
   const out = tiles.map(([k, t]): [TileKey, Uint8Array] => {
     const view = new Uint8Array(buffer, at, t.byteLength);
@@ -82,6 +97,43 @@ function packed(tiles: LayerTiles['tiles']): { tiles: LayerTiles['tiles']; buffe
     return [k, view];
   });
   return { tiles: out, buffer };
+}
+
+/** Batches of tiles that wait to be compressed, and how many each worker has. */
+const waiting: Array<PackRequest & { resolve(v: PackedTiles): void; reject(e: Error): void }> = [];
+const packing = new Array<number>(POOL_SIZE).fill(0);
+/** Buffers that came back from the workers, for the next batches. */
+const spare: ArrayBuffer[] = [];
+
+/**
+ * Compresses tiles for a project file in all the workers. A worker gets the next batch while it is busy with one, and no
+ * more: then it is never idle, other jobs soon get their turn, and few pixels are copied ahead of time.
+ */
+export function packTiles(tiles: PackRequest['tiles'], channels: 1 | 4): Promise<PackedTiles> {
+  return new Promise((resolve, reject) => {
+    waiting.push({ tiles, channels, resolve, reject });
+    packNext();
+  });
+}
+
+function packNext(): void {
+  while (waiting.length > 0) {
+    const worker = packing.indexOf(Math.min(...packing));
+    if (packing[worker]! >= 2) return;
+    const { tiles, channels, resolve, reject } = waiting.shift()!;
+    const copy = packed(tiles, spare.pop());
+    packing[worker]!++;
+    request<PackedBatch>(ops(worker), { pack: { tiles: copy.tiles, channels } }, [copy.buffer])
+      .then(({ bytes, crc, used }) => {
+        spare.push(used);
+        resolve({ bytes, crc });
+      }, reject)
+      .finally(() => {
+        packing[worker]!--;
+        packNext();
+      });
+  }
+  if (packing.every((batches) => batches === 0)) freeBuffers(spare.splice(0));
 }
 
 /** Starts the workers ahead of use (module load and start-up take a while), when the page is idle. */

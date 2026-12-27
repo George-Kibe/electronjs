@@ -2,16 +2,17 @@
 import type { EncodeReply, RendererToCodec } from '@shared/codec-protocol';
 import { CODEC_CHUNK_BYTES } from '@shared/constants';
 import type { ExportOptions } from '@shared/export-options';
-import { flatten, flattenPreview } from '../engine/doc/flatten';
+import { flatten } from '../engine/doc/flatten';
+import { drawPreview, type PreviewSample } from '../engine/doc/preview';
 import { clipToSelection, type SelectionClip } from '../engine/doc/selection';
-import { IepError, readIep, writeIep } from '../engine/io/iep';
+import { IepError, readIep } from '../engine/io/iep';
 import { PsdError, readPsdFile } from '../engine/io/psd';
 import { writePsdFile } from '../engine/io/psd-write';
 import { snapshotLayers, type DocSnapshot, type LayerSnapshot } from '../engine/io/snapshot';
 import { freeBuffers } from '../engine/tiles/free';
 
 /**
- * File worker (docs/02 §2): `.iep` zip read/write, PSD import, flattening for export and previews. Keeps full-canvas
+ * File worker (docs/02 §2): reading `.iep`, PSD import and export, flattening for export, and previews. Keeps full-canvas
  * buffers and untrusted project parsing off the UI thread. Export pixels stream from here straight to the
  * codec host over a MessagePort the page transfers in.
  */
@@ -19,11 +20,10 @@ export type FilesRequest =
   | { op: 'readIep'; bytes: Uint8Array; maxTileBytes: number }
   /** PSD import (FR-DOC-07): parsed here, never on the page (docs/06 §2). */
   | { op: 'readPsd'; bytes: Uint8Array; maxBytes: number }
-  | { op: 'writeIep'; doc: DocSnapshot; appVersion: string }
   /** PSD export (FR-DOC-08). */
   | { op: 'writePsd'; doc: DocSnapshot }
-  /** Recent-files thumbnail (FR-GEN-08): a small PNG of the composite. */
-  | { op: 'thumbnail'; doc: DocSnapshot; maxSide: number }
+  /** The picture of a sample (doc/preview.ts) as PNG, and the same again at most `smaller` pixels wide and high. */
+  | { op: 'pictures'; sample: PreviewSample; smaller: number }
   /** Clipboard copy (FR-DOC-12): the snapshot's composite as PNG, transparency kept; only the selection, if any. */
   | { op: 'encodePng'; doc: DocSnapshot; selection?: SelectionClip | null }
   | {
@@ -45,6 +45,9 @@ export type FilesResponse =
     }
   | { id: number; progress: number };
 
+/** Two PNGs of a document. */
+export type Pictures = { picture: Uint8Array; small: Uint8Array };
+
 declare const self: DedicatedWorkerGlobalScope;
 
 const layersOf = (doc: DocSnapshot) => snapshotLayers(doc.layers);
@@ -59,15 +62,23 @@ function tileBuffers(layers: LayerSnapshot[], out: ArrayBuffer[] = []): ArrayBuf
   return out;
 }
 
-async function previewPng(doc: DocSnapshot, maxSide = 1024): Promise<Uint8Array | undefined> {
-  if (typeof OffscreenCanvas === 'undefined') return undefined;
-  const { width, height, rgba } = flattenPreview(layersOf(doc), doc.width, doc.height, maxSide);
-  const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return undefined;
-  ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
-  const blob = await canvas.convertToBlob({ type: 'image/png' });
-  return new Uint8Array(await blob.arrayBuffer());
+async function pictures(sample: PreviewSample, smaller: number): Promise<Pictures> {
+  const { width, height, rgba } = drawPreview(sample);
+  const whole = new OffscreenCanvas(width, height);
+  whole
+    .getContext('2d')!
+    .putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+  const png = async (canvas: OffscreenCanvas) =>
+    new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  const scale = Math.min(1, smaller / Math.max(width, height));
+  const small = new OffscreenCanvas(
+    Math.max(1, Math.round(width * scale)),
+    Math.max(1, Math.round(height * scale)),
+  );
+  const context = small.getContext('2d')!;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(whole, 0, 0, small.width, small.height);
+  return { picture: await png(whole), small: await png(small) };
 }
 
 async function encodePng(doc: DocSnapshot, selection?: SelectionClip | null): Promise<Uint8Array> {
@@ -140,15 +151,15 @@ self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
     } else if (req.op === 'writePsd') {
       const result = writePsdFile(req.doc);
       reply({ id, ok: true, result }, [result.bytes.buffer as ArrayBuffer]);
-    } else if (req.op === 'writeIep') {
-      const bytes = writeIep(req.doc, { appVersion: req.appVersion, previewPng: await previewPng(req.doc) });
-      reply({ id, ok: true, result: bytes }, [bytes.buffer as ArrayBuffer]);
     } else if (req.op === 'encodePng') {
       const png = await encodePng(req.doc, req.selection);
       reply({ id, ok: true, result: png }, [png.buffer as ArrayBuffer]);
-    } else if (req.op === 'thumbnail') {
-      const png = await previewPng(req.doc, req.maxSide);
-      reply({ id, ok: true, result: png ?? null }, png ? [png.buffer as ArrayBuffer] : []);
+    } else if (req.op === 'pictures') {
+      const result = await pictures(req.sample, req.smaller);
+      reply({ id, ok: true, result }, [
+        result.picture.buffer as ArrayBuffer,
+        result.small.buffer as ArrayBuffer,
+      ]);
     } else if (req.op === 'export') {
       const rgba = flattened(req.doc, req.version, progress);
       progress(0.5);

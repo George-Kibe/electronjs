@@ -18,7 +18,7 @@ image-editor/app/src/
 │   │   ├── tools/ brush/ ops/   # tool state machines, brush engine, adjustments/filters/transforms
 │   │   ├── history/      # undo/redo, memory budget, spill to OPFS
 │   │   └── io/           # import/export orchestration
-│   ├── workers/          # worker entrypoints: decode (images, ADR-0013), cpu-ops (flood fill, histogram), files (ag-psd, fflate), ai (onnxruntime-web), scratch (OPFS)
+│   ├── workers/          # worker entrypoints: decode (images, ADR-0013), ops (flood fill, filters, .iep compression), files (ag-psd, fflate), write (project files to main), ai (onnxruntime-web), scratch (OPFS)
 │   ├── ui/               # React: workspace, panels, options bar, dialogs
 │   └── state/            # Zustand stores bridging engine events → UI
 └── shared/               # IPC contract + zod schemas, format constants, .iep schema, image/ (header readers, BMP, EXIF)

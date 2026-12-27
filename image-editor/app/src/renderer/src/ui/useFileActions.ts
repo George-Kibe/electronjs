@@ -3,15 +3,16 @@ import { PRODUCT_NAME } from '@shared/constants';
 import { defaultOptions, ExportOptions, FORMAT_INFO } from '@shared/export-options';
 import type { FileRef } from '@shared/schemas';
 import type { Editor } from '../engine/editor';
-import type { DocSnapshot } from '../engine/io/snapshot';
+import type { PreviewSource } from '../engine/doc/preview';
 import { freeBuffers } from '../engine/tiles/free';
 import { api, errorMessage, events } from '../lib/api';
 import {
   encodeExport,
   readProject,
   readPsdBytes,
+  projectBytes,
+  saveProject,
   thumbnailPng,
-  writeProject,
   writePsdBytes,
 } from '../lib/files';
 import { installedFaces } from '../lib/fonts';
@@ -105,8 +106,8 @@ export function useFileActions(
   }, [editor]);
 
   /** Adds the file to Open Recent with a thumbnail, in the background (never fails the open or save). */
-  const remember = useCallback((ref: FileRef, doc: DocSnapshot) => {
-    void thumbnailPng(doc)
+  const remember = useCallback((ref: FileRef, source: PreviewSource) => {
+    void thumbnailPng(source)
       .catch(() => null)
       .then((png) => api.recent.add(ref, png ?? undefined))
       .catch(() => undefined);
@@ -116,17 +117,19 @@ export function useFileActions(
     async (ref: FileRef, id: string): Promise<boolean> => {
       const token = latest.current?.saveToken(id);
       const snapshot = latest.current?.getDocSnapshot(id);
-      if (!token || !snapshot) return false;
-      const ok = await run(`Saving ${ref.displayName}…`, async () => {
-        const bytes = await writeProject(snapshot, appVersion.current);
-        await api.file.writeAtomic(ref, bytes);
+      const source = latest.current?.getPreviewSource(id);
+      if (!token || !snapshot || !source) return false;
+      const saved = await run(`Saving ${ref.displayName}…`, async () => {
+        const to = { ref: { id: ref.id } };
+        const thumbnail = await saveProject(snapshot, source, to, appVersion.current);
         latest.current?.markSaved(ref, token);
-        return true;
+        return { thumbnail };
       });
-      if (ok) remember(ref, snapshot);
-      return ok === true;
+      if (!saved) return false;
+      void api.recent.add(ref, saved.thumbnail ?? undefined).catch(() => undefined);
+      return true;
     },
-    [run, remember],
+    [run],
   );
 
   const saveAs = useCallback(
@@ -194,8 +197,8 @@ export function useFileActions(
           freeBuffers(rgba); // the document has its tiles
           setNotice(null);
         }
-        const opened = id && latest.current?.getDocSnapshot(id);
-        if (opened) remember(ref, opened);
+        const source = id && latest.current?.getPreviewSource(id);
+        if (source) remember(ref, source);
       });
     },
     [run, remember],
@@ -236,7 +239,7 @@ export function useFileActions(
           const document = latest.current?.describeDocument(id);
           const snapshot = latest.current?.getDocSnapshot(id);
           if (!document || !snapshot) return; // closed meanwhile
-          const project = await writeProject(snapshot, appVersion.current);
+          const project = await projectBytes(snapshot, appVersion.current);
           if (latest.current?.documentVersionOf(id) !== version) continue; // changed meanwhile: once more
           await api.window.moveDocument({ project, document, at });
           latest.current?.closeDocument(id);

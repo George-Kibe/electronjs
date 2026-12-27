@@ -598,7 +598,12 @@ the distribution accounts are the maintainer's.
         on a smaller picture (docs/02 §5.5): radius 50 on 24 MP takes 0.47 s instead of 1.06. It is within a
         level of a true Gaussian, also at the canvas edges, where the three boxes were up to 48 levels off.
         E2E green on 3 OSes (run 52115161610).
-  - [ ] 3c ⚑ — saving a large project in seconds instead of a minute (the `.iep` writer; same format).
+  - [ ] 3c ⚑ — saving a large project in seconds instead of a minute (the `.iep` writer; same format). As built:
+        24 MP with 10 layers takes 2.5 s instead of 60 (docs/02 §7.2). Up to four workers compress the tiles with an
+        encoder made for pixels (`engine/io/deflate.ts`), and the file goes to main and on to the disk piece by
+        piece, so saving that document needs 0.4 GB more memory for a moment instead of 4.5. Autosave does the same.
+        The format is as before: older versions open the new files, and old files open as they did. Files with photos
+        get 1 to 6 % larger.
   - [x] 3d — installers under 150 MB (NFR-SIZE-01). As built: 108 to 136 MB (docs/08 §2), from up to 316. Two
         libraries were packed twice, every app carried sharp for both architectures, and Windows had both in one
         installer. `check-packaged.mjs` fails a build that reaches the limit. The AppImage also starts without

@@ -25,14 +25,15 @@ flowchart TB
       subgraph Renderer[Renderer - one per window, sandboxed, served from app://]
         UI[React UI<br/>panels, dialogs, options bar]
         ENG[Engine - main thread<br/>document, tools, WebGL2 compositor, history]
-        W1[[Worker: CPU ops<br/>flood fill, histogram, auto-levels]]
-        W2[[Worker: files<br/>PSD ag-psd, .iep fflate]]
+        W1[[Workers: ops, up to 4<br/>flood fill, histogram, filters,<br/>transforms, .iep compression]]
+        W2[[Worker: files<br/>PSD ag-psd, reading .iep, flattening]]
         W3[[Worker: AI<br/>onnxruntime-web WebGPU/WASM]]
         W4[[Worker: scratch<br/>OPFS history spill]]
         W5[[Worker: decode, one per image<br/>PNG, JPEG, WebP, AVIF, GIF, BMP]]
+        W6[[Worker: write, one per save<br/>hands the file to main]]
         UI <--> ENG
         ENG <--> W1 & W2 & W3 & W4
-        UI <--> W5
+        UI <--> W5 & W6
       end
       P[Preload<br/>window.api]
       M[Main process<br/>windows, menus, dialogs, recent files,<br/>atomic writes, autosave dir, updates, model downloads]
@@ -41,13 +42,14 @@ flowchart TB
     Renderer <--> P <--> M
     M -- MessagePort brokered --> C
     C <-. direct MessagePort (pixels) .-> Renderer
+    W6 -. MessagePort (project files) .-> M
 ```
 
 | Process | Responsibility | Why here |
 | --- | --- | --- |
 | **Main** | App lifecycle, windows, native menus, file dialogs, recent files, reads/writes file bytes (atomic save), autosave directory, auto-update, AI model download + hash check, registering `app://` protocol with COOP/COEP headers | Privileged. **Never parses image content.** |
 | **Renderer** | UI + the engine. WebGL2 needs a web context, and running on the UI thread gives the lowest input latency. | Sandboxed. Only accesses files through refs from main. |
-| **Workers** (dedicated, per renderer) | CPU-heavy or untrusted parsing: image files, flood fill, histograms, PSD, `.iep` zip, AI inference, history spill to OPFS | Keep the UI thread free. Contain parser bugs. |
+| **Workers** (dedicated, per renderer) | CPU-heavy or untrusted parsing: image files, flood fill, histograms, filters, PSD, `.iep`, AI inference, history spill to OPFS, handing project files to main | Keep the UI thread free. Contain parser bugs. |
 | **codec-host** (Electron `utilityProcess`) | sharp/libvips: decode TIFF and CMYK JPEG → straight RGBA8 sRGB, convert ICC colours to sRGB, encode exports, run batch jobs | Native module that parses untrusted input, kept out of main and renderer. A crash only kills this process, and main restarts it. |
 
 **`app://` protocol + cross-origin isolation.** The renderer is served from a privileged custom scheme
@@ -427,14 +429,26 @@ saved no time (measured at 24 MP).
 
 ### 7.2 Save `.iep` and export
 
-- **Save `.iep`:** the file worker serialises the manifest plus sparse tiles (deflate) and a preview PNG into a
-  zip (fflate) → bytes to main → main writes `<name>.iep.tmp` → `fsync` → `rename` (atomic, NFR-REL-01).
+- **Save `.iep`** (as built in M5 slice 3c): the file is made, sent and written piece by piece, so neither the
+  pixels nor the whole file are in memory a second time.
+  1. The page hands the tiles to the ops workers, 16 at a time, which compress them
+     ([05 §2.2](05-data-model.md#22-tile-encoding-tilesbin)). `writeIep` puts the results into the zip in order. A
+     layer has to be complete first, because its size and checksum come before its data.
+  2. A worker of its own (`workers/write.worker.ts`) passes the pieces to main over a MessagePort, about 4 MB
+     in a message and three messages at most on their way ([04 §1](04-ipc-command-api.md#1-renderer--main-ipc)).
+     Copying them takes about a second for a file of 800 MB. Through the preload bridge the page itself would be
+     busy with it, and for longer.
+  3. Main writes them to a temporary file next to the target. Every 64 MB it has the system sync what is there while
+     the writing goes on, so little is left to wait for at the end. Then `fsync` → `rename` (atomic,
+     NFR-REL-01).
+  4. Meanwhile the file worker draws the preview, from a sample that the page takes a few milliseconds at a time
+     (`engine/doc/preview.ts`). It is the last file in the zip, so nothing waits for it.
 - **Export (PNG/JPEG/…):** the compositor renders the flattened image in tile bands → straight RGBA8 buffer
   → codec-host encodes (quality, metadata policy, sRGB ICC embed) → bytes → main writes atomically.
 - **PSD import/export:** main reads bytes → file worker (ag-psd) ↔ document model mapping ([09 §3](09-file-formats-color.md#3-psd-mapping)).
 - **Autosave recovery:** every N minutes, if the document is dirty, write an `.iep` snapshot to
-  `<userData>/recovery/<docId>.iep` (low priority, in chunks so the UI doesn't stall). Deleted on a clean
-  save or close.
+  `<userData>/recovery/<docId>.iep` in the same way. Its metadata comes after it, and only then is it offered.
+  Deleted on a clean save or close. What a crash leaves unfinished is deleted at the next start.
 
 ### 7.3 Batch
 

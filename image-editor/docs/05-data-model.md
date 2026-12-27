@@ -176,6 +176,10 @@ transform with rotation or scale (a newer version's) opens as a raster layer and
 A shape entry is the same with `shape` (the ShapeModel; `params` use `w`, `h`, `radius`, `sides`, `points`,
 `inner`, `x2`, `y2`, `arrowStart`, `arrowEnd`; at most 32, polygons and stars 3–100 corners; dashes are in
 stroke widths).
+*As built (M5 slice 3c):* the writer compresses tiles with its own deflate encoder (`engine/io/deflate.ts`), made for
+pixels: it compares whole pixels instead of looking for repeats at every byte. That is six to fifteen times as fast as
+fflate's level 6. Files with photos get 1 to 6 % larger, very smooth or lightly grainy pictures more. What it writes is
+ordinary deflate: older versions of the app and any zip tool read it, and files from before open as they did.
 
 ### 2.3 Versioning & compatibility
 
@@ -225,7 +229,7 @@ const Settings = z.object({
 <userData>/                       %APPDATA%/ImageEditor · ~/Library/Application Support/ImageEditor · ~/.config/ImageEditor
 ├── settings.json
 ├── recent.json + thumbs/         (recent files, 256 px thumbnails)
-├── recovery/<docId>.iep          (autosave snapshots)
+├── recovery/<docId>.iep          (autosave snapshots; offered only with their <docId>.json, thumbnail in <docId>.png)
 ├── models/<name>-<version>.onnx  (AI models, SHA-256 verified)
 ├── batch-presets.json
 ├── logs/

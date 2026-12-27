@@ -33,6 +33,12 @@ interface Api {
     recent: { list(): Promise<RecentItem[]>; add(ref: FileRef, thumbPng?: ArrayBuffer): Promise<void>; clear(): Promise<void> };
     reveal(ref: FileRef): Promise<void>;
   };
+  write: {
+    // The same for projects, in pieces: they go over a MessagePort that arrives on the 'write.port' event
+    begin(to: { ref: FileRef } | { recovery: string }): Promise<{ id: string }>;
+    end(id: string): Promise<void>;                                // fsync + rename
+    cancel(id: string): Promise<void>;
+  };
   codec: {
     // Returns a MessagePort (transferred via ipcRenderer.postMessage) to codec-host
     decode(ref: FileRef): Promise<{ requestId: string }>;           // TIFF, CMYK JPEG; port arrives on 'codec.port' event
@@ -41,7 +47,7 @@ interface Api {
     cancel(requestId: string): Promise<void>;
   };
   recovery: {
-    write(docId: string, data: ArrayBuffer, meta: RecoveryMeta): Promise<void>;
+    write(docId: string, meta: RecoveryMeta): Promise<void>;       // after write.begin({ recovery: docId }) … end
     list(): Promise<RecoveryItem[]>;
     read(id: string): Promise<ArrayBuffer>;
     discard(id: string): Promise<void>;
@@ -75,9 +81,10 @@ interface Api {
 | `dialog.saveAs({ suggestedName, kind })` | `kind` = `'project'` or an export format; adds the extension; returns a **writable** ref |
 | `file.readBytes(ref, head?)` | Bytes of a chosen file (≤ 2 GiB), parsed in a renderer worker (images, `.iep`, PSD). `head` (1 to 4096) reads only that many bytes from the start, to recognise the format |
 | `file.writeAtomic(ref, bytes)` | Temp + fsync + rename; only save-dialog refs or an opened `.iep` (else `FORBIDDEN`) |
+| `write.begin({ ref })` or `write.begin({ recovery })`, `write.end({ id })`, `write.cancel({ id })` | The same for projects, piece by piece (M5 slice 3c). `ref` must be writable as above; `recovery` is the id of a snapshot. `begin` creates the temporary file, and the event `write.port` brings the window a MessagePort with the same id. The window posts `FilePieces` on it (`{ pieces }`: up to 1000 `Uint8Array`s, 64 MB in all). Main validates each message like a request, writes it, and answers `{ ok: true }` or `{ ok: false, error }`. `end` puts the file in its place. After an error, `cancel`, or the end of the window, the old file is as it was. A file over 2 GB is refused (`TOO_LARGE`), because it could not be opened again. Only the window that began a write can go on with it (else `NOT_FOUND`) |
 | `codec.decode(ref)`, `codec.encode()`, `codec.convert()` | Open a session with codec-host; the MessagePort arrives via `codec.port`. `decode` is for TIFF and CMYK JPEG only ([ADR-0013](adr/0013-browser-native-decoding.md)): codec-host refuses other formats |
 | `recent.list()`, `recent.add({ ref, thumbnail? })`, `recent.open({ id })`, `recent.remove`, `recent.clear` | Recent files kept by main (`recent.json` + 256 px thumbnails); ids are opaque hashes, the renderer never sees paths; `recent.open` returns a fresh ref or `NOT_FOUND` (and drops the entry) if the file is gone. Events `recent.changed`, `menu.openRecent` |
-| `recovery.write({ id, name, project, thumbnail? })`, `recovery.list()`, `recovery.read({ id })`, `recovery.discard({ id })` | Autosave recovery in `<userData>/recovery/` (FR-DOC-10). Ids are UUIDs (validated, so never a path); the project bytes are written by the file worker's `.iep` writer and parsed only by it on recovery |
+| `recovery.write({ id, name, thumbnail? })`, `recovery.list()`, `recovery.read({ id })`, `recovery.discard({ id })` | Autosave recovery in `<userData>/recovery/` (FR-DOC-10). Ids are UUIDs (validated, so never a path); the project is written first (`write.begin({ recovery: id })`), and with its metadata it is offered. Its bytes are parsed only by the file worker, on recovery |
 | `window.moveDocument({ project, document, at })`, `app.takeHandover()` | A tab moved out (FR-DOC-03): main opens a window near `at` and hands the new renderer the project once. The document's file ref is kept only if main issued it, so a renderer cannot grant itself write access |
 | `settings.get()`, `settings.update(patch)` | User settings (docs/05 §3). The patch is validated field by field; every window then gets `settings.changed` |
 | `update.getStatus()`, `update.check()`, `update.install()` | Auto-update (FR-GEN-05, docs/08 §3). Main owns the `UpdateStatus` (`unavailable` / `idle` / `checking` / `downloading` / `ready` / `error`) and sends every change to all windows as `update.status`. `update.install` is `FORBIDDEN` while any window has unsaved changes and `NOT_FOUND` before a download finishes |
