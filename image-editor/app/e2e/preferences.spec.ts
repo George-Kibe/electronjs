@@ -19,11 +19,14 @@ test(`[${target}] preferences: theme, canvas surround and history steps apply at
   expect(await app.evaluate(({ app: a }) => a.getPath('userData'))).toBe(profile);
   await newDocument(win);
   expect(await theme(win)).toBe('dark');
+  // What Chromium draws follows the theme, too (scrollbars, checkboxes).
+  await expect(win.locator('html')).toHaveCSS('color-scheme', 'dark');
 
   await win.keyboard.press('ControlOrMeta+,');
   const prefs = win.getByRole('dialog', { name: 'Preferences' });
   await prefs.getByRole('combobox', { name: 'Theme' }).selectOption('light');
   await expect.poll(() => theme(win)).toBe('light');
+  await expect(win.locator('html')).toHaveCSS('color-scheme', 'light');
 
   // The surround around the canvas (top-left corner of the view is outside a small document).
   await prefs.getByRole('combobox', { name: 'Canvas surround' }).selectOption('#808080');

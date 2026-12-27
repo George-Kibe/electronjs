@@ -1,5 +1,6 @@
 import { readFileSync, renameSync } from 'node:fs';
 import { applyPatch, Settings, SETTINGS_VERSION, type SettingsPatch } from '@shared/settings';
+import { oneByOne } from './one-by-one';
 
 /**
  * Settings file in userData (docs/05 §3/§4). Loaded synchronously at startup (some settings, such as GPU
@@ -30,7 +31,8 @@ export type SettingsStoreDeps = {
 
 export class SettingsStore {
   private current: Settings;
-  private writing: Promise<void> = Promise.resolve();
+  /** An older write never lands after a newer one. */
+  private readonly write = oneByOne();
   private readonly listeners = new Set<(s: Settings) => void>();
 
   constructor(private readonly deps: SettingsStoreDeps) {
@@ -69,10 +71,8 @@ export class SettingsStore {
     const next = applyPatch(this.current, patch);
     this.current = next;
     for (const l of this.listeners) l(next);
-    // Saves run one after another so an older write never lands after a newer one.
     const data = new TextEncoder().encode(`${JSON.stringify(next, null, 2)}\n`);
-    this.writing = this.writing.then(() => this.deps.writeAtomic(this.deps.path, data));
-    await this.writing;
+    await this.write(() => this.deps.writeAtomic(this.deps.path, data));
     return next;
   }
 

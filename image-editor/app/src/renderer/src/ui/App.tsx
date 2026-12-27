@@ -819,10 +819,13 @@ export function App() {
       {imageDialog === 'imageSize' && snap?.doc && editor && (
         <ImageSizeDialog
           current={snap.doc}
+          linear={prefs.settings.general.linearResize}
           onCancel={() => setImageDialog(null)}
-          onApply={(size, filter) => {
+          onApply={(size, filter, linear) => {
             setImageDialog(null);
-            void editor.resizeImage(size.width, size.height, filter);
+            if (linear !== prefs.settings.general.linearResize)
+              void prefs.update({ general: { linearResize: linear } });
+            void editor.resizeImage(size.width, size.height, filter, linear);
           }}
         />
       )}
