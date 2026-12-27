@@ -1314,8 +1314,9 @@ export class Editor {
     history.onError = (m) => this.notice(m);
   }
 
-  private onHistoryChange(): void {
-    this.version++;
+  /** `pixels`: false when only the list of steps changed. */
+  private onHistoryChange(pixels = true): void {
+    if (pixels) this.version++;
     // Undo or any other step while Fade is open: what it fades is gone, so it closes (FR-FLT-02).
     if (this.fading && !this.fadeTarget) this.endFade();
     // Crop, image/canvas size and rotation change the canvas size: show the whole new canvas.
@@ -4537,7 +4538,7 @@ export class Editor {
   /** Preferences › Memory budget for history and snapshots (bytes). */
   setMemoryBudget(bytes: number): void {
     this.historyBytes = Math.max(256 * 1024 ** 2, bytes);
-    this.history?.setLimits({ maxBytes: this.historyBytes });
+    this.limitHistory({ maxBytes: this.historyBytes });
     this.changed();
   }
 
@@ -4551,7 +4552,19 @@ export class Editor {
   /** Preferences › History steps (20…1000). */
   setHistoryLimit(steps: number): void {
     this.historySteps = Math.min(1000, Math.max(20, Math.round(steps)));
-    this.history?.setLimits({ maxSteps: this.historySteps });
+    this.limitHistory({ maxSteps: this.historySteps });
+  }
+
+  /**
+   * New limits can drop old steps, but no pixel changes, so a running job keeps its result. The app sets them after
+   * every settings change, also when a panel has been moved.
+   */
+  private limitHistory(limits: Parameters<History['setLimits']>[0]): void {
+    const history = this.history;
+    if (!history) return;
+    history.onChange = () => this.onHistoryChange(false);
+    history.setLimits(limits);
+    this.bindHistory(history);
   }
 
   /** History › New Snapshot: the current state, named "Snapshot n". */
