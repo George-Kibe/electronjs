@@ -237,6 +237,8 @@ All notable changes to ImageEditor are documented here. The format follows
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
 - Painting right after the graphics card was reset did nothing, without a word. Now the app says that the graphics
   are restarting.
+- On Windows, saving or exporting over a file could fail for lack of permission because another program, such as a
+  virus scanner, was just looking at it. The app now tries again for up to two seconds.
 - If the settings or the list of recent files could not be saved once, for example because the disk was full, later
   changes were not saved either until the app was started again.
 
