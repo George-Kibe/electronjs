@@ -130,7 +130,9 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
 
 - **CPU tiles are the source of truth. GPU textures are a cache** (LRU, bounded by a VRAM budget estimated
   from `MAX_TEXTURE_SIZE` and a conservative default of 1 GB). This makes context loss recoverable
-  (NFR-REL-02): on `webglcontextrestored`, the cache is dropped and re-uploaded lazily.
+  (NFR-REL-02): on `webglcontextrestored`, the cache is dropped and re-uploaded lazily. If the context does not
+  come back, the documents move to a new canvas as soon as one can get a context. Until the new editor has them,
+  the old one keeps them: they can be saved, autosave goes on, and closing the window asks about them.
   *As built (M2 slice 8, M5 slice 3):* when a frame leaves more than 512 MB of tile textures, `TextureCache`
   shrinks those it did not draw to 64×64 and then drops them, the oldest first. What a frame draws is always
   kept. One that would need more than 1 GB is drawn from smaller textures.

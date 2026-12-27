@@ -39,6 +39,10 @@ const rendererRoot = join(import.meta.dirname, '../renderer');
 // own bundled code from app:// and never loads remote content (docs/06 §4).
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
+// NFR-REL-02: when the GPU process has crashed, for lack of memory for example, Chromium refuses WebGL to the page
+// until the app restarts. That is meant for web pages that crash it on purpose. Here it would cost the open documents.
+app.disableDomainBlockingFor3DAPIs();
+
 // Settings load before `ready`: "GPU off" must be applied now (FR-GEN-04). userData honours --user-data-dir.
 const settings = new SettingsStore({
   path: join(app.getPath('userData'), 'settings.json'),
@@ -85,8 +89,13 @@ const crash = new CrashReporter({
   },
   onWarning: (message, err) => logger.warn(message, err),
 });
-// A monitor only observes: Electron's own handling of uncaught exceptions in main stays as it was.
-process.on('uncaughtExceptionMonitor', (err, origin) => void crash.mainError(err, origin));
+// A monitor only observes: Electron's own handling of uncaught exceptions in main stays as it was. That is a box, and
+// main does nothing until somebody closes it, so this is the only trace of the error in the log.
+process.on('uncaughtExceptionMonitor', (err, origin) => {
+  logger.error('Uncaught error in the main process', err);
+  void crash.mainError(err, origin);
+});
+process.on('unhandledRejection', (reason) => logger.error('Unhandled rejection in the main process', reason));
 
 /** Native theme (menus, dialogs, title bar) and the interface scale follow the settings (FR-GEN-02). */
 function applyAppearance(s: Settings, windows = BrowserWindow.getAllWindows()): void {

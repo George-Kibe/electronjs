@@ -652,11 +652,11 @@ const sessionDirty = (history: History | null, file: EditorState['file']) =>
 
 export type EditorOptions = {
   /**
-   * Called when a lost WebGL context is not restored in time. The host should give the editor's state to
-   * a new Editor on a new canvas (NFR-REL-02: pixels live in CPU tiles, nothing is lost).
+   * Called when a lost WebGL context is not restored in time and a new one can be made. The host should give the
+   * editor's state to a new Editor on a new canvas (NFR-REL-02: pixels live in CPU tiles, nothing is lost).
    */
   onUnrecoverableContextLoss?: () => void;
-  /** How long to wait for `webglcontextrestored` before giving up on this canvas. */
+  /** How long to wait for `webglcontextrestored` before looking for a new canvas, and between further looks. */
   restoreTimeoutMs?: number;
   /** Short user-facing explanation when an action is refused (e.g. painting on a locked layer). */
   onNotice?: (message: string) => void;
@@ -890,13 +890,7 @@ export class Editor {
         e.preventDefault(); // ask the browser to restore the context
         console.warn('[engine] WebGL context lost; waiting for restore');
         this.stroke = null; // any stroke in progress cannot be committed
-        // Some drivers never restore (seen on Linux software GL). Fall back to a fresh canvas.
-        window.clearTimeout(this.restoreTimer);
-        this.restoreTimer = window.setTimeout(() => {
-          if (!this.gl.isContextLost()) return;
-          console.warn('[engine] WebGL context was not restored; moving the document to a new canvas');
-          this.options.onUnrecoverableContextLoss?.();
-        }, this.options.restoreTimeoutMs ?? 1500);
+        this.waitForContext();
         this.changed();
       },
       { signal },
@@ -929,6 +923,23 @@ export class Editor {
     const debug = this.gl.getExtension('WEBGL_debug_renderer_info');
     const name = debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
     this.gpu = `${name} · strokes ${this.strokeBuffer.format.toUpperCase()}`;
+  }
+
+  /**
+   * Some drivers never restore a lost context (seen on Linux software GL): then the host moves the documents to a
+   * new canvas. After a crash there may be no context for that one either, for a while. Until one can be made, the
+   * documents stay here, where they can be saved.
+   */
+  private waitForContext(): void {
+    window.clearTimeout(this.restoreTimer);
+    this.restoreTimer = window.setTimeout(() => {
+      if (!this.gl.isContextLost()) return;
+      const trial = document.createElement('canvas').getContext('webgl2');
+      if (!trial || trial.isContextLost()) return this.waitForContext();
+      trial.getExtension('WEBGL_lose_context')?.loseContext(); // frees it now, not at some garbage collection
+      console.warn('[engine] WebGL context was not restored; moving the document to a new canvas');
+      this.options.onUnrecoverableContextLoss?.();
+    }, this.options.restoreTimeoutMs ?? 1500);
   }
 
   /** NFR-REL-02: pixels live in CPU tiles, so a lost GPU context only needs re-uploading. */

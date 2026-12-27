@@ -220,10 +220,13 @@ All notable changes to ImageEditor are documented here. The format follows
 - The AppImage did not start on Ubuntu 22.04 and later unless `libfuse2` was installed.
 - If a window stops working, the app now offers to reload it, and your unsaved documents can be recovered. The
   window used to stay blank and could not be closed.
+- When the graphics card ran out of memory, an error message could replace the whole window, with your unsaved
+  work behind it. Now the document stays open and can be saved, and the picture comes back by itself.
 - If you switched to another tab while a project was being saved, that tab got the file's name, and saving it
   then replaced the file with the wrong document. Closing a tab with Save, and Revert, could affect the wrong
   tab in the same way. Every document now keeps its own file.
 - After the graphics card was reset, an export could contain an older state of the picture.
+- An error in the app's background process left no trace in its log file, so problems were hard to find.
 
 ### Changed
 - The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so
