@@ -108,6 +108,7 @@ export const BUDGETS = {
     requirement: 'NFR-MEM-01',
     what: '24 MP × 20 full layers + 100 history steps',
     max: 4096,
+    ci: 4600, // the textures are in it, as there is no GPU
     unit: 'MB',
   },
   'memory-idle': {
