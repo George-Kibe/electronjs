@@ -285,8 +285,9 @@ original by the selection's coverage.
 - **Separable blurs** (Gaussian, Box, and the Unsharp Mask/Sharpen blur) stream the rows. Each row is
   blurred along itself, then fed through running-sum stages down the columns, so every pixel is blurred
   once per direction. Gaussian is three boxes (Kovesi) above radius 3, and an exact kernel below.
-- **Parallelism:** `lib/ops.ts` splits filter jobs into bands of tile rows across a pool of up to 4 ops
-  workers, started when the page is idle. Each band gets only the tiles it reads.
+- **Parallelism:** `lib/ops.ts` splits filters, gradients and destructive adjustments into bands of tile rows
+  across a pool of up to 4 ops workers, started when the page is idle. Each band gets only the tiles it
+  reads. An adjustment gets only the tiles the selection touches; the others stay the very same objects.
 - **Preview:** the full-resolution result for the tiles in view (no proxy yet), recomputed 120 ms after
   the last change, one job at a time, with stale results dropped. The commit is `replaceLayers` (one
   undo step); there is no separate `FilterCommand`.

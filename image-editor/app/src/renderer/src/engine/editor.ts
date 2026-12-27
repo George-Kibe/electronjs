@@ -2315,22 +2315,14 @@ export class Editor {
     }
     // The preview stays on the canvas until the job's pixels replace it.
     this.adjustPreview = this.adjustedDocument(doc, layerId, adjustment, mask);
-    const selection = doc.selection
-      ? [...doc.selection.entries()].map(([k, t]): [TileKey, Uint8Array] => [
-          k,
-          new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength),
-        ])
-      : null;
-    const job: OpsJob = {
-      op: 'adjust',
-      layer: fromGrid(layerId, doc.raster(layerId).tiles),
-      adjustment,
-      selection,
-    };
+    // Tiles outside the selection stay the very same: nothing to compute, to upload or to keep for undo.
+    const all = fromGrid(layerId, doc.raster(layerId).tiles);
+    const layer = { ...all, tiles: all.tiles.filter(([k]) => !doc.selection || doc.selection.tile(k)) };
+    const job: OpsJob = { op: 'adjust', layer, adjustment, selection: this.selectionTiles() };
     try {
       await this.runJobFor(label, job, (result) => {
         const before = this.doc!.raster(layerId).tiles.copy();
-        this.exec(replaceLayers(label, new Map(result.map((l) => [l.id, toGrid(l.tiles)]))));
+        this.exec(replaceLayers(label, new Map([[layerId, this.withResult(layerId, result)]])));
         this.rememberFade(layerId, label, before);
       });
     } finally {
@@ -2757,8 +2749,8 @@ export class Editor {
     };
   }
 
-  /** The layer's grid with a filter job's result applied (empty tiles = now transparent). */
-  private filtered(layerId: string, result: LayerTiles[]): TileGrid {
+  /** The layer's grid with the tiles a filter or an adjustment changed (empty ones = now transparent). */
+  private withResult(layerId: string, result: LayerTiles[]): TileGrid {
     const grid = new TileGrid();
     for (const [k, t] of this.doc!.raster(layerId).tiles.entries()) grid.set(k, t);
     for (const [k, bytes] of result[0]?.tiles ?? []) {
@@ -2775,7 +2767,7 @@ export class Editor {
     try {
       await this.runJobFor(label, this.filterJob(layerId, filter, null), (result) => {
         const before = this.doc!.raster(layerId).tiles.copy();
-        this.exec(replaceLayers(label, new Map([[layerId, this.filtered(layerId, result)]])));
+        this.exec(replaceLayers(label, new Map([[layerId, this.withResult(layerId, result)]])));
         this.rememberFade(layerId, label, before);
       });
     } finally {
@@ -2815,7 +2807,7 @@ export class Editor {
     try {
       const result = await run(this.filterJob(f.layerId, f.filter, keys), () => undefined);
       if (this.filtering === f && this.doc === doc && f.seq === seq && f.preview)
-        this.filterPreview = withLayerTiles(doc, f.layerId, this.filtered(f.layerId, result));
+        this.filterPreview = withLayerTiles(doc, f.layerId, this.withResult(f.layerId, result));
     } catch (err) {
       this.notice(err instanceof Error ? err.message : 'The preview failed.');
     } finally {

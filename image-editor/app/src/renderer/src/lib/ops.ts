@@ -4,17 +4,28 @@ import type { LayerTiles, OpsJob } from '../engine/ops/jobs';
 import { parseTileKey, TILE_SIZE, tileKeysInRect, type TileKey } from '../engine/tiles/tile';
 import type { OpsResponse } from '../workers/ops.worker';
 
-/** Client for the ops worker (one per window, created on first use). */
-let worker: Worker | null = null;
+/**
+ * Client for the ops workers of this window, each started on first use. The first runs every kind of job; those
+ * that split well into bands of tile rows use the others too (NFR-PERF-05).
+ */
+const workers: Array<Worker | undefined> = [];
+// Four: more workers than physical cores did not help on a 4-core / 8-thread laptop.
+const POOL_SIZE = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
 let seq = 0;
 const pending = new Map<
   number,
-  { resolve(v: LayerTiles[]): void; reject(e: Error): void; onProgress?(p: number): void }
+  { worker: Worker; resolve(v: LayerTiles[]): void; reject(e: Error): void; onProgress?(p: number): void }
 >();
 
-function ops(): Worker {
-  if (worker) return worker;
-  worker = new Worker(new URL('../workers/ops.worker.ts', import.meta.url), { type: 'module', name: 'ops' });
+function ops(i = 0): Worker {
+  return (workers[i] ??= start(i));
+}
+
+function start(i: number): Worker {
+  const worker = new Worker(new URL('../workers/ops.worker.ts', import.meta.url), {
+    type: 'module',
+    name: `ops-${i}`,
+  });
   worker.onmessage = (event: MessageEvent<OpsResponse>) => {
     const msg = event.data;
     const p = pending.get(msg.id);
@@ -25,33 +36,35 @@ function ops(): Worker {
     else p.reject(new Error(msg.message));
   };
   worker.onerror = (e) => {
-    console.error('[ops worker] crashed', e.message);
-    for (const p of pending.values())
+    console.error(`[ops worker ${i}] crashed`, e.message);
+    workers[i] = undefined;
+    for (const [id, p] of pending) {
+      if (p.worker !== worker) continue;
+      pending.delete(id);
       p.reject(new Error('The image worker stopped unexpectedly. Try again.'));
-    pending.clear();
-    worker = null;
+    }
   };
   return worker;
 }
 
-/** Runs a pixel job in the ops worker (the editor's `runOps`). Large filters and gradients are shared out. */
+/** Runs a pixel job in the ops worker (the editor's `runOps`). Filters, adjustments and gradients are shared out. */
 export function runOps(job: OpsJob, onProgress?: (p: number) => void): Promise<LayerTiles[]> {
   if (job.op === 'filter') return inBands(job, Math.ceil(filterReach(job.filter) / TILE_SIZE), onProgress);
-  if (job.op === 'gradient') return inBands(job, 0, onProgress);
+  if (job.op === 'gradient' || job.op === 'adjust') return inBands(job, 0, onProgress);
   if (job.op === 'segment' || job.op === 'segmentRgb') return runSegment(job, onProgress);
   return post(ops(), job, onProgress);
 }
 
 function post(
-  target: Worker,
+  worker: Worker,
   job: OpsJob,
   onProgress?: (p: number) => void,
   transfer: Transferable[] = [],
 ): Promise<LayerTiles[]> {
   const id = ++seq;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject, onProgress });
-    target.postMessage({ id, job }, transfer);
+    pending.set(id, { worker, resolve, reject, onProgress });
+    worker.postMessage({ id, job }, transfer);
   });
 }
 
@@ -71,53 +84,32 @@ function packed(tiles: LayerTiles['tiles']): { tiles: LayerTiles['tiles']; buffe
   return { tiles: out, buffer };
 }
 
-/** Extra workers for filters, which split well into bands of tile rows (NFR-PERF-05). */
-const pool: Worker[] = [];
-// Four: more workers than physical cores did not help on a 4-core / 8-thread laptop.
-const POOL_SIZE = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
-
-function poolWorker(i: number): Worker {
-  if (i === 0) return ops();
-  let w = pool[i - 1];
-  if (!w) {
-    w = new Worker(new URL('../workers/ops.worker.ts', import.meta.url), {
-      type: 'module',
-      name: `ops-${i}`,
-    });
-    w.onmessage = ops().onmessage;
-    w.onerror = (e) => {
-      console.error('[ops pool worker] crashed', e.message);
-      pool.splice(i - 1, 1);
-    };
-    pool[i - 1] = w;
-  }
-  return w;
-}
-
-/** Starts the filter workers ahead of use (module load and start-up take a while), when the page is idle. */
+/** Starts the workers ahead of use (module load and start-up take a while), when the page is idle. */
 export function warmUpOps(): void {
-  for (let i = 0; i < POOL_SIZE; i++) poolWorker(i);
+  for (let i = 0; i < POOL_SIZE; i++) ops(i);
 }
 
 /**
- * A filter or gradient job in bands of tile rows, one per worker. Each band gets only the tiles it reads:
- * its own rows and `margin` tile rows above and below (a filter's reach; a gradient reads none).
+ * A job in bands of tile rows, one per worker. Each band gets only the tiles it reads: its own rows and
+ * `margin` tile rows above and below (a filter's reach; the others read none).
  */
 async function inBands(
-  job: Extract<OpsJob, { op: 'filter' | 'gradient' }>,
+  job: Extract<OpsJob, { op: 'filter' | 'gradient' | 'adjust' }>,
   margin: number,
   onProgress?: (p: number) => void,
 ): Promise<LayerTiles[]> {
-  const keys = job.keys ?? tileKeysInRect(0, 0, job.size.width, job.size.height);
+  const keys =
+    job.op === 'adjust'
+      ? job.layer.tiles.map(([k]) => k)
+      : (job.keys ?? tileKeysInRect(0, 0, job.size.width, job.size.height));
   const rows = [...new Set(keys.map((k) => parseTileKey(k)[1]))].sort((a, b) => a - b);
+  if (rows.length === 0) return [{ id: job.layer.id, tiles: [] }];
   const bands = Math.min(POOL_SIZE, rows.length);
-  if (bands <= 1) return post(ops(), job, onProgress);
-  const per = Math.ceil(rows.length / bands);
+  const from = (b: number) => Math.floor((b * rows.length) / bands);
   const progress = new Array<number>(bands).fill(0);
   const parts = await Promise.all(
     Array.from({ length: bands }, (_, b) => {
-      const mine = new Set(rows.slice(b * per, (b + 1) * per));
-      if (mine.size === 0) return Promise.resolve<LayerTiles[]>([]);
+      const mine = new Set(rows.slice(from(b), from(b + 1)));
       const lo = Math.min(...mine) - margin;
       const hi = Math.max(...mine) + margin;
       const near = (k: TileKey) => {
@@ -128,15 +120,17 @@ async function inBands(
       const selection = job.selection
         ? packed(job.selection.filter(([k]) => mine.has(parseTileKey(k)[1])))
         : null;
-      const band: OpsJob = {
-        ...job,
+      const input = {
         layer: { id: job.layer.id, tiles: layer.tiles },
         selection: selection?.tiles ?? null,
-        keys: keys.filter((k) => mine.has(parseTileKey(k)[1])),
       };
+      const band: OpsJob =
+        job.op === 'adjust'
+          ? { ...job, ...input }
+          : { ...job, ...input, keys: keys.filter((k) => mine.has(parseTileKey(k)[1])) };
       const transfer = selection ? [layer.buffer, selection.buffer] : [layer.buffer];
       return post(
-        poolWorker(b),
+        ops(b),
         band,
         (p) => {
           progress[b] = p;

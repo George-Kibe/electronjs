@@ -771,6 +771,22 @@ describe('Image › Adjustments: destructive, previewed (FR-ADJ-01)', () => {
     expect(notices.at(-1)).toMatch(/Properties/);
     editor.dispose();
   });
+
+  it('tiles outside the selection stay the very same ones, so they cost no history and no new textures', async () => {
+    const editor = new Editor(editorCanvas());
+    editor.newDocument(600, 300);
+    const doc = () => editor.exportState().doc!;
+    const tiles = () => new Map(doc().raster(doc().activeLayerId).tiles.entries());
+    const before = tiles();
+    doc().selection = rectMask({ x0: 300, y0: 10, x1: 400, y1: 100 }, 600, 300);
+    editor.applyAdjustmentNow({ kind: 'invert' });
+    await vi.waitFor(() => expect(editor.getSnapshot().history.entries).toHaveLength(1));
+    const after = tiles();
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
+    expect([...after].filter(([key, tile]) => tile !== before.get(key)).map(([key]) => key)).toEqual(['1,0']);
+    expect(doc().raster(doc().activeLayerId).tiles.pixel(350, 50)).toEqual([0, 0, 0, 255]);
+    editor.dispose();
+  });
 });
 
 describe('Edit › Fade (FR-FLT-02)', () => {
