@@ -1,9 +1,12 @@
 import { tileRange } from '@shared/iep-schema';
 import { describe, expect, it } from 'vitest';
 import { TileGrid } from '../tiles/tile';
+import { linearToSrgb } from './adjust';
 import {
   axisWeights,
+  canUseLight,
   inscribedSize,
+  lightToByte,
   RESAMPLE_FILTERS,
   resampleGrid,
   rotateArbitraryGrid,
@@ -103,6 +106,66 @@ describe('Image Size resampling (FR-TRF-02)', () => {
       tileRange(5, 5),
     );
     for (const [r, g, , a] of read(out, 5, 5)) if (a! > 0) expect([r, g]).toEqual([255, 0]);
+  });
+});
+
+describe('Image Size in linear light (FR-TRF-02, ADR-0015)', () => {
+  const size = (width: number, height = width) => ({ width, height });
+  const shrink = (grid: TileGrid, from: number, to: number, filter: (typeof RESAMPLE_FILTERS)[number]) =>
+    resampleGrid(grid, size(from), size(to), filter, tileRange(to, to), undefined, true);
+
+  it('rounds light to the nearest sRGB value', () => {
+    let wrong = 0;
+    for (let i = 0; i <= 200_000; i++) {
+      const v = (i / 200_000) ** 2;
+      if (lightToByte(v) !== Math.round(linearToSrgb(v) * 255)) wrong++;
+    }
+    expect(wrong).toBe(0);
+    expect([-0.1, 0, 1, 1.2].map(lightToByte)).toEqual([0, 0, 255, 255]);
+  });
+
+  it('keeps the brightness of fine detail: 1-px black and white squares give half the light', () => {
+    const w = 64;
+    const rgba = new Uint8Array(w * w * 4).fill(255);
+    for (let i = 0; i < w * w; i++) if ((i + Math.floor(i / w)) % 2) rgba.fill(0, i * 4, i * 4 + 3);
+    const squares = TileGrid.fromRgba(w, w, rgba);
+    // sRGB 188 is half the light of white. Averaging the values gives 128, a fifth of it.
+    expect(shrink(squares, w, 32, 'bilinear').pixel(16, 16)).toEqual([188, 188, 188, 255]);
+    const values = resampleGrid(squares, size(w), size(32), 'bilinear', tileRange(32, 32));
+    expect(values.pixel(16, 16)).toEqual([128, 128, 128, 255]);
+  });
+
+  it('changes no flat colour, and lets no colour of transparent pixels in', () => {
+    for (const f of RESAMPLE_FILTERS)
+      for (let v = 0; v < 256; v += 5)
+        expect(shrink(solid(40, 40, [v, 255 - v, 7, 255]), 40, 13, f).pixel(6, 6), f).toEqual([
+          v,
+          255 - v,
+          7,
+          255,
+        ]);
+    // Red on the left, transparent green on the right.
+    const rgba = new Uint8Array(40 * 40 * 4);
+    for (let i = 0; i < 1600; i++) rgba.set(i % 40 < 20 ? [200, 0, 0, 255] : [0, 255, 0, 0], i * 4);
+    const edge = read(shrink(TileGrid.fromRgba(40, 40, rgba), 40, 13, 'bilinear'), 13, 13);
+    expect(edge.filter((p) => p[3]! > 0 && p.slice(0, 3).join() !== '200,0,0')).toEqual([]);
+    expect(edge.some((p) => p[3]! > 0 && p[3]! < 255)).toBe(true);
+  });
+
+  it('is only for smaller images: otherwise the result is the usual one', () => {
+    expect(canUseLight(size(40), size(20), 'bicubic')).toBe(true);
+    expect(canUseLight(size(40), size(40, 20), 'lanczos')).toBe(true);
+    for (const [to, filter] of [
+      [size(40), 'bicubic'],
+      [size(80, 20), 'bicubic'],
+      [size(20), 'nearest'],
+    ] as const)
+      expect(canUseLight(size(40), to, filter)).toBe(false);
+    const rgba = Uint8Array.from({ length: 40 * 40 * 4 }, (_, i) => (i % 4 === 3 ? 255 : (i * 37) % 256));
+    const grid = TileGrid.fromRgba(40, 40, rgba);
+    const enlarge = (linear: boolean) =>
+      read(resampleGrid(grid, size(40), size(70), 'bicubic', tileRange(70, 70), undefined, linear), 70, 70);
+    expect(enlarge(true)).toEqual(enlarge(false));
   });
 });
 

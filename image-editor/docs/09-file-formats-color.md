@@ -108,8 +108,9 @@ checklist file).
 - Blending, opacity and adjustments operate on **gamma-encoded sRGB values**. This matches Photoshop's
   default RGB behaviour, the W3C Compositing spec, and what users expect for layer interactions.
 - Resampling (resize, transform) and blurs also operate in gamma space in v1, for consistency with
-  Photoshop defaults. An optional "Linear light resampling" preference is a Could for M5, because it gives
-  more accurate downscaling of high-contrast detail.
+  Photoshop defaults. Image Size has a checkbox "Linear light", off at first, that averages the light of the
+  pixels instead when the image gets smaller: fine bright detail keeps its brightness
+  ([ADR-0015](adr/0015-linear-light-resizing.md)). Export As and Batch average sRGB values.
 - Intermediate render targets are RGBA16F where supported, to avoid banding when many layers and
   adjustments stack. Results are dithered when quantised to 8-bit for export and readback.
 

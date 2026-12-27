@@ -213,8 +213,13 @@ All notable changes to ImageEditor are documented here. The format follows
 - If the app cannot use the graphics card, it says that large images will be slow.
 - Graphics acceleration can no longer be turned off on a Mac, where the app could not start without it. On other
   computers that draw nothing without it, the app now offers to turn it on again.
+- Image Size has a Linear light option for smaller sizes: stars, lights and other fine bright detail stay as bright
+  as they were.
 
 ### Fixed
+- A filter, adjustment or resize that was still running no longer stops when you change a setting or move a panel.
+- On a transparent document a brush stroke did not show until you let go of the mouse button, and layers in a group
+  could be missing on screen after a layer with a blend mode or an adjustment.
 - Dialog fields no longer lose focus while you type.
 - In the dark theme, scrollbars and checkboxes are dark, too. They were white.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
@@ -235,6 +240,8 @@ All notable changes to ImageEditor are documented here. The format follows
   tab in the same way. Every document now keeps its own file.
 - After the graphics card was reset, an export could contain an older state of the picture.
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
+- Painting right after the graphics card was reset did nothing, without a word. Now the app says that the graphics
+  are restarting.
 - If the settings or the list of recent files could not be saved once, for example because the disk was full, later
   changes were not saved either until the app was started again.
 
