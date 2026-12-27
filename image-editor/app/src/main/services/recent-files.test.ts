@@ -67,6 +67,19 @@ describe('RecentFiles (FR-DOC-02, FR-GEN-08)', () => {
     expect(readdirSync(join(dir, 'thumbs'))).toEqual([]);
   });
 
+  it('goes on after a write that failed', async () => {
+    const { dir, file } = setup();
+    let full = true;
+    const recent = new RecentFiles({
+      dir,
+      writeAtomic: (p, data) => (full ? Promise.reject(new Error('disk full')) : writeAtomic(p, data)),
+    });
+    await expect(recent.add(file('a.png'))).rejects.toThrow('disk full');
+    full = false;
+    await recent.add(file('b.png'));
+    expect(new RecentFiles({ dir, writeAtomic }).menuItems().map((i) => i.label)).toEqual(['b.png', 'a.png']);
+  });
+
   it('starts empty from a damaged list', () => {
     const { dir } = setup();
     writeFileSync(join(dir, 'recent.json'), '{"version":1,"entries":"nope"}');

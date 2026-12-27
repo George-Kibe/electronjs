@@ -211,6 +211,7 @@ All notable changes to ImageEditor are documented here. The format follows
 
 ### Fixed
 - Dialog fields no longer lose focus while you type.
+- In the dark theme, scrollbars and checkboxes are dark, too. They were white.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
 - On Linux the Batch window sometimes did not appear.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
@@ -230,6 +231,8 @@ All notable changes to ImageEditor are documented here. The format follows
 - After the graphics card was reset, an export could contain an older state of the picture.
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
 - On Windows computers with an Arm processor, the installer left out the program itself.
+- If the settings or the list of recent files could not be saved once, for example because the disk was full, later
+  changes were not saved either until the app was started again.
 
 ### Changed
 - The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so
