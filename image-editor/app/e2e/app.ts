@@ -131,6 +131,9 @@ export async function launch(
   };
   try {
     await win.getByRole('button', { name: /Open/ }).first().waitFor({ timeout: 30_000 });
+    // On a machine without a graphics card (CI on Linux) the first graphics process can give up just after the
+    // start. The canvas then has no context for about a second, and nothing can be painted (NFR-REL-02).
+    await expect(win.getByText('Graphics context lost')).toHaveCount(0, { timeout: 15_000 });
   } catch (err) {
     await close();
     throw err;
@@ -170,6 +173,10 @@ export async function stubSaveDialog(app: ElectronApplication, path: string): Pr
     dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as typeof dialog.showSaveDialog;
   }, path);
 }
+
+/** Whether every window is on screen: Playwright finds and reads the page of a hidden one as well. */
+export const allVisible = (app: ElectronApplication): Promise<boolean> =>
+  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => w.isVisible()));
 
 /** The document canvas (layer thumbnails are canvases too). */
 export const docCanvas = (win: Page) => win.getByRole('img', { name: /^Canvas/ });

@@ -208,10 +208,17 @@ All notable changes to ImageEditor are documented here. The format follows
   Linux, Windows and macOS against the built and the packaged app.
 - The canvas recovers when the graphics driver resets (WebGL context loss) without losing the document or
   history.
+- Image Size has a Linear light option for smaller sizes: stars, lights and other fine bright detail stay as bright
+  as they were.
 
 ### Fixed
+- A filter, adjustment or resize that was still running no longer stops when you change a setting or move a panel.
+- On a transparent document a brush stroke did not show until you let go of the mouse button, and layers in a group
+  could be missing on screen after a layer with a blend mode or an adjustment.
 - Dialog fields no longer lose focus while you type.
+- In the dark theme, scrollbars and checkboxes are dark, too. They were white.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
+- On Linux the Batch window sometimes did not appear.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
 - Opening or exporting no longer waits forever if the image codec stops. The app says what happened.
 - A filter or gradient no longer waits forever if one of the workers computing it stops. The app says so.
@@ -222,17 +229,24 @@ All notable changes to ImageEditor are documented here. The format follows
   window used to stay blank and could not be closed.
 - When the graphics card ran out of memory, an error message could replace the whole window, with your unsaved
   work behind it. Now the document stays open and can be saved, and the picture comes back by itself.
+- A filter that was running while the graphics card was reset could cover the changes you made after that.
 - If you switched to another tab while a project was being saved, that tab got the file's name, and saving it
   then replaced the file with the wrong document. Closing a tab with Save, and Revert, could affect the wrong
   tab in the same way. Every document now keeps its own file.
 - After the graphics card was reset, an export could contain an older state of the picture.
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
+- Painting right after the graphics card was reset did nothing, without a word. Now the app says that the graphics
+  are restarting.
+- If the settings or the list of recent files could not be saved once, for example because the disk was full, later
+  changes were not saved either until the app was started again.
 
 ### Changed
 - The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so
   a file made to attack the app can do much less harm. TIFF and CMYK JPEG files, colour profiles and Batch are
   still handled outside it. Images look the same as before, with one exception: what the first frame of a GIF
   leaves uncovered is transparent instead of black.
+- Updated Electron to 44.13.3 and sharp to 0.35.6, with three months of security fixes for the parts that open and
+  draw images.
 - Downloads are smaller: every installer without AI models is under 150 MB. Windows has one installer for each
   processor type, x64 and arm64, instead of a single one of 316 MB.
 - The AppImage asks before it starts on a system that does not let it isolate the part that opens your files, such
