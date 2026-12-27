@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { canvasPixel, docCanvas, launch, paintLine, target } from './app';
+import { allVisible, canvasPixel, docCanvas, launch, paintLine, target } from './app';
 
 async function menu(app: ElectronApplication, path: string[]): Promise<void> {
   await app.evaluate(({ Menu, BrowserWindow }, labels) => {
@@ -49,6 +49,7 @@ test(`[${target}] tabs: a document moves to its own window with its pixels and u
 
   await expect.poll(() => launched.pages().length, { timeout: 20_000 }).toBe(2);
   const moved = launched.pages().find((p) => p !== win)!;
+  await expect.poll(() => allVisible(app)).toBe(true);
   await expect(moved.locator('footer')).toContainText('300 × 200 px', { timeout: 20_000 });
   await expect(moved.getByRole('tab', { name: 'Untitled-1, unsaved changes' })).toBeVisible();
   await expect(moved.locator('footer')).toContainText(/strokes RGBA/, { timeout: 15_000 });

@@ -1103,6 +1103,28 @@ describe('WebGL context loss (NFR-REL-02)', () => {
     next.dispose();
   });
 
+  it('keeps the document while no new context can be made, and moves it as soon as one can', async () => {
+    const onUnrecoverableContextLoss = vi.fn();
+    const canvas = editorCanvas();
+    const editor = new Editor(canvas, { onUnrecoverableContextLoss, restoreTimeoutMs: 20 });
+    editor.newDocument(64, 64);
+    // As after a crash for lack of memory: the context is gone, and every new one is refused.
+    const refuse = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    try {
+      (editor as unknown as { gl: WebGL2RenderingContext }).gl
+        .getExtension('WEBGL_lose_context')!
+        .loseContext();
+      await vi.waitFor(() => expect(refuse.mock.calls.length).toBeGreaterThan(2));
+      expect(onUnrecoverableContextLoss).not.toHaveBeenCalled();
+      editor.addLayer(); // still there, and still working
+      expect(editor.getSnapshot().layers.map((l) => l.name)).toEqual(['Layer 1', 'Background']);
+    } finally {
+      refuse.mockRestore();
+    }
+    await vi.waitFor(() => expect(onUnrecoverableContextLoss).toHaveBeenCalledOnce());
+    editor.dispose();
+  });
+
   it('keeps working after the context is restored', async () => {
     const onUnrecoverableContextLoss = vi.fn();
     const canvas = editorCanvas();

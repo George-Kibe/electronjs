@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { appRoot, launch, target } from './app';
+import { allVisible, appRoot, launch, target } from './app';
 
 const dir = mkdtempSync(join(tmpdir(), 'ie-e2e-batch-'));
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -49,6 +49,7 @@ test(`[${target}] batch: a folder with one broken file, resized into another fol
   await expect.poll(() => pages().length, { timeout: 20_000 }).toBe(2);
   const batch = pages().find((p) => p.url().includes('window=batch'))!;
   await expect(batch.getByRole('heading', { name: 'Batch' })).toBeVisible();
+  await expect.poll(() => allVisible(app)).toBe(true);
 
   // 1. Inputs: the folder (6 files with the broken one).
   await batch.getByRole('button', { name: 'Add Folder…' }).click();
