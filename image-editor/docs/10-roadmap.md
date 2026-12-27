@@ -594,7 +594,9 @@ the distribution accounts are the maintainer's.
         pan or zoom took 1.7 s (now 60 fps: tile textures the size the zoom needs), destructive adjustments
         ran in one worker (1.7 s for Invert on 24 MP, now 0.25 s), and copies of the pixels stayed in memory
         after a job (653 MB with one photo open, now 461 MB). E2E green on 3 OSes (run 52107860947).
-  - [ ] 3b — Gaussian blur under 1 s with a margin (NFR-PERF-05).
+  - [ ] 3b — Gaussian blur under 1 s with a margin (NFR-PERF-05). As built: from radius 16 on, blurs are computed
+        on a smaller picture (docs/02 §5.5): radius 50 on 24 MP takes 0.47 s instead of 1.06. It is within a
+        level of a true Gaussian, also at the canvas edges, where the three boxes were up to 48 levels off.
   - [ ] 3c ⚑ — saving a large project in seconds instead of a minute (the `.iep` writer; same format).
   - [ ] 3d — installers under 150 MB (NFR-SIZE-01).
   - [ ] 3e — the benchmarks in CI every night, on Linux.
