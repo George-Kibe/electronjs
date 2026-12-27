@@ -292,7 +292,11 @@ a later GPU path. They act on the canvas area of the active layer, with edges re
 original by the selection's coverage.
 - **Separable blurs** (Gaussian, Box, and the Unsharp Mask/Sharpen blur) stream the rows. Each row is
   blurred along itself, then fed through running-sum stages down the columns, so every pixel is blurred
-  once per direction. Gaussian is three boxes (Kovesi) above radius 3, and an exact kernel below.
+  once per direction. Gaussian is an exact kernel below radius 3 and three boxes (Kovesi) below 16.
+  A wider one runs on a smaller picture (M5 slice 3b): what a blur leaves has no fine detail, so the average of
+  each cell of pixels, a quarter of the radius wide at most, says enough. The exact kernel blurs the cells, and
+  straight lines between their centres lead back to full size. Averaging and lines blur a little too, and the
+  kernel is narrower by just that. The result is within 1.5 levels of the true Gaussian.
 - **Parallelism:** `lib/ops.ts` splits filters, gradients and destructive adjustments into bands of tile rows
   across a pool of up to 4 ops workers, started when the page is idle. Each band gets only the tiles it
   reads. An adjustment gets only the tiles the selection touches; the others stay the very same objects.
@@ -301,7 +305,7 @@ original by the selection's coverage.
   undo step); there is no separate `FilterCommand`.
 - **Timing:** Gaussian radius 50 on 24 MP took 1.2 s on a 4-core i7-1185G7 in slice 5a. Slice 5c brought
   it to 1.0 s on the CPU: single-pass vertical stages, no row copies, and each band transferred as one
-  buffer. A GPU path stays open if the release matrix needs it.
+  buffer. On a smaller picture it takes half a second. A GPU path stays open if the release matrix needs it.
 - **Window filters** (slice 5b: Motion Blur, Add Noise, Reduce Noise, Mosaic, Emboss, Find Edges,
   Vignette) compute each output tile from a window of the tile plus the filter's reach, with edges
   repeated (`engine/ops/window-filters.ts`). They are split across the pool the same way.
