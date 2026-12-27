@@ -24,7 +24,8 @@
   `--color-brand: #0CA678` (teal), used only on focus, active tool and primary buttons.
 - Chrome greys (dark): `--ui-bg #1E1F22`, `--ui-panel #26282C`, `--ui-raised #2E3035`, `--ui-border #3A3D42`,
   text `#E3E5E8` / muted `#9BA1A8`. Light theme: inverse neutrals. The canvas surround defaults to `#3A3A3A`
-  in both themes (user-adjustable).
+  in both themes (user-adjustable). `color-scheme` follows the theme, so what Chromium draws itself does, too
+  (scrollbars, checkboxes, lists).
 - Typography: system UI font at 12–13 px in panels (dense), with tabular numbers in numeric fields.
 - Icons: a custom 20 px tool icon set drawn to be distinct from Adobe's (Lucide as the base where suitable).
   Each tool icon has a tooltip with its name, shortcut and a short animated hint (optional).
