@@ -124,6 +124,8 @@ All notable changes to ImageEditor are documented here. The format follows
 - Gradient (Shift+G): drag across the image for a linear, radial, angle, reflected or diamond gradient from
   the foreground to the background colour (or to transparent, black to white, a spectrum), with a blend
   mode, opacity, reverse and dither. It stays inside the selection.
+- Your own gradients: Edit Gradient… in the Gradient tool's options adds, moves, recolours and removes colour
+  stops, each with its own opacity, and saves the result under a name for all documents.
 - Paint Bucket (G): click to fill the area of similar colour with the foreground colour. It has the Magic
   Wand's options (tolerance, contiguous, anti-alias, sample all layers) and stays inside the selection.
 - Long history on big images: steps beyond the memory budget (Preferences › Performance) are kept on disk
@@ -212,6 +214,11 @@ All notable changes to ImageEditor are documented here. The format follows
   as they were.
 
 ### Fixed
+- PSD files in another colour space, such as Adobe RGB or Display P3, open in the right colours. Exported PSD files say
+  that their colours are sRGB.
+- Dialogs: the arrow keys move the colour in the colour picker's square, and Enter after a preset's name in New
+  Document saves the preset instead of creating the document. After a click on plain text in a dialog, or when the
+  button in use goes away, Escape still closes the dialog, and shortcuts no longer reach the document behind it.
 - A filter, adjustment or resize that was still running no longer stops when you change a setting or move a panel.
 - On a transparent document a brush stroke did not show until you let go of the mouse button, and layers in a group
   could be missing on screen after a layer with a blend mode or an adjustment.
@@ -237,6 +244,10 @@ All notable changes to ImageEditor are documented here. The format follows
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
 - Painting right after the graphics card was reset did nothing, without a word. Now the app says that the graphics
   are restarting.
+- On Windows, saving or exporting over a file could fail for lack of permission because another program, such as a
+  virus scanner, was just looking at it. The app now tries again for up to two seconds.
+- At its first start on Windows and Linux the app fetched a spelling dictionary from Google, which it never used. It
+  no longer does: without update checks, model downloads and crash reports it contacts nobody on the internet.
 - If the settings or the list of recent files could not be saved once, for example because the disk was full, later
   changes were not saved either until the app was started again.
 

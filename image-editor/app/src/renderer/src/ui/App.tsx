@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { MenuCommandId } from '@shared/menu';
-import type { PanelId } from '@shared/settings';
+import { MAX_SAVED_GRADIENTS, type PanelId } from '@shared/settings';
 import {
   Editor,
   isPaintTool,
@@ -28,9 +28,11 @@ import { TextEditor, textSelection } from './components/TextEditor';
 import { HANDLE_CURSORS } from '../engine/tools/crop';
 import { transformCursor, turnResizeCursor } from '../engine/tools/transform';
 import { ADJUSTMENT_KINDS, type AdjustmentKind } from '../engine/ops/adjust';
+import { presetStops } from '../engine/ops/gradient';
 import { BrushCursor } from './components/BrushCursor';
 import { Button } from './components/Button';
 import { ColorPickerDialog } from './components/ColorPickerDialog';
+import { GradientDialog } from './components/GradientDialog';
 import { CropOverlay } from './components/CropOverlay';
 import {
   CanvasSizeDialog,
@@ -73,6 +75,7 @@ import { ToolBar } from './components/ToolBar';
 import { UnsavedDialog } from './components/UnsavedDialog';
 import { UpdateBanner } from './components/UpdateBanner';
 import { Welcome } from './components/Welcome';
+import { toSaved, type NamedGradient } from './gradients';
 import { useFileActions, type NewDocumentSpec } from './useFileActions';
 import { useShortcuts } from './useShortcuts';
 import { useClipboard } from './useClipboard';
@@ -150,6 +153,12 @@ function pickerColour(picking: Picking, snap: EditorSnapshot): [number, number, 
   return c ? [c[0], c[1], c[2]] : [0, 0, 0];
 }
 
+/** What the gradient editor starts from (FR-PNT-04): the user's own gradient, or the colours of the preset. */
+function gradientInUse(snap: EditorSnapshot): NamedGradient {
+  const { custom, preset } = snap.options.gradient;
+  return custom ?? { name: '', stops: presetStops(preset, snap.colors.foreground, snap.colors.background) };
+}
+
 /** One history scratch file per window, shared by its documents and by an Editor rebuilt after a GPU reset. */
 const scratchStore = new OpfsSpillStore();
 
@@ -159,6 +168,7 @@ export function App() {
   const [newOpen, setNewOpen] = useState(false);
   const [engineNotice, setEngineNotice] = useState<string | null>(null);
   const [picking, setPicking] = useState<Picking | null>(null);
+  const [gradientOpen, setGradientOpen] = useState(false);
   const [imageDialog, setImageDialog] = useState<
     'imageSize' | 'canvasSize' | 'rotate' | 'trim' | 'newGuide' | null
   >(null);
@@ -288,6 +298,20 @@ export function App() {
     backgroundColor: snap?.colors.background ?? ([255, 255, 255] as [number, number, number]),
   };
   const { openRef } = files;
+
+  // The user's own gradients (FR-PNT-04).
+  const { gradients } = prefs.settings.tools;
+  const saveGradient = (g: NamedGradient) => {
+    const others = gradients.filter((x) => x.name !== g.name);
+    void prefs.update({ tools: { gradients: [...others, toSaved(g)].slice(-MAX_SAVED_GRADIENTS) } });
+    editor?.setToolOptions('gradient', { custom: g });
+    setGradientOpen(false);
+  };
+  const deleteGradient = (name: string) => {
+    void prefs.update({ tools: { gradients: gradients.filter((x) => x.name !== name) } });
+    editor?.setToolOptions('gradient', { custom: null });
+    setGradientOpen(false);
+  };
 
   // A window opened for a tab dragged out of another one shows that document (FR-DOC-03).
   const { reportError } = files;
@@ -621,6 +645,8 @@ export function App() {
           }}
           onFit={() => editor.fitToScreen()}
           onEditTextColor={() => setPicking('text')}
+          savedGradients={gradients}
+          onEditGradient={() => setGradientOpen(true)}
           onEditShapeColor={(which) => setPicking(which === 'fill' ? 'shapeFill' : 'shapeStroke')}
           onActualSize={() => editor.zoomTo(1)}
           rotation={snap.rotation}
@@ -814,6 +840,18 @@ export function App() {
             else editor.setToolOptions('shape', picking === 'shapeFill' ? { fill: rgba } : { stroke: rgba });
             setPicking(null);
           }}
+        />
+      )}
+      {gradientOpen && snap && (
+        <GradientDialog
+          initial={gradientInUse(snap)}
+          onSave={saveGradient}
+          onDelete={
+            gradients.some((g) => g.name === snap.options.gradient.custom?.name)
+              ? () => deleteGradient(snap.options.gradient.custom!.name)
+              : null
+          }
+          onCancel={() => setGradientOpen(false)}
         />
       )}
       {imageDialog === 'imageSize' && snap?.doc && editor && (

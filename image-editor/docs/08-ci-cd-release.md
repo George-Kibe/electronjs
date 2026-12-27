@@ -32,9 +32,14 @@ secrets, and Actions pinned by SHA. Only the differences are listed here.
 
 ### `image-editor-nightly.yml`
 
-Full golden set, E2E on `{windows-latest, macos-latest, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm}`,
-fuzzing for 30 min, the benchmark suite (results pushed to a `bench-history` branch as JSON and charted),
-and memory soak tests. Failures open an issue.
+**As built (M5 slice 3e):** the benchmarks ([07 §6](07-testing-strategy.md#6-performance-budgets-nightly-bench-linux-ci--manual-matrix-on-real-gpus-before-release)),
+every night on `ubuntu-24.04`, and on pull requests that change them. The page of the run shows the table, and the
+artifact `image-editor-bench` keeps the numbers as JSON for 90 days. A number over its limit fails the run, and GitHub
+then writes to whoever set the schedule.
+
+Planned, not built: E2E on `{macos-15-intel, ubuntu-24.04-arm}`, fuzzing for 30 min, a `bench-history` branch with
+charts, memory soak tests, and an issue for each failure. The golden set and E2E on the three systems run on every
+pull request instead.
 
 ### `image-editor-update-goldens.yml` (manual dispatch)
 
