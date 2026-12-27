@@ -102,6 +102,23 @@ export const PrivacySettings = z.looseObject({
   crashReports: z.boolean().default(false),
 });
 
+/** A gradient the user saved (FR-PNT-04): colour stops with a position and an opacity of 0..1. */
+export const MAX_GRADIENT_STOPS = 32;
+export const MAX_SAVED_GRADIENTS = 50;
+const unit = z.number().min(0).max(1);
+export const SavedGradient = z.object({
+  name: z.string().min(1).max(60),
+  stops: z
+    .array(z.object({ at: unit, color: hexColor, alpha: unit }))
+    .min(2)
+    .max(MAX_GRADIENT_STOPS),
+});
+export type SavedGradient = z.infer<typeof SavedGradient>;
+
+export const ToolsSettings = z.looseObject({
+  gradients: z.array(SavedGradient).max(MAX_SAVED_GRADIENTS).default([]),
+});
+
 /** Command id → its shortcuts, only where they differ from the defaults; [] = none (patches: strict). */
 const Shortcuts = z.record(z.string().max(80), z.array(ChordSchema).max(4));
 
@@ -132,6 +149,7 @@ export const Settings = z.looseObject({
   updates: UpdatesSettings.default(() => UpdatesSettings.parse({})),
   privacy: PrivacySettings.default(() => PrivacySettings.parse({})),
   workspace: WorkspaceSettings.default(() => WorkspaceSettings.parse({})),
+  tools: ToolsSettings.default(() => ToolsSettings.parse({})),
   keyboard: KeyboardSettings.default(() => KeyboardSettings.parse({})),
 });
 export type Settings = z.infer<typeof Settings>;
@@ -158,6 +176,7 @@ export const SettingsPatch = z.strictObject({
   updates: patchOf(UpdatesSettings).optional(),
   privacy: patchOf(PrivacySettings).optional(),
   workspace: patchOf(WorkspaceSettings).optional(),
+  tools: patchOf(ToolsSettings).optional(),
   // Not patchOf: a patch with an unreadable shortcut is refused, not cleaned up as on load.
   keyboard: z.strictObject({ shortcuts: Shortcuts.optional() }).optional(),
 });
@@ -168,6 +187,7 @@ export type SettingsPatch = {
   updates?: Partial<Settings['updates']>;
   privacy?: Partial<Settings['privacy']>;
   workspace?: Partial<Settings['workspace']>;
+  tools?: Partial<Settings['tools']>;
   keyboard?: Partial<Settings['keyboard']>;
 };
 
@@ -184,6 +204,7 @@ export function applyPatch(settings: Settings, patch: SettingsPatch): Settings {
     updates: { ...settings.updates, ...p.updates },
     privacy: { ...settings.privacy, ...p.privacy },
     workspace: { ...settings.workspace, ...p.workspace },
+    tools: { ...settings.tools, ...p.tools },
     keyboard: { ...settings.keyboard, ...p.keyboard },
   });
 }

@@ -161,6 +161,17 @@
   (an ordered, reorderable list of action cards with settings) → **3. Output** (folder, naming pattern,
   overwrite policy). Run → per-file progress list plus a summary. Save as preset.
 
+### 5.10 Gradient editor
+
+- "Edit Gradient…" in the Gradient tool's options opens it with the colours in use (FR-PNT-04).
+- The bar shows the gradient as it is painted, with one marker per colour stop. Click below the bar to add a stop
+  with the colour that the gradient has there. Drag a marker to move it.
+- Every marker is a slider for the keyboard: arrow keys move it by 1 %, with Shift by 10 %, Home and End to the ends,
+  Delete removes it. Two stops always stay.
+- Colour, position and opacity of the chosen stop also have fields, and "Add Stop" and "Remove Stop" do the rest.
+- Save needs a name. It keeps the gradient for all documents and chooses it for the tool. "Colours" lists the saved
+  gradients after the built-in ones, and "Delete Gradient" removes the one in use.
+
 ## 6. Keyboard shortcuts
 
 Defaults follow Photoshop where applicable. Ctrl = ⌘ on macOS, Alt = ⌥.

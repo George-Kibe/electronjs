@@ -326,8 +326,8 @@ start only after approval):
         uses the compositor's CPU reference, within the selection, keeping alpha when transparency is locked;
         one undo step, computed in bands on the ops worker pool (`ops/gradient.ts`): a 24 MP gradient takes
         about 0.6 s on the 4-core laptop. A golden sheet covers the five types
-        at three settings. Not yet: editing a gradient's stops and saving custom presets (FR-PNT-04's
-        "custom presets"), which needs a gradient editor. E2E green on 3 OSes (run 46065389156).
+        at three settings. Editing a gradient's stops and saving custom presets came with M5 (slice 6b). E2E
+        green on 3 OSes (run 46065389156).
 - [x] Slice 2 — Clone Stamp (S; FR-PNT-05), brush blend modes and "Lock transparent pixels" for every
       painting tool (FR-PNT-10)
   - [x] 2a Clone Stamp (FR-PNT-05). As built: S. Alt-click sets the source (a crosshair marks it, and during

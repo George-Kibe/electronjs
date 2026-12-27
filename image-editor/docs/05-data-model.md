@@ -199,7 +199,8 @@ before `ready`); a damaged file is set aside as `settings.json.damaged-<time>` a
 fields from newer versions are kept on save. M1 implements `general` (theme, interface scale, canvas
 surround, brush cursor, linear light for Image Size), `performance` (history steps, memory budget, GPU), `files.autosaveMinutes`,
 `updates.channel` and `privacy.crashReports`, plus `workspace` (preset, panel order/visibility/sizes, dock width); the other
-sections arrive with their features. The planned full schema:
+sections arrive with their features. Of `tools`, only `gradients` is kept so far (FR-PNT-04): up to 50 gradients, each
+with a name and 2 to 32 stops `{ at: 0–1, color: '#RRGGBB', alpha: 0–1 }`. The planned full schema:
 
 ```ts
 const Settings = z.object({

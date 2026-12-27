@@ -124,6 +124,8 @@ All notable changes to ImageEditor are documented here. The format follows
 - Gradient (Shift+G): drag across the image for a linear, radial, angle, reflected or diamond gradient from
   the foreground to the background colour (or to transparent, black to white, a spectrum), with a blend
   mode, opacity, reverse and dither. It stays inside the selection.
+- Your own gradients: Edit Gradient… in the Gradient tool's options adds, moves, recolours and removes colour
+  stops, each with its own opacity, and saves the result under a name for all documents.
 - Paint Bucket (G): click to fill the area of similar colour with the foreground colour. It has the Magic
   Wand's options (tolerance, contiguous, anti-alias, sample all layers) and stays inside the selection.
 - Long history on big images: steps beyond the memory budget (Preferences › Performance) are kept on disk

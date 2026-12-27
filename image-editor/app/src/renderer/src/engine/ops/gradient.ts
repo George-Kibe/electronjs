@@ -89,6 +89,13 @@ export function sampleStops(stops: readonly GradientStop[], t: number, out: Floa
   out[3] = a.alpha + (b.alpha - a.alpha) * f;
 }
 
+/** The gradient's colour at `at` as a stop: adding it there changes nothing that can be seen. */
+export function stopAt(stops: readonly GradientStop[], at: number): GradientStop {
+  const c = new Float32Array(4);
+  sampleStops(stops, at, c);
+  return { at, color: [to8(c[0]! * 255), to8(c[1]! * 255), to8(c[2]! * 255)], alpha: c[3]! };
+}
+
 /** Colours at LUT_SIZE positions: under 0.07 of a level apart for any two stops, far below dither. */
 const LUT_SIZE = 4096;
 
