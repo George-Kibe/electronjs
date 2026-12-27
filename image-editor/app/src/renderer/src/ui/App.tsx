@@ -54,6 +54,7 @@ import { AdjustmentDialog, PropertiesPanel } from './components/PropertiesPanel'
 import { HistogramPanel } from './components/HistogramPanel';
 import { FilterDialog } from './components/FilterDialog';
 import { LayerStyleDialog } from './components/LayerStyleDialog';
+import { LicensesDialog } from './components/LicensesDialog';
 import { PreferencesDialog } from './components/PreferencesDialog';
 import { Scrollbars } from './components/Scrollbars';
 import { SelectionOverlay } from './components/SelectionOverlay';
@@ -169,6 +170,7 @@ export function App() {
   const canvasHost = useRef<HTMLDivElement>(null);
   const swatches = useSwatches();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [licensesOpen, setLicensesOpen] = useState(false);
   const [totalMemoryBytes, setTotalMemoryBytes] = useState(8 * 1024 ** 3);
   const [appInfo, setAppInfo] = useState<{
     version: string;
@@ -436,6 +438,7 @@ export function App() {
       'view.fit': () => editor?.fitToScreen(),
       'view.actualSize': () => editor?.zoomTo(1),
       'help.checkForUpdates': updates.check,
+      'help.licenses': () => setLicensesOpen(true),
       'select.all': () => editor?.selectAll(),
       'select.deselect': () => editor?.deselect(),
       'select.reselect': () => editor?.reselect(),
@@ -855,6 +858,7 @@ export function App() {
         />
       )}
       <AiModelDialog ai={ai} models={models} />
+      {licensesOpen && <LicensesDialog onClose={() => setLicensesOpen(false)} />}
       {snap?.fading && editor && (
         <FadeDialog
           fading={snap.fading}

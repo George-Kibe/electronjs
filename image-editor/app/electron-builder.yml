@@ -7,6 +7,8 @@ directories:
   buildResources: build
 files:
   - out/**/*
+  # The same list as the app's licenses.json, for the release page.
+  - '!out/licenses.txt'
   - package.json
   # Only the package's own architecture: one node_modules holds sharp's binaries for all that are built.
   - '!**/node_modules/@img/sharp-!(*-${arch})/**'
@@ -35,6 +37,11 @@ nsis:
   allowElevation: true
 mac:
   category: public.app-category.graphics-design
+  # The licenses of Chromium and Node.js (Help › Third-Party Licenses). On the other systems they are beside the
+  # program already.
+  extraResources:
+    - from: node_modules/electron/dist/LICENSES.chromium.html
+      to: LICENSES.chromium.html
   hardenedRuntime: true
   target:
     - target: dmg

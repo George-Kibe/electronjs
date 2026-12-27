@@ -38,6 +38,7 @@ export function menuTemplate(
             label: PRODUCT_NAME,
             submenu: [
               { role: 'about' },
+              cmd('Third-Party Licenses…', 'help.licenses'),
               cmd('Check for Updates…', 'help.checkForUpdates'),
               { type: 'separator' },
               cmd('Settings…', 'app.preferences'),
@@ -372,6 +373,7 @@ export function menuTemplate(
             submenu: [
               cmd('Check for Updates…', 'help.checkForUpdates'),
               { type: 'separator' },
+              cmd('Third-Party Licenses…', 'help.licenses'),
               { role: 'about', label: `About ${PRODUCT_NAME}` },
             ],
           } as MenuItemConstructorOptions,

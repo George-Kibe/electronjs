@@ -138,6 +138,8 @@ with these specifics:
 
 - pnpm frozen lockfile, `onlyBuiltDependencies` (sharp, electron) for install scripts, Renovate, CodeQL,
   `pnpm audit`, gitleaks, SBOM per release, and Actions pinned by SHA.
+- Every build lists what it packs, with the licenses (docs/08 §2), and stops at a license that nobody has looked at
+  or a library that is new in sharp's binaries.
 - **sharp/libvips updates are security updates.** Track libvips CVEs and ship within 14 days of a critical
   fix in a bundled codec (for example a libwebp-class bug).
 

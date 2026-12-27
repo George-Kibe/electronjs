@@ -55,6 +55,8 @@ function setup(over: Partial<HandlerDeps> = {}, launchPaths: string[] = []) {
     defaultDir: dir,
     setDocumentEdited: vi.fn(),
     closeWindow: vi.fn(),
+    chromiumLicenses: join(dir, 'LICENSES.chromium.html'),
+    showInFolder: vi.fn(),
     updates: {
       getStatus: vi.fn(() => ({ state: 'idle' as const, checkedAt: null })),
       check: vi.fn(async () => undefined),
@@ -90,6 +92,17 @@ function setup(over: Partial<HandlerDeps> = {}, launchPaths: string[] = []) {
 }
 
 describe('IPC handlers', () => {
+  it('app.showChromiumLicenses shows that one file, or says that it is not there', async () => {
+    const { handlers, deps, event } = setup();
+    await expect(handlers['app.showChromiumLicenses'](undefined, event)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    expect(deps.showInFolder).not.toHaveBeenCalled();
+    writeFileSync(deps.chromiumLicenses, '<html>');
+    await handlers['app.showChromiumLicenses'](undefined, event);
+    expect(deps.showInFolder).toHaveBeenCalledWith(deps.chromiumLicenses);
+  });
+
   it('records recent files by ref and reopens them by id, dropping files that are gone', async () => {
     const { handlers, deps, event } = setup();
     const ref = (await handlers['dialog.openImage'](undefined, event))!;

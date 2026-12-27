@@ -6,6 +6,8 @@ All notable changes to ImageEditor are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Help › Third-Party Licenses (in the app menu on macOS) lists everything the app contains from others: name,
+  version, the full license text, and where to find the source code of the parts under the LGPL.
 - Selections: Rectangular and Elliptical Marquee (M, Shift+M) with New, Add (Shift), Subtract (Alt) and
   Intersect (Shift+Alt), Shift for a square or circle, Alt to draw from the centre, a fixed ratio or size,
   and smooth ellipse edges. Select › All (Ctrl+A), Deselect (Ctrl+D), Reselect (Ctrl+Shift+D) and Inverse

@@ -1,11 +1,23 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  net,
+  protocol,
+  session,
+  shell,
+} from 'electron';
 import { writeFileSync } from 'node:fs';
 import { homedir, hostname, totalmem, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { MovedDocument } from '@shared/ipc-contract';
 import { effectiveKeymap } from '@shared/keymap';
 import type { Settings } from '@shared/settings';
 import { APP_HOST, APP_ORIGIN, APP_SCHEME, PRODUCT_NAME } from '@shared/constants';
+import { CHROMIUM_LICENSES_FILE } from '@shared/licenses';
 import { CloseGuard } from './close-guard';
 import { createHandlers } from './ipc/handlers';
 import { registerIpc } from './ipc/router';
@@ -345,6 +357,12 @@ if (!app.requestSingleInstanceLock()) {
           const win = BrowserWindow.fromWebContents(sender);
           if (win) guards.get(win)?.allowClose();
         },
+        // Beside the program, where Electron has it; inside a Mac app, among its resources (electron-builder.yml).
+        chromiumLicenses: join(
+          process.platform === 'darwin' && app.isPackaged ? process.resourcesPath : dirname(process.execPath),
+          CHROMIUM_LICENSES_FILE,
+        ),
+        showInFolder: (path) => shell.showItemInFolder(path),
         openDocumentWindow: (handover, at) => void createWindow(handover, at),
         takeHandover: (sender) => {
           const h = handovers.get(sender.id) ?? null;

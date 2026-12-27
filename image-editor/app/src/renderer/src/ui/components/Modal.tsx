@@ -36,7 +36,7 @@ export function Modal({
     const focusables = () =>
       [
         ...(node?.querySelectorAll<HTMLElement>(
-          'button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
+          'button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])',
         ) ?? []),
       ].filter((el) => !el.hasAttribute('disabled'));
     (node?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0])?.focus();

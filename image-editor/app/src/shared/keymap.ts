@@ -84,6 +84,7 @@ export type KeymapCommand = {
 /** Menu commands in menu order, then the tools (docs/03 §4). */
 export const KEYMAP_COMMANDS: readonly KeymapCommand[] = [
   { id: 'help.checkForUpdates', group: 'Help', label: 'Check for Updates…', keys: [] },
+  { id: 'help.licenses', group: 'Help', label: 'Third-Party Licenses…', keys: [] },
   { id: 'app.preferences', group: 'Edit', label: 'Preferences…', keys: ['Mod+,'] },
   { id: 'file.new', group: 'File', label: 'New…', keys: ['Mod+N'] },
   { id: 'file.open', group: 'File', label: 'Open…', keys: ['Mod+O'] },
