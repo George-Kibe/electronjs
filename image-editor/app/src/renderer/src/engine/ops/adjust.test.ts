@@ -196,6 +196,28 @@ describe('adjustments: CPU reference (FR-ADJ-01)', () => {
     expect([...all[0]![1].subarray(16, 20)]).toEqual([55, 215, 165, 128]);
   });
 
+  it('adjustTiles: a table alone gives exactly what the reference does for each colour', () => {
+    const data = new Uint8Array(256 * 256 * 4);
+    for (let i = 0; i < data.length; i++) data[i] = i % 4 === 3 ? 1 + (i % 255) : (i * 97 + (i >> 9)) & 255;
+    const kinds: Adjustment[] = [
+      { kind: 'invert' },
+      { ...defaultAdjustment('posterize') },
+      { ...(defaultAdjustment('exposure') as Extract<Adjustment, { kind: 'exposure' }>), exposure: 0.7 },
+    ];
+    for (const adjustment of kinds) {
+      const prepared = prepareAdjustment(adjustment);
+      expect([adjustment.kind, prepared.stage, prepared.lut !== null]).toEqual([adjustment.kind, 0, true]);
+      const [[, out]] = adjustTiles([['0,0', data]], prepared, null) as [[string, Uint8Array]];
+      let wrong = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const rgb = adjustPixel(prepared, data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255);
+        const expected = [...rgb.map((v) => Math.round(v * 255)), data[i + 3]!];
+        if (expected.some((v, c) => out[i + c] !== v)) wrong++;
+      }
+      expect([adjustment.kind, wrong]).toEqual([adjustment.kind, 0]);
+    }
+  });
+
   it('photo filter: density 0 changes nothing; a warm filter warms, keeping luma', () => {
     expect(
       run(

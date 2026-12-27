@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { runOpsJob, type LayerTiles, type OpsJob } from '../engine/ops/jobs';
+import { freeBuffers } from '../engine/tiles/free';
 
 /**
  * CPU ops worker (docs/02 §2): resampling for Image Size and arbitrary rotation, off the UI thread. Results
@@ -32,5 +33,7 @@ self.onmessage = (event: MessageEvent<{ id: number; job: OpsJob }>) => {
       ok: false,
       message: 'Something went wrong while processing the image.',
     } satisfies OpsResponse);
+  } finally {
+    freeBuffers(job); // this worker's copy of the pixels
   }
 };

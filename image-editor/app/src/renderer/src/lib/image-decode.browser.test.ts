@@ -43,13 +43,22 @@ beforeAll(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+/** The first word of a case's name. */
+const FORMATS = ['png', 'apng', 'jpeg', 'webp', 'gif', 'avif', 'bmp'];
+const formatOf = (c: BrowserCase) => c.name.split(' ')[0]!;
+
 describe('decodeImage (ADR-0013)', () => {
-  it('gives the pixels sharp gives, for every kind of file', async () => {
+  it('is compared with sharp on more than 60 files, none of them of a format left out below', () => {
     const compared = cases.filter((c) => c.want);
     expect(compared.length).toBeGreaterThan(60);
+    expect([...new Set(compared.map(formatOf))].sort()).toEqual([...FORMATS].sort());
+  });
+
+  // One test each: all of them together take 15 s on a slow CI machine.
+  it.each(FORMATS)('gives the pixels sharp gives, for every kind of %s', async (format) => {
     const results: Record<string, unknown> = {};
     const wanted: Record<string, unknown> = {};
-    for (const { name, want, tolerance } of compared) {
+    for (const { name, want, tolerance } of cases.filter((c) => c.want && formatOf(c) === format)) {
       let stored: Uint8Array | null = null;
       const image = await decoded(file(name), (rgba, ...profile) => {
         stored = rgba.slice();

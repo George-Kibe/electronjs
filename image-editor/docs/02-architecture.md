@@ -120,6 +120,9 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
   without changing the document version, so a job running meanwhile keeps its result. While tiles are
   being written, the status bar says "writing history to disk…".
 - Masks and selection use 1-byte tiles.
+- **Copies for workers** are freed when the job is done (*as built, M5 slice 3:* `engine/tiles/free.ts`), and
+  so is the decoded image once it is cut into tiles. Left to the garbage collector they stayed for minutes: a
+  worker that waits for its next job hardly ever collects.
 
 ## 5. GPU pipeline (WebGL2)
 
@@ -128,10 +131,13 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
 - **CPU tiles are the source of truth. GPU textures are a cache** (LRU, bounded by a VRAM budget estimated
   from `MAX_TEXTURE_SIZE` and a conservative default of 1 GB). This makes context loss recoverable
   (NFR-REL-02): on `webglcontextrestored`, the cache is dropped and re-uploaded lazily.
-  *As built (M2 slice 8):* `TextureCache` keeps up to 4096 tile textures in one frame. Beyond 1024 it drops,
-  after each frame, the textures that frame did not draw: tiles out of view, and tiles no longer in the
-  document. Every edit makes new tiles, so without this the old ones (now held only by history, or by
-  nothing) filled GPU memory; eight 24 MP edits ran a macOS CI runner out of memory.
+  *As built (M2 slice 8, M5 slice 3):* when a frame leaves more than 512 MB of tile textures, `TextureCache`
+  shrinks those it did not draw to 64×64 and then drops them, the oldest first. What a frame draws is always
+  kept. One that would need more than 1 GB is drawn from smaller textures.
+  Every edit makes new tiles, so the old ones (now held only by history, or by nothing) would fill GPU memory.
+  Of the tiles that are in no open document any more, only the newest 512 keep their textures, enough to undo an
+  edit of a whole 24 MP layer at once. This limit is a number, not a size: eight 24 MP edits ran a macOS CI
+  runner out of memory at about 3,000 textures, with full-size ones in M2 as well as with small ones in M5.
 - Tile textures are `RGBA8`. Intermediate framebuffers use `RGBA16F` when `EXT_color_buffer_float` is
   available (it is on ANGLE and SwiftShader). Otherwise they use `RGBA8` with dithering.
 - The compositor works in **premultiplied alpha** internally (converting on texture sample), and blends in
@@ -142,6 +148,15 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
 1. The viewport determines the visible tile range at the current zoom level. Below 50 % zoom, the
    compositor uses **mip levels** (per-tile downsampled textures generated lazily) to cap the texture
    bandwidth.
+   *As built (M5 slice 3):* each time the zoom halves, so do the sides of the tile textures (down to 8×8), so
+   that a screen pixel always has at least one pixel of its own. They look the same as the mipmap that would be
+   drawn from the full tile. `reduce.frag` makes one from the uploaded tile in a single draw (a premultiplied
+   box average; CPU reference `tiles/reduce.ts`). 16 textures take turns receiving the tiles, because on macOS
+   an upload waits until the GPU has finished with the texture. After zooming in, a tile is drawn from the
+   texture it has until it is its turn for a sharper one: 32 per frame while the view moves, 256 once it rests.
+   A layer that Free Transform enlarges gets the size its own pixels need. Before this, 24 MP × 20 layers in
+   view (7,680 tiles, more than any cache holds) were uploaded again for every frame: 1.7 s each on Iris Xe, 60
+   fps since.
    *Rotate View (FR-NAV-03, M4 slice 3b):* zoom and pan place the document in an upright frame
    (u = doc · zoom + pan), and the rotation turns that frame about the view's centre
    (screen = C + R · (u − C)); with no rotation the mapping is the old one exactly. The turn is folded
@@ -276,8 +291,9 @@ original by the selection's coverage.
 - **Separable blurs** (Gaussian, Box, and the Unsharp Mask/Sharpen blur) stream the rows. Each row is
   blurred along itself, then fed through running-sum stages down the columns, so every pixel is blurred
   once per direction. Gaussian is three boxes (Kovesi) above radius 3, and an exact kernel below.
-- **Parallelism:** `lib/ops.ts` splits filter jobs into bands of tile rows across a pool of up to 4 ops
-  workers, started when the page is idle. Each band gets only the tiles it reads.
+- **Parallelism:** `lib/ops.ts` splits filters, gradients and destructive adjustments into bands of tile rows
+  across a pool of up to 4 ops workers, started when the page is idle. Each band gets only the tiles it
+  reads. An adjustment gets only the tiles the selection touches; the others stay the very same objects.
 - **Preview:** the full-resolution result for the tiles in view (no proxy yet), recomputed 120 ms after
   the last change, one job at a time, with stale results dropped. The commit is `replaceLayers` (one
   undo step); there is no separate `FilterCommand`.
