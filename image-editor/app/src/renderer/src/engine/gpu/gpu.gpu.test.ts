@@ -1871,6 +1871,59 @@ describe('texture cache (ADR-0003, docs/02 §5.2)', () => {
     expect(small.textures.bytes).toBeLessThan(full.textures.bytes / 3.9);
   });
 
+  it('reduces many tiles in one frame, each into its own texture', () => {
+    const gl = context(4, 4);
+    const cache = new TextureCache(gl);
+    const tiles = Array.from({ length: 40 }, (_, i) => pattern(i)); // more than there are upload textures
+    cache.beginFrame({ scale: 1 / 8 });
+    const textures = tiles.map((t) => cache.get(t));
+    for (const [i, t] of tiles.entries())
+      expect(difference(read(gl, textures[i]!, 3), reduceTile(t, 3)).max, `tile ${i}`).toBeLessThanOrEqual(1);
+    cache.dispose();
+  });
+
+  it('keeps the textures of all open tiles, but only the newest of those that edits replaced', () => {
+    const gl = context(4, 4);
+    const cache = new TextureCache(gl, undefined, undefined, 4);
+    const outOfView = Array.from({ length: 10 }, (_, i) => pattern(i));
+    let layer: Tile[] = [];
+    cache.openTiles = () => [...outOfView, ...layer];
+    const frame = (tiles: Tile[]) => {
+      cache.beginFrame({ scale: 1 / 32 });
+      const drawn = tiles.map((t) => cache.get(t));
+      cache.endFrame();
+      return drawn;
+    };
+    const kept = frame(outOfView);
+    const states = Array.from({ length: 8 }, (_, edit) => {
+      layer = [0, 1, 2].map((i) => pattern(100 + edit * 3 + i));
+      return frame(layer);
+    });
+    expect(kept.every((t) => gl.isTexture(t))).toBe(true);
+    const alive = states.map((s) => s.filter((t) => gl.isTexture(t)).length);
+    expect(alive.slice(0, 5)).toEqual([0, 0, 0, 0, 0]);
+    expect(alive.slice(6)).toEqual([3, 3]); // what is drawn, and one undo
+    expect(cache.size).toBeLessThanOrEqual(10 + 3 + 4 + 2);
+    cache.dispose();
+  });
+
+  it('the editor counts the tiles of every tab as open', () => {
+    const editor = new Editor(editorCanvas());
+    const { textures } = (editor as unknown as { compositor: Compositor }).compositor;
+    editor.newDocument(2 * TILE_SIZE, TILE_SIZE);
+    editor.addLayer();
+    const first = editor.exportState().doc!;
+    first.layers.push(createRasterLayer('painted', grid(2, 1, 40)));
+    editor.newDocument(TILE_SIZE, TILE_SIZE);
+    const second = editor.exportState().doc!;
+    const ids = (doc: Document) =>
+      doc.layers.flatMap((l) => (l.type === 'raster' ? [...l.tiles.entries()].map(([, t]) => t.id) : []));
+    expect(new Set([...textures.openTiles()].map((t) => t.id))).toEqual(
+      new Set([...ids(first), ...ids(second)]),
+    );
+    editor.dispose();
+  });
+
   it('zooming in draws the textures there are and sharpens them over the next frames', () => {
     const cache = new TextureCache(context(4, 4));
     const tiles = Array.from({ length: 40 }, (_, i) => pattern(i));

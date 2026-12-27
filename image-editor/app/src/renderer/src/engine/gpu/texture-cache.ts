@@ -9,6 +9,8 @@ const MAX_LEVEL = 5;
 const SMALL_LEVEL = 2;
 /** Tiles that may be sharpened in one frame while the view moves (about 7 ms), and when it rests. */
 const SHARPEN = { moving: 32, resting: 256 };
+/** Full-size textures that take turns receiving the tiles to reduce. Metal waits for the GPU before it fills one again. */
+const UPLOADS = 16;
 
 /** GPU memory of a tile's texture at 1/2^level of its size, with its mipmaps down to 1×1. */
 export const textureBytes = (level: number) => (4 * (4 * (TILE_SIZE >> level) ** 2 - 1)) / 3;
@@ -42,9 +44,12 @@ type FrameOptions = {
  * mipmap that would be drawn. Otherwise 20 layers of 24 MP, all in view, would need 2.7 GB in every frame. When
  * the view zooms in, a tile is drawn from the texture it has until it is its turn for a sharper one.
  *
- * Beyond `keepBytes`, after a frame, the textures that it did not draw shrink and then go, the oldest first: tiles
- * out of view, and tiles no longer in the document at all (every edit makes new tiles). A frame that would need
- * more than `frameBytes` is drawn from smaller textures.
+ * Beyond `keepBytes`, after a frame, the textures that it did not draw shrink and then go, the oldest first. A frame
+ * that would need more than `frameBytes` is drawn from smaller textures.
+ *
+ * Every edit makes new tiles. Of those that are no longer in an open document (`openTiles`), only the newest
+ * `keepReplaced` keep their textures, for a quick undo. This limit is a number, because small textures cost the
+ * system about as much as large ones: macOS in a virtual machine ran out of memory at 3,000, whatever their size.
  */
 export class TextureCache {
   private readonly textures = new Map<number, Entry>();
@@ -53,13 +58,21 @@ export class TextureCache {
   private level = 0;
   private allowance = 0;
   private blurred = false;
-  private reduce: { program: Program; source: WebGLTexture; framebuffer: WebGLFramebuffer } | null = null;
+  private reduce: { program: Program; uploads: WebGLTexture[]; framebuffer: WebGLFramebuffer } | null = null;
+  /** With more textures than this, some may belong to replaced tiles beyond the limit. */
+  private lookAgain: number;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
     private readonly keepBytes = 512 * 1024 ** 2,
     private readonly frameBytes = 1024 ** 3,
-  ) {}
+    private readonly keepReplaced = 512,
+  ) {
+    this.lookAgain = keepReplaced;
+  }
+
+  /** The tiles of all open documents, in view or not. The owner sets it. */
+  openTiles: () => Iterable<Tile> = () => [];
 
   /** A frame starts: the textures it draws are kept by endFrame. */
   beginFrame({ scale = 1, tiles = 0, moving = false }: FrameOptions = {}): void {
@@ -70,8 +83,9 @@ export class TextureCache {
     while (this.level < MAX_LEVEL && tiles * textureBytes(this.level) > this.frameBytes) this.level++;
   }
 
-  /** A frame ended: over the limit, make room. */
+  /** A frame ended: over a limit, make room. */
   endFrame(): void {
+    if (this.textures.size > this.lookAgain) this.dropReplaced();
     if (this.used > this.keepBytes) this.trim();
   }
 
@@ -121,7 +135,9 @@ export class TextureCache {
       gl.texImage2D(TEXTURE_2D, 0, RGBA8, TILE_SIZE, TILE_SIZE, 0, RGBA, UNSIGNED_BYTE, data);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     } else {
-      const { program, source, framebuffer } = (this.reduce ??= this.reducer());
+      const { program, uploads, framebuffer } = (this.reduce ??= this.reducer());
+      const source = uploads.shift()!;
+      uploads.push(source);
       gl.bindTexture(gl.TEXTURE_2D, source);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TILE_SIZE, TILE_SIZE, gl.RGBA, gl.UNSIGNED_BYTE, data);
       this.allocate(texture, level);
@@ -154,12 +170,15 @@ export class TextureCache {
 
   private reducer() {
     const gl = this.gl;
-    const source = gl.createTexture()!;
-    this.allocate(source, 0);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    const uploads = Array.from({ length: UPLOADS }, () => {
+      const texture = gl.createTexture()!;
+      this.allocate(texture, 0);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      return texture;
+    });
     return {
       program: createProgram(gl, reduceVert, reduceFrag),
-      source,
+      uploads,
       framebuffer: gl.createFramebuffer()!,
     };
   }
@@ -189,6 +208,19 @@ export class TextureCache {
     this.used -= textureBytes(entry.level);
   }
 
+  /** Drops the textures of replaced tiles, but not the newest ones. */
+  private dropReplaced(): void {
+    const open = new Set<number>();
+    for (const tile of this.openTiles()) open.add(tile.id);
+    const replaced = [...this.textures]
+      .filter(([id, e]) => e.frame !== this.frame && !open.has(id))
+      .sort(([, a], [, b]) => a.frame - b.frame);
+    for (const [id, e] of replaced.slice(0, Math.max(0, replaced.length - this.keepReplaced)))
+      this.remove(id, e);
+    // Not in every frame: going through the tiles of a large document takes a moment.
+    this.lookAgain = this.textures.size + this.keepReplaced / 2;
+  }
+
   /** Makes room, some more than needed so that not every frame has to. */
   private trim(): void {
     const enough = () => this.used <= this.keepBytes * 0.9;
@@ -206,7 +238,7 @@ export class TextureCache {
     this.textures.clear();
     this.used = 0;
     if (!this.reduce) return;
-    this.gl.deleteTexture(this.reduce.source);
+    for (const texture of this.reduce.uploads) this.gl.deleteTexture(texture);
     this.gl.deleteFramebuffer(this.reduce.framebuffer);
     this.gl.deleteProgram(this.reduce.program.program);
     this.reduce = null;

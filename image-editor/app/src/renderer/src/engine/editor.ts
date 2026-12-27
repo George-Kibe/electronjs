@@ -28,6 +28,7 @@ import {
   SetTextCommand,
   TreeCommand,
   cloneTree,
+  layerGrids,
   type Command,
 } from './doc/commands';
 import {
@@ -904,8 +905,17 @@ export class Editor {
     console.info(`[engine] ${this.snapshot.gpu}`);
   }
 
+  /** The tiles of the documents in all tabs. */
+  private *openTiles(): Generator<Tile> {
+    if (this.doc)
+      for (const grid of layerGrids(this.doc.layers)) for (const [, tile] of grid.entries()) yield tile;
+    for (const { doc } of this.background.values())
+      for (const grid of layerGrids(doc.layers)) for (const [, tile] of grid.entries()) yield tile;
+  }
+
   private initGpu(): void {
     this.compositor = new Compositor(this.gl);
+    this.compositor.textures.openTiles = () => this.openTiles();
     this.compositor.surround = this.surround;
     this.strokeBuffer = new StrokeBuffer(this.gl, this.compositor.quad);
     // Composite buffers need the same capability the stroke self-test checked (blending into the format).
