@@ -226,6 +226,8 @@ All notable changes to ImageEditor are documented here. The format follows
   leaves uncovered is transparent instead of black.
 - Exporting large images takes less time: the pixels of a 96-megapixel image reach the encoder in 0.6 seconds
   instead of 8.
+- Large images with many layers move smoothly when zoomed out. With 20 layers of 24 megapixels, every step of
+  panning or zooming used to take more than a second.
 - Renamed the project from `image-resizer` to `image-editor`. Removed the legacy plain-JS resizer
   (available in git history at `3eadc27`). Its batch-resize purpose lives on as the Batch feature.
 

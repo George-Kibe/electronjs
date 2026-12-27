@@ -675,6 +675,8 @@ export class Editor {
   private gl: WebGL2RenderingContext;
   private compositor!: Compositor;
   private strokeBuffer!: StrokeBuffer;
+  /** The GPU and the stroke format, for the status bar. */
+  private gpu = '';
   private doc: Document | null = null;
   private history: History | null = null;
   private file: EditorState['file'] = { ref: null, isProject: false, readOnlyReason: null, savedTop: null };
@@ -908,6 +910,10 @@ export class Editor {
     this.strokeBuffer = new StrokeBuffer(this.gl, this.compositor.quad);
     // Composite buffers need the same capability the stroke self-test checked (blending into the format).
     this.compositor.targetFormat = this.strokeBuffer.format;
+    // Asked once: the answer waits for the GPU to finish everything it was given before.
+    const debug = this.gl.getExtension('WEBGL_debug_renderer_info');
+    const name = debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
+    this.gpu = `${name} · strokes ${this.strokeBuffer.format.toUpperCase()}`;
   }
 
   /** NFR-REL-02: pixels live in CPU tiles, so a lost GPU context only needs re-uploading. */
@@ -1288,7 +1294,6 @@ export class Editor {
 
   private buildSnapshot(): EditorSnapshot {
     const doc = this.doc;
-    const debug = this.gl.getExtension('WEBGL_debug_renderer_info');
     return {
       doc: doc
         ? {
@@ -1418,9 +1423,7 @@ export class Editor {
         (this.history?.loading && this.historyLoadingShown
           ? { label: 'Reading history back', progress: null }
           : null),
-      gpu: this.gl.isContextLost()
-        ? 'Graphics context lost — restoring…'
-        : `${debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2'} · strokes ${this.strokeBuffer.format.toUpperCase()}`,
+      gpu: this.gl.isContextLost() ? 'Graphics context lost — restoring…' : this.gpu,
     };
   }
 
@@ -5302,6 +5305,7 @@ export class Editor {
           : null,
       },
     );
+    if (this.compositor.refining) this.requestRender();
     // Overlays (scrollbars, crop box) follow pans and zooms through the separate view store.
     const { zoom, panX, panY, rotation } = this.viewport;
     const v = this.view;

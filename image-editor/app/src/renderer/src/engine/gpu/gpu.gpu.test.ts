@@ -24,14 +24,15 @@ import { ellipseMask, maskTile, rectMask, type Mask } from '../doc/selection';
 import { translateLayer } from '../doc/translate';
 import { Editor } from '../editor';
 import { Viewport } from '../render/viewport';
-import { createTile, TILE_SIZE, TileGrid } from '../tiles/tile';
+import { reduceTile } from '../tiles/reduce';
+import { createTile, TILE_SIZE, TileGrid, tileKey, type Tile } from '../tiles/tile';
 import { tileRange } from '@shared/iep-schema';
 import { affineGrid, homographyFromQuads, sourceOver, type Transform2D } from '../ops/affine';
 import { floatingPreview, liftedId, splitBySelection } from '../doc/float';
 import { contentBounds } from '../ops/canvas';
 import { Compositor, type TransformPreview } from './compositor';
 import { StrokeBuffer } from './stroke-buffer';
-import { TextureCache } from './texture-cache';
+import { textureBytes, TextureCache } from './texture-cache';
 
 function context(width: number, height: number): WebGL2RenderingContext {
   const canvas = document.createElement('canvas');
@@ -45,6 +46,13 @@ function context(width: number, height: number): WebGL2RenderingContext {
   });
   if (!gl) throw new Error('WebGL2 unavailable');
   return gl;
+}
+
+function editorCanvas(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText = 'width:400px;height:300px;display:block';
+  document.body.append(canvas);
+  return canvas;
 }
 
 const dabs: Dab[] = [
@@ -690,12 +698,6 @@ describe('adjustment layers: GPU vs CPU (FR-ADJ-01, docs/07 §1)', () => {
 });
 
 describe('Image › Adjustments: destructive, previewed (FR-ADJ-01)', () => {
-  function editorCanvas(): HTMLCanvasElement {
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'width:400px;height:300px;display:block';
-    document.body.append(canvas);
-    return canvas;
-  }
   const previewOf = (editor: Editor) =>
     (editor as unknown as { adjustPreview: Document | null }).adjustPreview;
 
@@ -772,12 +774,6 @@ describe('Image › Adjustments: destructive, previewed (FR-ADJ-01)', () => {
 });
 
 describe('Edit › Fade (FR-FLT-02)', () => {
-  function editorCanvas(): HTMLCanvasElement {
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'width:400px;height:300px;display:block';
-    document.body.append(canvas);
-    return canvas;
-  }
   const previewOf = (editor: Editor) =>
     (editor as unknown as { fadePreview(): Document | null }).fadePreview();
   const samples = [
@@ -856,12 +852,6 @@ describe('Edit › Fade (FR-FLT-02)', () => {
 });
 
 describe('Filter › … (FR-FLT-01)', () => {
-  function editorCanvas(): HTMLCanvasElement {
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'width:400px;height:300px;display:block';
-    document.body.append(canvas);
-    return canvas;
-  }
   const previewOf = (editor: Editor) =>
     (editor as unknown as { filterPreview: Document | null }).filterPreview;
 
@@ -1075,13 +1065,6 @@ describe('Quick Mask overlay: GPU vs CPU (FR-SEL-06)', () => {
 });
 
 describe('WebGL context loss (NFR-REL-02)', () => {
-  function editorCanvas(): HTMLCanvasElement {
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'width:400px;height:300px;display:block';
-    document.body.append(canvas);
-    return canvas;
-  }
-
   it('asks the host to move the document when the context is not restored', async () => {
     const onUnrecoverableContextLoss = vi.fn();
     const canvas = editorCanvas();
@@ -1241,13 +1224,6 @@ describe('painting and moving: GPU vs CPU (FR-PNT-01/02, FR-TRF-07)', () => {
 });
 
 describe('editor canvas geometry (FR-TRF-01..03)', () => {
-  function editorCanvas(): HTMLCanvasElement {
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'width:400px;height:300px;display:block';
-    document.body.append(canvas);
-    return canvas;
-  }
-
   it('Image Size runs as a job, blocks edits meanwhile, and is one undo step', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -1337,13 +1313,6 @@ describe('editor canvas geometry (FR-TRF-01..03)', () => {
 });
 
 describe('Free Transform (FR-TRF-04, T-TRF-01)', () => {
-  function editorCanvas(): HTMLCanvasElement {
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'width:400px;height:300px;display:block';
-    document.body.append(canvas);
-    return canvas;
-  }
-
   /** Live preview vs the committed result; with a selection, only the selected pixels float (3b). */
   function preview(matrix: Transform2D, selection?: (size: number) => Mask, size = 300) {
     const gl = context(size, size);
@@ -1750,13 +1719,6 @@ describe('pixel grid (FR-NAV-01)', () => {
 });
 
 describe('document tabs (FR-DOC-03)', () => {
-  function editorCanvas(): HTMLCanvasElement {
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'width:400px;height:300px;display:block';
-    document.body.append(canvas);
-    return canvas;
-  }
-
   it('keeps each document with its own history and view; closing shows a neighbour', () => {
     const editor = new Editor(editorCanvas());
     editor.newDocument(100, 80);
@@ -1805,29 +1767,201 @@ describe('document tabs (FR-DOC-03)', () => {
   });
 });
 
-describe('texture cache (ADR-0003)', () => {
-  it('beyond the soft limit, drops the textures a frame did not draw and keeps all it did', () => {
+describe('texture cache (ADR-0003, docs/02 §5.2)', () => {
+  const FULL = textureBytes(0);
+  /** A tile unlike its mirror image or any other seed's, at every size: ramps, and noise in blue. */
+  function pattern(seed: number): Tile {
+    const data = new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4);
+    for (let y = 0, n = seed; y < TILE_SIZE; y++)
+      for (let x = 0; x < TILE_SIZE; x++) {
+        n = Math.imul(n ^ (n >>> 13), 1540483477) + x;
+        data.set([x, (y + seed * 40) % 256, n & 255, 255 - ((x * y) >> 9)], (y * TILE_SIZE + x) * 4);
+      }
+    return createTile(data);
+  }
+  function grid(columns: number, rows: number, seed: number): TileGrid {
+    const out = new TileGrid();
+    for (let y = 0; y < rows; y++)
+      for (let x = 0; x < columns; x++) out.set(tileKey(x, y), pattern(seed + y * columns + x));
+    return out;
+  }
+  /** What a texture holds: premultiplied, the top row first. */
+  function read(gl: WebGL2RenderingContext, texture: WebGLTexture, level: number): Uint8Array {
+    const size = TILE_SIZE >> level;
+    const px = new Uint8Array(size * size * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return px;
+  }
+  function difference(a: ArrayLike<number>, b: ArrayLike<number>): { max: number; mean: number } {
+    expect(a.length).toBe(b.length);
+    let max = 0;
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) {
+      const d = Math.abs(a[i]! - b[i]!);
+      max = Math.max(max, d);
+      sum += d;
+    }
+    return { max, mean: sum / a.length };
+  }
+  /** Draws documents on one canvas; with `full`, from full-size textures whatever the zoom. */
+  function screen(width: number, height: number, full = false) {
+    const gl = context(width, height);
+    const compositor = new Compositor(gl);
+    const { textures } = compositor;
+    if (full) textures.beginFrame = () => TextureCache.prototype.beginFrame.call(textures, { scale: 1 });
+    const draw = (doc: Document, zoom: number, transform?: TransformPreview) => {
+      const viewport = new Viewport();
+      viewport.resize(width, height);
+      viewport.zoom = zoom;
+      const size = { cssWidth: width, cssHeight: height, width, height, dpr: 1 };
+      compositor.render(doc, viewport, size, undefined, undefined, { transform });
+      const px = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return px;
+    };
+    return { draw, textures };
+  }
+
+  it.each([1, 2, 3, 4, 5])('reduce.frag matches reduceTile, %i times halved', (level) => {
     const gl = context(4, 4);
-    const cache = new TextureCache(gl, 100, 2);
-    const tiles = [1, 2, 3, 4].map((v) =>
-      createTile(new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4).fill(v)),
-    );
-    cache.beginFrame();
-    const drawn = tiles.slice(0, 3).map((t) => cache.get(t));
-    cache.endFrame();
-    expect(cache.size).toBe(3); // all three were drawn: kept, even over the limit
-    cache.beginFrame();
-    cache.get(tiles[2]!);
-    cache.get(tiles[3]!);
-    cache.endFrame();
-    // Tiles 1 and 2 were not drawn (out of view, or replaced by an edit): gone, down to the limit.
-    expect(cache.size).toBe(2);
-    expect(gl.isTexture(drawn[0]!)).toBe(false);
-    expect(gl.isTexture(drawn[1]!)).toBe(false);
-    expect(gl.isTexture(drawn[2]!)).toBe(true);
-    cache.beginFrame();
-    cache.endFrame();
-    expect(cache.size).toBe(2); // within the limit, nothing goes
+    const cache = new TextureCache(gl);
+    const tile = pattern(level);
+    cache.beginFrame({ scale: 1 / 2 ** level });
+    const texture = cache.get(tile);
+    expect(difference(read(gl, texture, level), reduceTile(tile, level)).max).toBeLessThanOrEqual(1);
+    expect(cache.bytes).toBe(textureBytes(level));
     cache.dispose();
+    expect([cache.bytes, cache.size, gl.isTexture(texture)]).toEqual([0, 0, false]);
+  });
+
+  it.each([0.5, 0.42, 0.3, 0.25, 0.13, 0.07])('at zoom %f the view is as from full-size textures', (zoom) => {
+    const mask = { grid: grid(3, 2, 30), background: 255 as const, enabled: true, linked: true };
+    const top = createRasterLayer('top', grid(3, 2, 10));
+    const clipped = createRasterLayer('clipped', grid(3, 2, 20));
+    const doc = new Document(700, 500, [
+      createRasterLayer('bg', TileGrid.filled(700, 500, [250, 240, 230, 255])),
+      { ...top, mask, opacity: 0.8 },
+      { ...clipped, clipped: true, blendMode: 'multiply' },
+    ]);
+    const small = screen(360, 260);
+    const full = screen(360, 260, true);
+    const { max, mean } = difference(small.draw(doc, zoom), full.draw(doc, zoom));
+    // Mipmaps are rounded to 8 bits at every halving, a reduced tile once: a little noise, but nothing shifts.
+    expect(max).toBeLessThanOrEqual(5);
+    expect(mean).toBeLessThan(0.5);
+    expect(small.textures.bytes).toBeLessThan(full.textures.bytes / 3.9);
+  });
+
+  it('zooming in draws the textures there are and sharpens them over the next frames', () => {
+    const cache = new TextureCache(context(4, 4));
+    const tiles = Array.from({ length: 40 }, (_, i) => pattern(i));
+    const frame = (options: Parameters<TextureCache['beginFrame']>[0]) => {
+      cache.beginFrame(options);
+      const drawn = tiles.map((t) => cache.get(t));
+      cache.endFrame();
+      return drawn;
+    };
+    const small = frame({ scale: 0.1 });
+    expect([cache.bytes, cache.refining]).toEqual([40 * textureBytes(3), false]);
+    const moving = frame({ scale: 1, moving: true });
+    expect(moving.filter((t, i) => t !== small[i])).toHaveLength(32);
+    expect(cache.refining).toBe(true);
+    const sharp = frame({ scale: 1 });
+    expect([cache.bytes, cache.refining]).toEqual([40 * FULL, false]);
+    // Zooming out needs nothing new: a texture holds every smaller one as its mipmaps.
+    expect(frame({ scale: 0.1 })).toEqual(sharp);
+    // A tile that has no texture yet is never left out, however many there are.
+    cache.beginFrame({ scale: 1, moving: true });
+    const more = Array.from({ length: 40 }, (_, i) => cache.get(pattern(50 + i)));
+    expect(new Set(more).size).toBe(40);
+    expect(cache.refining).toBe(false);
+  });
+
+  it('once sharpened, the picture is the same as drawn from scratch', () => {
+    const doc = new Document(8 * TILE_SIZE, 5 * TILE_SIZE, createRasterLayer('bg', grid(8, 5, 1)));
+    const { draw, textures } = screen(1050, 660);
+    draw(doc, 0.1);
+    draw(doc, 0.51);
+    expect(textures.refining).toBe(true);
+    const last = draw(doc, 0.51);
+    expect(textures.refining).toBe(false);
+    expect(difference(last, screen(1050, 660).draw(doc, 0.51)).max).toBe(0);
+  });
+
+  it('the editor draws on until every tile is sharp', async () => {
+    const editor = new Editor(editorCanvas());
+    const { textures } = (editor as unknown as { compositor: Compositor }).compositor;
+    const frames = async (n: number) => {
+      for (let i = 0; i < n; i++) await new Promise((done) => requestAnimationFrame(done));
+    };
+    editor.newDocument(4 * TILE_SIZE, 3 * TILE_SIZE);
+    const { layers } = editor.exportState().doc!;
+    for (let i = 0; i < 10; i++) layers.push(createRasterLayer(`${i}`, grid(4, 3, i * 12)));
+    editor.zoomTo(0.1);
+    await frames(2);
+    expect(textures.bytes).toBeLessThan(11 * 12 * textureBytes(2));
+    editor.zoomTo(1);
+    await frames(1);
+    expect(textures.refining).toBe(true);
+    await vi.waitFor(() => expect(textures.refining).toBe(false)); // without any further input
+    expect(textures.bytes).toBeGreaterThan(40 * FULL);
+    editor.dispose();
+  });
+
+  it('a layer that Free Transform enlarges shows its own pixels, not the reduced ones', () => {
+    const doc = new Document(4 * TILE_SIZE, 3 * TILE_SIZE, [
+      createRasterLayer('bg', grid(4, 3, 1)),
+      createRasterLayer('top', grid(1, 1, 20)),
+    ]);
+    const small = screen(256, 192);
+    const enlarged = { layerIds: new Set([doc.layers[1]!.id]), matrix: [4, 0, 0, 4, 0, 0] as const };
+    const shown = small.draw(doc, 0.25, enlarged);
+    expect(small.textures.bytes).toBe(12 * textureBytes(2) + FULL);
+    expect(difference(shown, screen(256, 192, true).draw(doc, 0.25, enlarged)).max).toBeLessThanOrEqual(3);
+  });
+
+  it('a frame that would need too much memory is drawn from smaller textures', () => {
+    const cache = new TextureCache(context(4, 4), undefined, 10 * FULL);
+    const bytesFor = (tiles: number) => {
+      cache.beginFrame({ scale: 1, tiles });
+      const before = cache.bytes;
+      cache.get(pattern(tiles));
+      return cache.bytes - before;
+    };
+    expect([10, 11, 40, 41, 1e9].map(bytesFor)).toEqual([0, 1, 1, 2, 5].map(textureBytes));
+  });
+
+  it('short of memory, shrinks what a frame did not draw, and then drops it, the oldest first', () => {
+    const gl = context(4, 4);
+    const [a, b, c, d] = [1, 2, 3, 4].map(pattern) as [Tile, Tile, Tile, Tile];
+    const roomy = new TextureCache(gl, 2.5 * FULL);
+    const frame = (cache: TextureCache, tiles: Tile[], scale = 1) => {
+      cache.beginFrame({ scale });
+      const drawn = tiles.map((t) => cache.get(t));
+      cache.endFrame();
+      return drawn;
+    };
+    frame(roomy, [a, b, c]);
+    expect([roomy.size, roomy.bytes]).toEqual([3, 3 * FULL]); // all were drawn: kept, even over the limit
+    frame(roomy, [c, d]);
+    expect([roomy.size, roomy.bytes]).toEqual([4, 2 * FULL + 2 * textureBytes(2)]);
+    // The small ones come from the big ones' mipmaps, and are drawn as they are when that is enough.
+    const [again] = frame(roomy, [a], 0.25);
+    expect(difference(read(gl, again!, 2), reduceTile(a, 2)).max).toBeLessThanOrEqual(2);
+    expect(roomy.size).toBe(4);
+    roomy.dispose();
+
+    const tight = new TextureCache(gl, FULL);
+    const [first] = frame(tight, [a]);
+    frame(tight, [b]);
+    frame(tight, [c]);
+    expect([tight.size, tight.bytes, gl.isTexture(first!)]).toEqual([1, FULL, false]);
+    // After zooming out, what is in view is finer than it needs to be.
+    frame(tight, [a, b, c], 0.25);
+    expect([tight.size, tight.bytes]).toEqual([3, 3 * textureBytes(2)]);
+    tight.dispose();
   });
 });

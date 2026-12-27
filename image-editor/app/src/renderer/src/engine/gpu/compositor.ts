@@ -2,11 +2,18 @@ import type { BrushSettings } from '../brush/brush';
 import { GRAIN_SIZE, tipGrain, type BrushTip } from '../brush/tips';
 import { blendModeIndex, DISSOLVE } from '../doc/blend';
 import { isNeutral, preparedFor, type Adjustment } from '../ops/adjust';
-import { hasPixels, type Document, type Layer, type RasterLayer, type VectorLayer } from '../doc/document';
+import {
+  hasPixels,
+  hasStyles,
+  type Document,
+  type Layer,
+  type RasterLayer,
+  type VectorLayer,
+} from '../doc/document';
 import type { EffectPass, EffectPasses, StyledLayer } from '../doc/effects-cache';
 import type { Mask, MaskTile } from '../doc/selection';
 import { PIXEL_GRID_ZOOM, type Viewport } from '../render/viewport';
-import { parseTileKey, TILE_SIZE, tileKey, type TileKey } from '../tiles/tile';
+import { parseTileKey, TILE_SIZE, tileKey, type Tile, type TileKey } from '../tiles/tile';
 import { createProgram, createUnitQuad, type Program } from './program';
 import blendGlsl from './shaders/blend.glsl?raw';
 import adjustFrag from './shaders/adjust.frag?raw';
@@ -19,7 +26,7 @@ import quickMaskFrag from './shaders/quickmask.frag?raw';
 import screenVert from './shaders/screen.vert?raw';
 import tileVert from './shaders/tile.vert?raw';
 import { StrokeBuffer, type StrokeFormat } from './stroke-buffer';
-import { TextureCache } from './texture-cache';
+import { levelFor, TextureCache } from './texture-cache';
 
 export type StrokePreview = {
   buffer: StrokeBuffer;
@@ -54,12 +61,39 @@ function mat3(m: readonly number[]): Float32Array {
   return new Float32Array([m[0]!, m[1]!, 0, m[2]!, m[3]!, 0, m[4]!, m[5]!, 1]);
 }
 
+/** The most a transform enlarges anything (an upper bound); endless with a perspective. */
+const enlargement = (m: readonly number[]) =>
+  m.length === 9 && (m[6] !== 0 || m[7] !== 0)
+    ? Infinity
+    : m.length === 9
+      ? Math.hypot(m[0]!, m[1]!, m[3]!, m[4]!)
+      : Math.hypot(m[0]!, m[1]!, m[2]!, m[3]!);
+
+/** The most tiles `layers` can draw with `visible` of them in view. A layer style adds up to three more passes. */
+function tilesOf(layers: readonly Layer[], visible: number): number {
+  let count = 0;
+  for (const l of layers) {
+    if (!l.visible) continue;
+    if (l.type === 'group') count += tilesOf(l.children, visible);
+    else if (l.mask?.enabled) count += Math.min(visible, l.mask.grid.size);
+    if (hasPixels(l)) count += Math.min(visible, l.tiles.size) * (hasStyles(l.styles) ? 4 : 1);
+  }
+  return count;
+}
+
 /** Move tool drag in progress (FR-TRF-07): these raster layers are drawn shifted by whole pixels. */
 export type MovePreview = { layerIds: ReadonlySet<string>; dx: number; dy: number };
 
+/** A tile to draw: its key, and its corner in document px. */
+type Place = { key: TileKey; x: number; y: number };
+const placeOf = (key: TileKey): Place => {
+  const [tx, ty] = parseTileKey(key);
+  return { key, x: tx * TILE_SIZE, y: ty * TILE_SIZE };
+};
+
 type DrawContext = {
   docToClip: Float32Array;
-  visible: TileKey[];
+  visible: Place[];
   /** Visible part of the canvas, in document px. */
   rect: { x0: number; y0: number; x1: number; y1: number };
   viewport: Viewport;
@@ -110,6 +144,8 @@ export class Compositor {
   /** Selection mask textures (R8) of the stroke preview, for the selection in `maskOwner`. */
   private readonly masks = new Map<MaskTile, WebGLTexture>();
   private maskOwner: Mask | null = null;
+  /** What the last frame showed: while it changes, tiles sharpen a few at a time (texture-cache.ts). */
+  private lastView = '';
   private readonly vao: WebGLVertexArrayObject;
   private readonly linearSampler: WebGLSampler;
   private readonly nearestSampler: WebGLSampler;
@@ -218,14 +254,27 @@ export class Compositor {
     } = {},
   ): void {
     const gl = this.gl;
-    this.textures.beginFrame();
+    const visible = this.visibleTiles(doc, viewport, size);
+    const view = [
+      viewport.zoom,
+      viewport.panX,
+      viewport.panY,
+      viewport.rotation,
+      size.width,
+      size.height,
+    ].join();
+    this.textures.beginFrame({
+      scale: viewport.zoom * size.dpr,
+      tiles: tilesOf(doc.layers, visible.length),
+      moving: view !== this.lastView && this.lastView !== '',
+    });
+    this.lastView = view;
     this.resizePool(size.width, size.height);
     gl.viewport(0, 0, size.width, size.height);
     gl.bindVertexArray(this.vao);
     const docToClip = viewport.docToClip(size.cssWidth, size.cssHeight);
 
     const main = this.acquire();
-    const visible = this.visibleTiles(doc, viewport, size);
     const r = viewport.visibleDocRect(size.cssWidth, size.cssHeight);
     const rect = {
       x0: Math.max(0, r.x0),
@@ -308,11 +357,57 @@ export class Compositor {
     this.textures.endFrame();
   }
 
+  /** Some tiles are less sharp than they should be: draw another frame. */
+  get refining(): boolean {
+    return this.textures.refining;
+  }
+
+  /**
+   * Binds textures while `program` draws tiles into `target`. With thousands of tiles in view every call counts, so
+   * the unit is only changed when it has to be. `level`: as in TextureCache.get.
+   */
+  private binder(program: Program, target: Target, blend: boolean, level?: number) {
+    const gl = this.gl;
+    let active = -1;
+    const activate = (unit: number) => {
+      if (unit !== active) gl.activeTexture(gl.TEXTURE0 + unit);
+      active = unit;
+    };
+    const bind = (unit: number, texture: WebGLTexture | null) => {
+      activate(unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+    };
+    // Making a tile's texture uses the GPU too: this puts back what that changed.
+    const resume = () => {
+      active = -1;
+      gl.useProgram(program.program);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.viewport(0, 0, this.poolSize.width, this.poolSize.height);
+      if (blend) gl.enable(gl.BLEND);
+    };
+    const bindTile = (unit: number, tile: Tile) => bind(unit, this.textures.get(tile, resume, level));
+    return { activate, bind, bindTile };
+  }
+
+  /** Setters for integer uniforms that skip a value already set: most are the same for every tile. */
+  private flags<Name extends string>(program: Program, ...names: Name[]) {
+    const setters = names.map((name) => {
+      const location = program.uniform(name);
+      let last = NaN;
+      const set = (value: number) => {
+        if (value !== last) this.gl.uniform1i(location, value);
+        last = value;
+      };
+      return [name, set] as const;
+    });
+    return Object.fromEntries(setters) as Record<Name, (value: number) => void>;
+  }
+
   /** Quick Mask: 50 % red over unselected pixels, on screen after the composite (FR-SEL-06). */
   private drawQuickMask(
     qm: QuickMaskOverlay,
     doc: Document,
-    visible: TileKey[],
+    visible: readonly Place[],
     docToClip: Float32Array,
   ): void {
     const gl = this.gl;
@@ -334,14 +429,13 @@ export class Compositor {
     gl.bindTexture(gl.TEXTURE_2D, grain);
     gl.uniform1f(p.uniform('u_brushOpacity'), stroke?.settings.opacity ?? 1);
     gl.uniform1f(p.uniform('u_target'), stroke?.target ?? 1);
-    for (const key of visible) {
+    for (const { key, x, y } of visible) {
       const sel = qm.selection;
       const tile = sel?.tile(key);
       const strokeTex = stroke?.buffer.texture(key);
       const mode = !sel || tile?.full ? 0 : tile ? 1 : 2;
       if (mode === 0 && !strokeTex) continue; // fully selected and untouched: nothing to tint
-      const [tx, ty] = parseTileKey(key);
-      gl.uniform2f(p.uniform('u_tileOrigin'), tx * TILE_SIZE, ty * TILE_SIZE);
+      gl.uniform2f(p.uniform('u_tileOrigin'), x, y);
       gl.uniform1i(p.uniform('u_maskMode'), mode);
       gl.uniform1i(p.uniform('u_hasStroke'), strokeTex ? 1 : 0);
       if (mode === 1) {
@@ -395,7 +489,7 @@ export class Compositor {
         const mode = blendModeIndex(layer.blendMode);
         this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, target.framebuffer);
         const backdrop = mode === 0 || mode === DISSOLVE ? null : this.backdropOf(target);
-        this.drawRaster(layer, opacity, mode, backdrop, ctx, preview, clip);
+        this.drawRaster(layer, target, opacity, mode, backdrop, ctx, preview, clip);
         if (backdrop) this.release(backdrop);
       }
       for (const pass of fx?.above ?? []) this.drawEffect(layer, pass, target, ctx, clip);
@@ -420,12 +514,14 @@ export class Compositor {
     this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, target.framebuffer);
     const backdrop = mode === 0 || mode === DISSOLVE ? null : this.backdropOf(target);
     const effect = { ...layer, tiles: pass.tiles, mask: null } as RasterLayer;
-    this.drawRaster(effect, opacity, mode, backdrop, ctx, undefined, clip);
+    this.drawRaster(effect, target, opacity, mode, backdrop, ctx, undefined, clip);
     if (backdrop) this.release(backdrop);
   }
 
+  /** Draws the layer's tiles into `target`, which the caller has bound. */
   private drawRaster(
     layer: RasterLayer | VectorLayer,
+    target: Target,
     opacity: number,
     mode: number,
     backdrop: Target | null,
@@ -437,7 +533,8 @@ export class Compositor {
     const p = this.layerProgram;
     gl.useProgram(p.program);
     // Dissolve is drawn with Normal's blending; the shader keeps or drops each pixel.
-    if (mode === 0 || mode === DISSOLVE) {
+    const blend = mode === 0 || mode === DISSOLVE;
+    if (blend) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     } else {
@@ -449,6 +546,10 @@ export class Compositor {
     // A layer under Free Transform draws all its tiles through the matrix (the viewport culling does not apply).
     const transformed = ctx.transform?.layerIds.has(layer.id) ? ctx.transform : undefined;
     gl.uniformMatrix3fv(p.uniform('u_transform'), false, transformed ? mat3(transformed.matrix) : IDENTITY3);
+    // Enlarged, it shows more of its own pixels than the rest of the view.
+    const level = transformed
+      ? levelFor(ctx.viewport.zoom * ctx.size.dpr * enlargement(transformed.matrix))
+      : undefined;
     gl.uniform1f(p.uniform('u_tileSize'), TILE_SIZE);
     gl.uniform1i(p.uniform('u_tile'), 0);
     gl.uniform1i(p.uniform('u_stroke'), 1);
@@ -492,12 +593,15 @@ export class Compositor {
       gl.bindSampler(unit, ctx.viewport.zoom * ctx.size.dpr >= 2 ? this.nearestSampler : this.linearSampler);
     const moving = ctx.move?.layerIds.has(layer.id) ? ctx.move : undefined;
     const [ox, oy] = moving ? [moving.dx, moving.dy] : [0, 0];
-    const keys = transformed
-      ? [...layer.tiles.keys()]
+    const places = transformed
+      ? Array.from(layer.tiles.keys(), placeOf)
       : moving
         ? this.movedTiles(layer, moving, ctx.rect)
         : ctx.visible;
-    for (const key of keys) {
+    const { activate, bind, bindTile } = this.binder(p, target, blend, level);
+    const set = this.flags(p, 'u_layerMask', 'u_clipMask', 'u_hasMask', 'u_hasTile', 'u_hasStroke');
+    const origin = p.uniform('u_tileOrigin');
+    for (const { key, x, y } of places) {
       const tile = layer.tiles.get(key);
       const mask = selection?.tile(key);
       // Outside the selection the stroke shows nothing; fully selected tiles need no mask.
@@ -508,40 +612,31 @@ export class Compositor {
       const maskTileOf = layerMask?.grid.get(key);
       // A hidden tile (hide-all background, no mask tile) draws nothing unless a mask stroke reaches it.
       if (layerMask && !maskTileOf && layerMask.background === 0 && !(strokeTex && preview?.onMask)) continue;
-      gl.uniform1i(p.uniform('u_layerMask'), !layerMask ? 0 : maskTileOf ? 1 : 2);
+      set.u_layerMask(!layerMask ? 0 : maskTileOf ? 1 : 2);
       if (clip) {
         // Where the base has no pixels the clipped layer shows nothing.
         const clipTile = clip.tiles.get(key);
         if (!clipTile) continue;
-        gl.activeTexture(gl.TEXTURE6);
-        gl.bindTexture(gl.TEXTURE_2D, this.textures.get(clipTile));
+        bindTile(6, clipTile);
         const clipMaskTile = clipMask?.grid.get(key);
-        gl.uniform1i(p.uniform('u_clipMask'), !clipMask ? 0 : clipMaskTile ? 1 : 2);
-        if (clipMaskTile) {
-          gl.activeTexture(gl.TEXTURE7);
-          gl.bindTexture(gl.TEXTURE_2D, this.textures.get(clipMaskTile));
-        }
+        set.u_clipMask(!clipMask ? 0 : clipMaskTile ? 1 : 2);
+        if (clipMaskTile) bindTile(7, clipMaskTile);
       }
-      if (maskTileOf) {
-        gl.activeTexture(gl.TEXTURE5);
-        gl.bindTexture(gl.TEXTURE_2D, this.textures.get(maskTileOf));
-      }
+      if (maskTileOf) bindTile(5, maskTileOf);
       const partial = strokeTex && mask && !mask.full ? mask : null;
-      gl.uniform1i(p.uniform('u_hasMask'), partial ? 1 : 0);
+      set.u_hasMask(partial ? 1 : 0);
       if (partial) {
-        gl.activeTexture(gl.TEXTURE4);
-        gl.bindTexture(gl.TEXTURE_2D, this.maskTexture(selection!, partial));
+        activate(4); // a new mask texture is bound where it is made
+        bind(4, this.maskTexture(selection!, partial));
       }
-      const [tx, ty] = parseTileKey(key);
-      gl.uniform2f(p.uniform('u_tileOrigin'), tx * TILE_SIZE + ox, ty * TILE_SIZE + oy);
-      gl.uniform1i(p.uniform('u_hasTile'), tile ? 1 : 0);
-      gl.uniform1i(p.uniform('u_hasStroke'), strokeTex ? 1 : 0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, tile ? this.textures.get(tile) : null);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, strokeTex ?? null);
+      gl.uniform2f(origin, x + ox, y + oy);
+      set.u_hasTile(tile ? 1 : 0);
+      set.u_hasStroke(strokeTex ? 1 : 0);
+      if (strokeTex) bind(1, strokeTex);
+      if (tile) bindTile(0, tile);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
+    if (preview) bind(1, null); // the next dabs are drawn into it
     gl.bindSampler(0, null);
     for (const unit of [5, 6, 7]) gl.bindSampler(unit, null);
   }
@@ -606,41 +701,36 @@ export class Compositor {
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, grain);
     gl.bindSampler(1, sampler);
-    for (const key of ctx.visible) {
+    const { activate, bind, bindTile } = this.binder(p, target, false);
+    const set = this.flags(p, 'u_layerMask', 'u_clipMask', 'u_hasMask', 'u_hasStroke');
+    const origin = p.uniform('u_tileOrigin');
+    for (const { key, x, y } of ctx.visible) {
       const maskTile = mask?.grid.get(key);
       const selected = selection?.tile(key);
       const strokeTex = !preview || (selection && !selected) ? undefined : preview.buffer.texture(key);
       if (mask && !maskTile && mask.background === 0 && !strokeTex) continue;
-      gl.uniform1i(p.uniform('u_hasStroke'), strokeTex ? 1 : 0);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, strokeTex ?? null);
+      set.u_hasStroke(strokeTex ? 1 : 0);
+      if (strokeTex) bind(1, strokeTex);
       const partial = strokeTex && selected && !selected.full ? selected : null;
-      gl.uniform1i(p.uniform('u_hasMask'), partial ? 1 : 0);
+      set.u_hasMask(partial ? 1 : 0);
       if (partial) {
-        gl.activeTexture(gl.TEXTURE4);
-        gl.bindTexture(gl.TEXTURE_2D, this.maskTexture(selection!, partial));
+        activate(4);
+        bind(4, this.maskTexture(selection!, partial));
       }
-      gl.uniform1i(p.uniform('u_layerMask'), !mask ? 0 : maskTile ? 1 : 2);
-      if (maskTile) {
-        gl.activeTexture(gl.TEXTURE5);
-        gl.bindTexture(gl.TEXTURE_2D, this.textures.get(maskTile));
-      }
+      set.u_layerMask(!mask ? 0 : maskTile ? 1 : 2);
+      if (maskTile) bindTile(5, maskTile);
       if (clip) {
         const clipTile = clip.tiles.get(key);
         if (!clipTile) continue;
-        gl.activeTexture(gl.TEXTURE6);
-        gl.bindTexture(gl.TEXTURE_2D, this.textures.get(clipTile));
+        bindTile(6, clipTile);
         const clipMaskTile = clipMask?.grid.get(key);
-        gl.uniform1i(p.uniform('u_clipMask'), !clipMask ? 0 : clipMaskTile ? 1 : 2);
-        if (clipMaskTile) {
-          gl.activeTexture(gl.TEXTURE7);
-          gl.bindTexture(gl.TEXTURE_2D, this.textures.get(clipMaskTile));
-        }
+        set.u_clipMask(!clipMask ? 0 : clipMaskTile ? 1 : 2);
+        if (clipMaskTile) bindTile(7, clipMaskTile);
       }
-      const [tx, ty] = parseTileKey(key);
-      gl.uniform2f(p.uniform('u_tileOrigin'), tx * TILE_SIZE, ty * TILE_SIZE);
+      gl.uniform2f(origin, x, y);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
+    if (preview) bind(1, null);
     for (const unit of [1, 5, 6, 7]) gl.bindSampler(unit, null);
     this.release(backdrop);
   }
@@ -691,16 +781,13 @@ export class Compositor {
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
-  /** Keys of the layer's tiles that land in the visible canvas `rect` once shifted by the move offset. */
+  /** The layer's tiles that land in the visible canvas `rect` once shifted by the move offset. */
   private movedTiles(layer: RasterLayer | VectorLayer, move: MovePreview, rect: DrawContext['rect']) {
-    const keys: TileKey[] = [];
-    for (const key of layer.tiles.keys()) {
-      const [tx, ty] = parseTileKey(key);
-      const x = tx * TILE_SIZE + move.dx;
-      const y = ty * TILE_SIZE + move.dy;
-      if (x < rect.x1 && x + TILE_SIZE > rect.x0 && y < rect.y1 && y + TILE_SIZE > rect.y0) keys.push(key);
-    }
-    return keys;
+    return Array.from(layer.tiles.keys(), placeOf).filter((place) => {
+      const x = place.x + move.dx;
+      const y = place.y + move.dy;
+      return x < rect.x1 && x + TILE_SIZE > rect.x0 && y < rect.y1 && y + TILE_SIZE > rect.y0;
+    });
   }
 
   /** R8 grain map of a textured brush tip (null for round), uploaded once. */
@@ -744,20 +831,22 @@ export class Compositor {
     return tex;
   }
 
-  /** Tile keys inside both the document and the visible viewport. */
+  /** The tiles inside both the document and the visible viewport. */
   private visibleTiles(
     doc: Document,
     viewport: Viewport,
     size: { cssWidth: number; cssHeight: number },
-  ): TileKey[] {
+  ): Place[] {
     const r = viewport.visibleDocRect(size.cssWidth, size.cssHeight);
     const tx0 = Math.max(0, Math.floor(r.x0 / TILE_SIZE));
     const ty0 = Math.max(0, Math.floor(r.y0 / TILE_SIZE));
     const tx1 = Math.min(Math.ceil(doc.width / TILE_SIZE), Math.ceil(r.x1 / TILE_SIZE));
     const ty1 = Math.min(Math.ceil(doc.height / TILE_SIZE), Math.ceil(r.y1 / TILE_SIZE));
-    const keys: TileKey[] = [];
-    for (let ty = ty0; ty < ty1; ty++) for (let tx = tx0; tx < tx1; tx++) keys.push(tileKey(tx, ty));
-    return keys;
+    const places: Place[] = [];
+    for (let ty = ty0; ty < ty1; ty++)
+      for (let tx = tx0; tx < tx1; tx++)
+        places.push({ key: tileKey(tx, ty), x: tx * TILE_SIZE, y: ty * TILE_SIZE });
+    return places;
   }
 
   private disposePool(): void {
