@@ -269,7 +269,7 @@ jobs:
               app=$folder/Contents/MacOS/ImageEditor
               # Updates come from the zip. It has to keep the links of the app, or its signature is broken.
               ditto -xk "${installer%.dmg}-mac.zip" "$RUNNER_TEMP/update"
-              links() { (cd "$1" && find . -type l | sort); }
+              links() { (cd "$1" && find . -type l | sort | while read -r l; do echo "$l -> $(readlink "$l")"; done); }
               diff <(links "$folder") <(links "$RUNNER_TEMP/update/ImageEditor.app") ;;
             Linux)
               sudo apt-get update && sudo apt-get install -y xvfb "$installer"
