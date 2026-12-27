@@ -56,5 +56,8 @@ deep undo, and resilience to GPU context loss, all inside an Electron renderer.
   in M1, `pnpm bench` measures NFR-PERF-02/03 at their real sizes (200 px brush on 6000×4000; pan/zoom on
   24 MP × 20 layers) on the release hardware matrix (docs/07 §6). If the M1 Air misses, profile the
   per-dab draw calls first (batch dabs into one instanced draw per frame).
+- **Measured on a real GPU (M5 slice 3, 2026-12-27; packaged app, Intel Iris Xe on Linux, 1920×878 canvas):**
+  brush latency p95 13.9 ms (200 px on 6000×4000); panning and zooming 24 MP × 20 layers p95 16.7 ms, no late
+  frame. The rest of the hardware matrix is still to be measured (docs/07 §6).
 - **Software fallback:** Chromium no longer falls back to SwiftShader automatically, so main sets
   `--enable-unsafe-swiftshader` (NFR-COMP-01). See docs/06 §4 for why this is acceptable here.
