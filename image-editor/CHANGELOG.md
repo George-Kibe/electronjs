@@ -220,6 +220,7 @@ All notable changes to ImageEditor are documented here. The format follows
 - The AppImage did not start on Ubuntu 22.04 and later unless `libfuse2` was installed.
 - If a window stops working, the app now offers to reload it, and your unsaved documents can be recovered. The
   window used to stay blank and could not be closed.
+- An error in the app's background process left no trace in its log file, so problems were hard to find.
 
 ### Changed
 - The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so
