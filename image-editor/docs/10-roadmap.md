@@ -589,7 +589,15 @@ the distribution accounts are the maintainer's.
       not be closed (`main/renderer-gone.ts` offers to reload it). Still outside the sandbox: batch, TIFF, CMYK
       JPEG and ICC profiles. E2E green on 3 OSes (run 51123509124).
 - [ ] Slice 3 — performance pass: a benchmark for every NFR (`pnpm bench`), run in CI on Linux and by the
-      maintainer on the hardware matrix; results recorded.
+      maintainer on the hardware matrix; results recorded. In parts:
+  - [x] 3a — the benchmarks (docs/07 §6), and what they found first: with 20 layers of 24 MP every frame of a
+        pan or zoom took 1.7 s (now 60 fps: tile textures the size the zoom needs), destructive adjustments
+        ran in one worker (1.7 s for Invert on 24 MP, now 0.25 s), and copies of the pixels stayed in memory
+        after a job (653 MB with one photo open, now 461 MB). E2E green on 3 OSes (run 52107860947).
+  - [ ] 3b — Gaussian blur under 1 s with a margin (NFR-PERF-05).
+  - [ ] 3c ⚑ — saving a large project in seconds instead of a minute (the `.iep` writer; same format).
+  - [ ] 3d — installers under 150 MB (NFR-SIZE-01).
+  - [ ] 3e — the benchmarks in CI every night, on Linux.
 - [ ] Slice 4 — linear-light resampling (optional, an ADR: it changes colour maths).
 
 ## Future

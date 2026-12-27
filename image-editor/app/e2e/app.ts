@@ -14,7 +14,7 @@ import sharp from 'sharp';
 export const appRoot = resolve(import.meta.dirname, '..');
 export const target = process.env.E2E_TARGET === 'packaged' ? 'packaged' : 'dev';
 
-function packagedExecutable(): string {
+export function packagedExecutable(): string {
   const dist = join(appRoot, 'dist');
   if (process.platform === 'win32') return join(dist, 'win-unpacked', 'ImageEditor.exe');
   if (process.platform === 'darwin') {
@@ -27,7 +27,7 @@ function packagedExecutable(): string {
   return join(dist, 'linux-unpacked', 'image-editor');
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   return new Promise((ok, fail) => {
     const srv = createServer();
     srv.once('error', fail);

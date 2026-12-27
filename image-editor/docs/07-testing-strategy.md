@@ -103,24 +103,48 @@ that client before quitting. Don't replace it with `firstWindow()` or with retri
 
 ## 6. Performance budgets (nightly bench, Linux CI + manual matrix on real GPUs before release)
 
-| Metric | Budget |
-| --- | --- |
-| Open 24 MP JPEG → first render | < 1.5 s |
-| Brush latency p95 (200 px, 6000×4000) | < 16 ms |
-| Pan/zoom frame time p95 (24 MP, 20 layers) | < 16.7 ms |
-| Adjustment slider preview (24 MP) | ≥ 30 fps |
-| Gaussian blur r=50 (24 MP, GPU) | < 1 s |
-| AI background removal (12 MP) | < 4 s WebGPU / < 15 s WASM |
-| Save `.iep` (24 MP, 10 layers) | < 3 s |
+| Metric | Budget | Development laptop, 2026-12-27 |
+| --- | --- | --- |
+| Open 24 MP JPEG → first render | < 1.5 s | 0.76 s |
+| Open 4K PSD, 50 layers | < 5 s | 3.6 s |
+| Brush latency p95 (200 px, 6000×4000) | < 16 ms | 13.9 ms |
+| Pan/zoom frame time p95 (24 MP, 20 layers) | < 16.7 ms | 16.7 ms, no frame late |
+| Adjustment slider preview (24 MP) | ≥ 30 fps | 60 fps |
+| Gaussian blur r=50 (24 MP, GPU) | < 1 s | **1.06 s** |
+| AI background removal (12 MP) | < 4 s WebGPU / < 15 s WASM | 8.5 s WASM (no WebGPU on Linux) |
+| Cold start → welcome screen | < 2 s | 1.8 s |
+| Save `.iep` (24 MP, 10 layers) | < 3 s | **60 s** |
+| Memory: 24 MP, 20 layers, 100 history steps | < 4 GB | 3.7 GB |
+| Memory: no document | < 250 MB | 205 MB |
 
 CI runners have no real GPU, so the GPU budgets are validated on the **release hardware matrix**: a
 Windows laptop with Intel Iris Xe, a Windows desktop with an NVIDIA GPU, a MacBook Air M1, and a Linux
 laptop with AMD graphics. Results are recorded in the release checklist.
 
-*As built (M2):* E2E records `brush-latency` (pointer → frame) and `adjust-latency` (adjustment change →
-frame, NFR-PERF-04, `adjustments.spec.ts` on a 6000×4000 document) as test annotations on every OS. They
-assert only that frames were measured, since CI uses SwiftShader. A Linux laptop with Intel Iris Xe
-measured `adjust-latency` p95 of 14–22 ms (≥ 45 fps).
+*As built (M5 slice 3):* `pnpm bench` measures all of these in the packaged app (`pnpm pack:dir` first), one
+after another, and fails if one is over its limit in `bench/budgets.ts`. `pnpm bench memory` runs one file of
+`bench/`. The numbers go to `bench-results/<system>.json`. With software drawing (SwiftShader), what needs a real
+GPU is recorded but does not count. So far it has only run on Linux, and not in CI. Two limits are not met yet,
+saving and the blur; the next parts of the slice are about them (docs/10).
+
+The laptop: i7-1185G7 (4 cores), Intel Iris Xe, 32 GB, Ubuntu 26.04, a canvas of 1920×878 pixels, on battery.
+
+What the numbers mean:
+- **Opening** ends when the picture can be read back from the canvas.
+- **The blur and AI background removal** begin with the command and end when the document has the result. For the AI
+  that includes loading the model from the disk.
+- **Pan, zoom and sliders** move in every frame for 3 to 8 seconds; measured is the time between frames.
+- **Cold start** begins when the program is started and ends when the welcome screen has been painted. On Linux
+  the app's files are dropped from the system's cache first, as after a restart. Other systems do not let a program
+  do that, so there it is recorded as a warm start, which says nothing about a cold one.
+- **Memory** is what all processes of the app hold themselves and share with each other, as a system monitor shows
+  it. Two things are named beside it but do not count: the program's files in memory, which the system can drop at
+  any time, and the GPU's buffers. macOS only tells how much is resident, with shared pages counted in every process,
+  so there the number is recorded but not compared with the limit.
+- **Saving** ends when the file is on the disk under its name.
+
+E2E also records `brush-latency` (pointer → frame) and `adjust-latency` (adjustment change → frame) as test
+annotations on every OS. It asserts only that frames were measured, since CI uses SwiftShader.
 
 ## 7. Coverage gates
 

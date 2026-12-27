@@ -7,7 +7,9 @@
   },
   "include": [
     "e2e/**/*.ts",
+    "bench/**/*.ts",
     "playwright.config.ts",
+    "playwright.bench.config.ts",
     "src/shared/**/*",
     "src/renderer/src/env.d.ts",
     "src/codec-host/convert.ts",
