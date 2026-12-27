@@ -5370,6 +5370,10 @@ export class Editor {
     this.resizeObserver.disconnect();
     this.strokeBuffer.clear();
     this.compositor.dispose();
+    // The document may live on in another Editor (`adopt`). What is still being computed here must not reach it: it
+    // would cover the changes made there since.
+    this.doc = null;
+    this.history = null;
   }
 }
 

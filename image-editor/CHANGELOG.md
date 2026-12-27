@@ -222,6 +222,7 @@ All notable changes to ImageEditor are documented here. The format follows
   window used to stay blank and could not be closed.
 - When the graphics card ran out of memory, an error message could replace the whole window, with your unsaved
   work behind it. Now the document stays open and can be saved, and the picture comes back by itself.
+- A filter that was running while the graphics card was reset could cover the changes you made after that.
 - If you switched to another tab while a project was being saved, that tab got the file's name, and saving it
   then replaced the file with the wrong document. Closing a tab with Save, and Revert, could affect the wrong
   tab in the same way. Every document now keeps its own file.

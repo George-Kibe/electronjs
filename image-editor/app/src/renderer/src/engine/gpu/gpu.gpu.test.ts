@@ -1103,6 +1103,34 @@ describe('WebGL context loss (NFR-REL-02)', () => {
     next.dispose();
   });
 
+  it('drops what the old editor was still computing when the document moves', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => (finish = r));
+    const onNotice = vi.fn();
+    const editor = new Editor(editorCanvas(), {
+      runOps: async (job) => {
+        await gate;
+        const { runOpsJob } = await import('../ops/jobs');
+        return runOpsJob(job);
+      },
+      onNotice,
+    });
+    editor.newDocument(64, 64);
+    editor.applyAdjustmentNow({ kind: 'invert' });
+    expect(editor.getSnapshot().job?.label).toBe('Invert');
+
+    const next = new Editor(editorCanvas());
+    next.adopt(editor.exportState());
+    editor.dispose();
+    next.addLayer();
+    finish();
+    await vi.waitFor(() =>
+      expect(onNotice).toHaveBeenCalledWith('Invert was cancelled because the document changed.'),
+    );
+    expect(next.getSnapshot().history.entries.map((e) => e.label)).toEqual(['New Layer']);
+    next.dispose();
+  });
+
   it('keeps the document while no new context can be made, and moves it as soon as one can', async () => {
     const onUnrecoverableContextLoss = vi.fn();
     const canvas = editorCanvas();
