@@ -21,6 +21,13 @@ function contacts(log: string): string[] {
   return [...new Set(found)];
 }
 
+/**
+ * What Chromium does by itself where the system is set to detect a proxy, as Windows is by default: it asks the local
+ * network for a computer called "wpad". Before looking up any name it also checks for an IPv6 route, with a socket to
+ * this address over which nothing is sent.
+ */
+const PROXY_DETECTION = ['wpad', 'wpad:80', '[2001:4860:4860::8888]:443'];
+
 test(`[${target}] opening, editing, saving and exporting contact nobody (NFR-SEC-02)`, async () => {
   const log = join(dir, 'net-log.json');
   const photo = join(dir, 'photo.png');
@@ -49,9 +56,8 @@ test(`[${target}] opening, editing, saving and exporting contact nobody (NFR-SEC
   const control = 'http://127.0.0.1:9/control';
   await app.evaluate(({ net }, url) => net.fetch(url).then(String, String), control);
   await close();
-  // Only what came before it counts: the request itself makes Chromium look for an IPv6 route, on a socket to a
-  // public address over which nothing is sent.
+  // Only what came before it counts.
   const [before, after] = readFileSync(log, 'utf8').split(control, 2);
   expect(after, 'the control request is in the log').toBeDefined();
-  expect(contacts(before!)).toEqual([]);
+  expect(contacts(before!).filter((c) => !PROXY_DETECTION.includes(c))).toEqual([]);
 });
