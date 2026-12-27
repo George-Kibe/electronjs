@@ -133,6 +133,9 @@ export async function launch(
   };
   try {
     await win.getByRole('button', { name: /Open/ }).first().waitFor({ timeout: 30_000 });
+    // On a machine without a graphics card (CI on Linux) the first graphics process can give up just after the
+    // start. The canvas then has no context for about a second, and nothing can be painted (NFR-REL-02).
+    await expect(win.getByText('Graphics context lost')).toHaveCount(0, { timeout: 15_000 });
   } catch (err) {
     await close();
     throw err;
