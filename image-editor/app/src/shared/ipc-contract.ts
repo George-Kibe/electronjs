@@ -81,14 +81,23 @@ export const ipcContract = {
     request: z.array(z.string().min(1).max(32_768)).max(100),
     response: z.array(FileRef),
   },
-  /** Raw bytes of a user-chosen file, parsed in a worker (projects). Main never parses them. */
-  'file.readBytes': { request: RefId, response: Bytes },
+  /** Raw bytes of a user-chosen file, parsed in a worker (projects, images). Main never parses them. */
+  'file.readBytes': {
+    /** `head`: only this many bytes from the start, enough to recognise the format. */
+    request: RefId.extend({ head: z.int().min(1).max(4096).optional() }),
+    response: Bytes,
+  },
   /** Temp file + fsync + rename (NFR-REL-01). Only refs from a save dialog or an opened project. */
   'file.writeAtomic': { request: z.object({ ref: RefId, data: Bytes }), response: z.void() },
-  /** Starts decoding; the pixel stream arrives on a MessagePort delivered via the 'codec.port' event. */
+  /**
+   * Starts decoding a TIFF or CMYK JPEG (ADR-0013: the renderer decodes the other formats); the pixel stream
+   * arrives on a MessagePort delivered via the 'codec.port' event.
+   */
   'codec.decode': { request: RefId, response: z.object({ requestId: z.uuid() }) },
   /** Opens an encode session; pixels go to the codec host over the MessagePort from 'codec.port'. */
   'codec.encode': { request: z.void(), response: z.object({ requestId: z.uuid() }) },
+  /** Opens a colour conversion session: pixels and their ICC profile go over the port, sRGB comes back. */
+  'codec.convert': { request: z.void(), response: z.object({ requestId: z.uuid() }) },
   /** Recent files, newest first (FR-DOC-02, FR-GEN-08). */
   'recent.list': { request: z.void(), response: z.array(RecentItem) },
   /** Records an opened or saved file (by ref), with an optional thumbnail. */
@@ -206,12 +215,13 @@ export interface ImageEditorApi {
   };
   files: { registerDropped(files: File[]): Promise<ResponseOf<'files.registerDropped'>> };
   file: {
-    readBytes(ref: Pick<FileRef, 'id'>): Promise<Uint8Array>;
+    readBytes(ref: Pick<FileRef, 'id'>, head?: number): Promise<Uint8Array>;
     writeAtomic(ref: Pick<FileRef, 'id'>, data: Uint8Array): Promise<void>;
   };
   codec: {
     decode(ref: Pick<FileRef, 'id'>): Promise<ResponseOf<'codec.decode'>>;
     encode(): Promise<ResponseOf<'codec.encode'>>;
+    convert(): Promise<ResponseOf<'codec.convert'>>;
   };
   recent: {
     list(): Promise<RecentItem[]>;

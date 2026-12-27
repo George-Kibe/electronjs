@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { BmpError, decodeBmp, encodeBmp } from './bmp';
+import { decodeBmp, encodeBmp } from './bmp';
+import { ImageError } from './error';
 
 const LIMITS = { maxSide: 20_000, maxPixels: 400_000_000 };
 
@@ -73,7 +74,22 @@ describe('BMP codec (docs/09 §1)', () => {
     expect(() => decodeBmp(encodeBmp(image(4, 4), 4, 4, 24).subarray(0, 60), LIMITS)).toThrow(/truncated/);
   });
 
-  it('never throws anything but BmpError on random corruption (fuzz)', () => {
+  it('reports a file cut short anywhere', () => {
+    // One pixel with four masks after the 40-byte header (BI_ALPHABITFIELDS).
+    const masked = new Uint8Array(74);
+    masked.set([0x42, 0x4d]);
+    const dv = new DataView(masked.buffer);
+    [70, 40, 1, 1].forEach((v, i) => dv.setUint32(10 + i * 4, v, true));
+    dv.setUint16(28, 32, true);
+    dv.setUint32(30, 6, true);
+    [0xff0000, 0xff00, 0xff, 0xff000000, 0x80123456].forEach((v, i) => dv.setUint32(54 + i * 4, v, true));
+    expect([...decodeBmp(masked, LIMITS).rgba]).toEqual([0x12, 0x34, 0x56, 0x80]);
+    for (const file of [masked, encodeBmp(image(3, 2), 3, 2, 24), encodeBmp(image(3, 2), 3, 2, 32)])
+      for (let size = 0; size < file.length; size++)
+        expect(() => decodeBmp(file.subarray(0, size), LIMITS), `${size} bytes`).toThrow(ImageError);
+  });
+
+  it('never throws anything but ImageError on random corruption (fuzz)', () => {
     const valid = encodeBmp(image(7, 5), 7, 5, 32);
     fc.assert(
       fc.property(
@@ -84,7 +100,7 @@ describe('BMP codec (docs/09 §1)', () => {
           try {
             decodeBmp(bytes, { maxSide: 20_000, maxPixels: 10_000 });
           } catch (err) {
-            expect(err).toBeInstanceOf(BmpError);
+            expect(err).toBeInstanceOf(ImageError);
           }
         },
       ),

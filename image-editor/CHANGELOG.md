@@ -212,8 +212,20 @@ All notable changes to ImageEditor are documented here. The format follows
 ### Fixed
 - Dialog fields no longer lose focus while you type.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
+- 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
+- Opening or exporting no longer waits forever if the image codec stops. The app says what happened.
+- Some TIFF files (tiled ones) opened with their old picture after another program had saved them again. On
+  Windows they also stayed locked, so they could not be replaced or deleted until the app closed.
+- If a window stops working, the app now offers to reload it, and your unsaved documents can be recovered. The
+  window used to stay blank and could not be closed.
 
 ### Changed
+- The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so
+  a file made to attack the app can do much less harm. TIFF and CMYK JPEG files, colour profiles and Batch are
+  still handled outside it. Images look the same as before, with one exception: what the first frame of a GIF
+  leaves uncovered is transparent instead of black.
+- Exporting large images takes less time: the pixels of a 96-megapixel image reach the encoder in 0.6 seconds
+  instead of 8.
 - Renamed the project from `image-resizer` to `image-editor`. Removed the legacy plain-JS resizer
   (available in git history at `3eadc27`). Its batch-resize purpose lives on as the Batch feature.
 

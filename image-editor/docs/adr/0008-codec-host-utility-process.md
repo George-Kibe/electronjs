@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-09-27
 - **Related requirements:** FR-DOC-02, FR-DOC-05, FR-BAT-*, NFR-SEC-01
+- **Amended by:** [ADR-0013](0013-browser-native-decoding.md): opened PNG, JPEG, WebP, AVIF, GIF and BMP files
+  are decoded in the sandboxed renderer. codec-host keeps TIFF, CMYK JPEG, ICC conversion, encoding and batch.
 
 ## Context
 

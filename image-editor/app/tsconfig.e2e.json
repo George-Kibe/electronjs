@@ -5,5 +5,12 @@
     "types": ["node"],
     "tsBuildInfoFile": "./node_modules/.cache/tsc/e2e.tsbuildinfo"
   },
-  "include": ["e2e/**/*.ts", "playwright.config.ts", "src/shared/**/*", "src/renderer/src/env.d.ts"]
+  "include": [
+    "e2e/**/*.ts",
+    "playwright.config.ts",
+    "src/shared/**/*",
+    "src/renderer/src/env.d.ts",
+    "src/codec-host/convert.ts",
+    "test/fixtures/images/make.ts"
+  ]
 }

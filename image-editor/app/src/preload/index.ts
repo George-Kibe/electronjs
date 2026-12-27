@@ -41,12 +41,13 @@ const api: ImageEditorBridge = {
       ),
   },
   file: {
-    readBytes: (ref) => call('file.readBytes', { id: ref.id }),
+    readBytes: (ref, head) => call('file.readBytes', { id: ref.id, head }),
     writeAtomic: (ref, data) => call('file.writeAtomic', { ref: { id: ref.id }, data }),
   },
   codec: {
     decode: (ref) => call('codec.decode', { id: ref.id }),
     encode: () => call('codec.encode'),
+    convert: () => call('codec.convert'),
   },
   recent: {
     list: () => call('recent.list'),

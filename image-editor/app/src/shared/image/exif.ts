@@ -116,16 +116,22 @@ function u32le(entry: Entry | undefined): number | undefined {
   return new DataView(entry.value.buffer, entry.value.byteOffset, 4).getUint32(0, true);
 }
 
-/** Splits an EXIF block ("Exif\0\0" + TIFF, or bare TIFF) into its IFD0, Exif and GPS entries. */
+/** The TIFF inside an EXIF block ("Exif\0\0" + TIFF, or bare TIFF), or null if it is not one. */
+function openTiff(raw: Uint8Array): Reader | null {
+  let tiff = raw;
+  if (raw.length >= 6 && String.fromCharCode(...raw.subarray(0, 4)) === 'Exif') tiff = raw.subarray(6);
+  if (tiff.length < 8) return null;
+  const order = String.fromCharCode(tiff[0]!, tiff[1]!);
+  if (order !== 'II' && order !== 'MM') return null;
+  const r = new Reader(tiff, order === 'II');
+  return r.u16(2) === 42 ? r : null;
+}
+
+/** Splits an EXIF block into its IFD0, Exif and GPS entries. */
 export function parseExif(raw: Uint8Array): { ifd0: Entry[]; exif: Entry[]; gps: Entry[] } | null {
   try {
-    let tiff = raw;
-    if (raw.length >= 6 && String.fromCharCode(...raw.subarray(0, 4)) === 'Exif') tiff = raw.subarray(6);
-    if (tiff.length < 8) return null;
-    const order = String.fromCharCode(tiff[0]!, tiff[1]!);
-    if (order !== 'II' && order !== 'MM') return null;
-    const r = new Reader(tiff, order === 'II');
-    if (r.u16(2) !== 42) return null;
+    const r = openTiff(raw);
+    if (!r) return null;
     const ifd0 = readIfd(r, r.u32(4));
     const exifAt = u32le(ifd0.find((e) => e.tag === EXIF_IFD));
     const gpsAt = u32le(ifd0.find((e) => e.tag === GPS_IFD));
@@ -136,6 +142,21 @@ export function parseExif(raw: Uint8Array): { ifd0: Entry[]; exif: Entry[]; gps:
     };
   } catch {
     return null;
+  }
+}
+
+/**
+ * How the stored picture must be turned to be upright, 1 to 8 (FR-DOC-09); 1 when the tag is missing or not
+ * a valid value. Reads IFD0 only, so damage elsewhere in the block does not lose it.
+ */
+export function exifOrientation(raw: Uint8Array | null): number {
+  try {
+    const r = raw && openTiff(raw);
+    const value = r && readIfd(r, r.u32(4)).find((e) => e.tag === ORIENTATION)?.value;
+    const n = value && value.length >= 2 ? value[0]! | (value[1]! << 8) : 1;
+    return n >= 1 && n <= 8 ? n : 1;
+  } catch {
+    return 1;
   }
 }
 

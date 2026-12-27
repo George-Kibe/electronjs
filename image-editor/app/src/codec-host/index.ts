@@ -2,6 +2,8 @@ import type { MessagePortMain } from 'electron';
 import { CODEC_CHUNK_BYTES, MAX_DOCUMENT_SIDE, MAX_INPUT_PIXELS } from '@shared/constants';
 import type { CodecJob, CodecToRenderer, EncodeReply, RendererToCodec } from '@shared/codec-protocol';
 import { ExportOptions } from '@shared/export-options';
+import { profileFits } from '@shared/image/icc';
+import { convertToSrgb } from './convert';
 import { CodecError, decodeToRgba, toCodecError } from './decode';
 import { encodeRgba } from './encode';
 import { runBatch, type Segment } from './batch';
@@ -19,7 +21,9 @@ async function decode(job: Extract<CodecJob, { type: 'decode' }>, port: MessageP
     const { header, data } = await decodeToRgba(job.path, job.limitInputPixels);
     send(port, header);
     for (let offset = 0; offset < data.byteLength; offset += CODEC_CHUNK_BYTES) {
-      send(port, { type: 'chunk', offset, data: data.subarray(offset, offset + CODEC_CHUNK_BYTES) });
+      // A copy of the chunk: a view would be cloned with the whole image behind it.
+      const chunk = new Uint8Array(data.subarray(offset, offset + CODEC_CHUNK_BYTES));
+      send(port, { type: 'chunk', offset, data: chunk });
     }
     send(port, { type: 'done' });
   } catch (err) {
@@ -87,6 +91,41 @@ function encode(port: MessagePortMain): void {
   port.start();
 }
 
+/** Converts the rows it is sent from an ICC profile to sRGB, until the renderer closes the port (ADR-0013). */
+function convert(port: MessagePortMain): void {
+  let start: Extract<RendererToCodec, { type: 'convert-start' }> | null = null;
+  const fail = (err: unknown) => {
+    console.error('[codec-host] colour conversion failed', err);
+    send(port, { type: 'error', code: 'INTERNAL', message: 'The colours could not be converted.' });
+    port.close();
+  };
+  port.on('message', (event) => {
+    const msg = event.data as RendererToCodec;
+    if (msg?.type === 'convert-start' && !start) {
+      const { width, components, icc } = msg;
+      const widthOk = Number.isInteger(width) && width >= 1 && width <= MAX_DOCUMENT_SIDE;
+      const fits = (components === 1 || components === 3) && icc instanceof Uint8Array;
+      if (!widthOk || !fits || !profileFits(icc, components)) return fail(new Error('Invalid request.'));
+      start = msg;
+    } else if (msg?.type === 'chunk' && start) {
+      const { offset, data } = msg;
+      const rows = data instanceof Uint8Array ? data.byteLength / (start.width * 4) : 0;
+      if (
+        !Number.isInteger(rows) ||
+        rows < 1 ||
+        rows > MAX_DOCUMENT_SIDE ||
+        data.byteLength > CODEC_CHUNK_BYTES
+      )
+        return fail(new Error('Invalid pixel data.'));
+      convertToSrgb(data, start.width, start.icc, start.components).then(
+        (rgba) => send(port, { type: 'chunk', offset, data: new Uint8Array(rgba) }),
+        fail,
+      );
+    } else fail(new Error('Unexpected message.'));
+  });
+  port.start();
+}
+
 /** A batch run: events go back over the port until `finished`; `{ type: 'cancel' }` on it stops it. */
 function batch(job: Extract<CodecJob, { type: 'batch' }>, port: MessagePortMain): void {
   let cancelled = false;
@@ -134,5 +173,6 @@ process.parentPort.on('message', (event) => {
   if (!port) return;
   if (job?.type === 'decode') void decode(job, port);
   else if (job?.type === 'encode') encode(port);
+  else if (job?.type === 'convert') convert(port);
   else if (job?.type === 'batch') batch(job, port);
 });

@@ -6,6 +6,7 @@ import { MENU_COMMANDS } from '@shared/menu';
 import { CloseGuard } from './close-guard';
 import { effectiveKeymap } from '@shared/keymap';
 import { menuTemplate } from './menu';
+import { offerReload } from './renderer-gone';
 import { writeAtomic } from './services/atomic-write';
 import { FileRefRegistry } from './services/file-refs';
 
@@ -71,6 +72,53 @@ describe('CloseGuard (FR-DOC-11)', () => {
     guard.onClose(event);
     guard.allowClose();
     expect(actions.quit).toHaveBeenCalled();
+  });
+});
+
+describe('a page that crashed (ADR-0013, FR-DOC-10)', () => {
+  const setup = (response: number, destroyed = false) => {
+    const win = { isDestroyed: vi.fn(() => destroyed), setDocumentEdited: vi.fn(), close: vi.fn() };
+    const actions = { ask: vi.fn(async () => ({ response })), reload: vi.fn() };
+    const askRenderer = vi.fn();
+    const guard = new CloseGuard(askRenderer, { close: vi.fn(), quit: vi.fn() });
+    guard.setEdited(true);
+    return { win, actions, guard, askRenderer };
+  };
+
+  it('offers to reload, and no longer waits for the page before closing', async () => {
+    const { win, actions, guard, askRenderer } = setup(0);
+    await offerReload(win, guard, 'crashed', actions);
+    expect(actions.ask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        buttons: ['Reload', 'Close Window'],
+        message: 'This window stopped working.',
+      }),
+    );
+    expect(actions.reload).toHaveBeenCalledOnce();
+    expect(win.close).not.toHaveBeenCalled();
+    const event = { preventDefault: vi.fn() };
+    guard.onClose(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(askRenderer).not.toHaveBeenCalled();
+  });
+
+  it('closes the window when asked to, and says so when memory ran out', async () => {
+    const { win, actions, guard } = setup(1);
+    await offerReload(win, guard, 'oom', actions);
+    expect(actions.ask).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: expect.stringMatching(/ran out of memory/) }),
+    );
+    expect(win.close).toHaveBeenCalledOnce();
+    expect(actions.reload).not.toHaveBeenCalled();
+  });
+
+  it('stays quiet when the page ended normally or the window is gone', async () => {
+    const normal = setup(0);
+    await offerReload(normal.win, normal.guard, 'clean-exit', normal.actions);
+    expect(normal.guard.isEdited).toBe(true);
+    const gone = setup(0, true);
+    await offerReload(gone.win, gone.guard, 'killed', gone.actions);
+    expect([normal, gone].map((s) => s.actions.ask.mock.calls.length)).toEqual([0, 0]);
   });
 });
 

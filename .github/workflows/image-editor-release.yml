@@ -167,8 +167,8 @@ jobs:
       - name: Every build bundles its own sharp binaries (and the offline ones every model)
         run: node scripts/check-packaged.mjs dist ${{ matrix.offline && '--offline' || '' }}
 
-      # Post-package smoke test on the native arch: codec-host starts and decodes a fixture, and the security
-      # baseline holds, in the build that ships (signed, all archs).
+      # Post-package smoke test on the native arch: a photo opens, codec-host starts and decodes a TIFF, and the
+      # security baseline holds, in the build that ships (signed, all archs).
       - name: Smoke test the packaged app
         shell: bash
         env:
@@ -177,9 +177,9 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-            xvfb-run -a pnpm exec playwright test e2e/editor.spec.ts -g "phone photo|security baseline"
+            xvfb-run -a pnpm exec playwright test e2e/editor.spec.ts e2e/import.spec.ts -g "phone photo|security baseline|TIFF"
           else
-            pnpm exec playwright test e2e/editor.spec.ts -g "phone photo|security baseline"
+            pnpm exec playwright test e2e/editor.spec.ts e2e/import.spec.ts -g "phone photo|security baseline|TIFF"
           fi
 
       - name: Collect release files

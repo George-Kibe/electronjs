@@ -4,19 +4,19 @@
 | --- | --- |
 | Status | Draft v0.1 |
 | Last updated | 2026-09-27 |
-| Related | [ADR-0004](adr/0004-colour-management-srgb-8bit.md) · [ADR-0007](adr/0007-native-project-format-iep.md) · [ADR-0008](adr/0008-codec-host-utility-process.md) |
+| Related | [ADR-0004](adr/0004-colour-management-srgb-8bit.md) · [ADR-0007](adr/0007-native-project-format-iep.md) · [ADR-0008](adr/0008-codec-host-utility-process.md) · [ADR-0013](adr/0013-browser-native-decoding.md) |
 
 ## 1. Format support matrix
 
 | Format | Import | Export | Engine | Notes |
 | --- | --- | --- | --- | --- |
 | `.iep` (native) | ✅ | ✅ | fflate (worker) | Everything is preserved ([05 §2](05-data-model.md#2-iep-project-format-v1)) |
-| PNG | ✅ (8/16-bit → 8-bit, palette, grey, alpha) | ✅ (compression level, optional palette quantisation) | sharp | 16-bit is downconverted with dithering |
-| JPEG | ✅ (incl. CMYK/YCCK → sRGB, progressive) | ✅ (quality 1–100, progressive, 4:4:4/4:2:0, mozjpeg) | sharp | EXIF orientation applied on import |
-| WebP | ✅ (still; the first frame of animations) | ✅ (lossy/lossless, quality, alpha quality) | sharp | |
-| AVIF | ✅ | ✅ (quality, effort, 8-bit) | sharp (libheif + aom, bundled in sharp's prebuilds) | Encoding is slow at high effort. Default effort 4. |
-| GIF | ✅ (first frame) | ✅ (single frame, palette + dithering) | sharp | Animation is a non-goal |
-| BMP | ✅ | ✅ | Small built-in codec in codec-host (`bmp.ts`): sharp/libvips has no BMP support at all. | Import: 1/4/8-bit palette, 16/24/32-bit, BI_RGB/BITFIELDS (RLE rejected). Export: 24-bit (matte) or 32-bit BGRA. |
+| PNG | ✅ (1 to 16-bit → 8-bit, palette, grey, alpha) | ✅ (compression level, optional palette quantisation) | Import: Chromium. Export: sharp | 16-bit keeps the high byte of each value (no dithering). An animated PNG opens as its still image. |
+| JPEG | ✅ (incl. CMYK/YCCK → sRGB, progressive) | ✅ (quality 1–100, progressive, 4:4:4/4:2:0, mozjpeg) | Import: Chromium (CMYK/YCCK: sharp). Export: sharp | EXIF orientation applied on import |
+| WebP | ✅ (still; the first frame of animations) | ✅ (lossy/lossless, quality, alpha quality) | Import: Chromium. Export: sharp | EXIF orientation applied on import |
+| AVIF | ✅ | ✅ (quality, effort, 8-bit) | Import: Chromium. Export: sharp (libheif + aom, bundled in sharp's prebuilds) | Encoding is slow at high effort. Default effort 4. |
+| GIF | ✅ (first frame) | ✅ (single frame, palette + dithering) | Import: Chromium. Export: sharp | Animation is a non-goal. What the first frame leaves uncovered is transparent, as in browsers. |
+| BMP | ✅ | ✅ | Our own small codec in JavaScript (`shared/image/bmp.ts`): sharp/libvips has no BMP support at all. | Import: 1/4/8-bit palette, 16/24/32-bit, BI_RGB/BITFIELDS (RLE rejected). Export: 24-bit (matte) or 32-bit BGRA. |
 | TIFF | ✅ (first page; 8/16-bit; LZW/ZIP/JPEG) | ✅ (LZW/ZIP, 8-bit, single layer) | sharp | Multi-page and layered TIFF → first page / composite only |
 | PSD | ✅ | ✅ | ag-psd (worker) | See §3. PSB (large document) is import-only, if ag-psd handles the size within limits. |
 | HEIC/HEIF | ❌ (Future) | ❌ | — | HEVC patent licensing. Future option: OS codecs (Windows HEIF/HEVC extensions, macOS ImageIO) through a small native helper. |
@@ -25,8 +25,17 @@
 
 ## 2. Codecs
 
-- **sharp** (libvips) in the codec-host utilityProcess handles decode, ICC conversion, orientation and
-  encode. The pipeline for import:
+- **Import of PNG, JPEG, WebP, AVIF, GIF and BMP** runs in a worker of the sandboxed renderer
+  ([ADR-0013](adr/0013-browser-native-decoding.md)). `shared/image/` recognises the format from the content
+  and reads the size, orientation, ICC profile and EXIF. Chromium (`createImageBitmap`, without
+  premultiplication or colour conversion) then decodes a file rebuilt from only the parts that hold the
+  picture, and WebGL2 reads the exact values back (`lib/image-decode.ts`). Clipboard images take the same path.
+  Colour tags other than an ICC profile (gAMA, cHRM, sRGB, cICP) are ignored, as sharp ignores them.
+- **ICC conversion** uses LittleCMS in codec-host: the worker sends rows of pixels with the profile and gets
+  sRGB back (`codec-host/convert.ts`). If codec-host cannot do it, Chromium converts instead: within 3 levels
+  for ordinary profiles.
+- **sharp** (libvips) in the codec-host utilityProcess decodes TIFF and CMYK JPEG, runs batch jobs, and encodes
+  every export format except BMP. The pipeline for import:
 
 ```js
 sharp(path, { limitInputPixels: 400_000_000, failOn: 'error', sequentialRead: true, unlimited: false })
@@ -37,12 +46,12 @@ sharp(path, { limitInputPixels: 400_000_000, failOn: 'error', sequentialRead: tr
   .toBuffer({ resolveWithObject: true })  // streamed in chunks to the renderer (see 04 §1.1)
 ```
 
+  A 16-bit image with a profile is taken to 8 bits first (`openImage` in `codec-host/convert.ts`). sharp would
+  otherwise leave RGB in Display P3 values, and not convert grey at all.
+
 - Export pipeline: raw RGBA8 (straight alpha) → `sharp(raw, { raw: { width, height, channels: 4 } })` →
   format-specific options → `.withIccProfile('srgb')` → metadata per policy (`.keepExif()` minus GPS, or none)
   → buffer → main writes atomically.
-- Browser-native decoding (`createImageBitmap`) is used only for clipboard images and small UI
-  thumbnails. It is not used for documents, because it would bypass our ICC/orientation handling
-  (Chromium applies its own colour conversion and premultiplication).
 
 ## 3. PSD mapping
 

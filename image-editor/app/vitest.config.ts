@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
+type LittleCmsArgs = Parameters<typeof import('./test/fixtures/images/browser').littleCms>;
+
 const alias = { '@shared': resolve(import.meta.dirname, 'src/shared') };
 // Use a preinstalled Chromium when present (e.g. sandboxed dev containers); CI runs `playwright install`.
 const localChromium = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
@@ -48,6 +50,12 @@ export default defineConfig({
               launchOptions: existsSync(localChromium) ? { executablePath: localChromium } : {},
             }),
             instances: [{ browser: 'chromium' }],
+            // sharp cannot run in the browser: the image import tests ask Node for files and references.
+            commands: {
+              imageCases: async () => (await import('./test/fixtures/images/browser')).browserCases(),
+              littleCms: async (_context, ...args: LittleCmsArgs) =>
+                (await import('./test/fixtures/images/browser')).littleCms(...args),
+            },
           },
         },
       },

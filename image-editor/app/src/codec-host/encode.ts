@@ -1,9 +1,9 @@
 import { crc32 } from 'node:zlib';
 import sharp from 'sharp';
 import { FORMAT_INFO, type ExportOptions } from '@shared/export-options';
-import { encodeBmp } from './bmp';
+import { encodeBmp } from '@shared/image/bmp';
+import { sanitizeExif } from '@shared/image/exif';
 import { CodecError } from './decode';
-import { sanitizeExif } from './exif';
 
 /**
  * Encodes straight RGBA8 sRGB pixels for export (docs/09 §2 "Export pipeline"): optional resize → matte for

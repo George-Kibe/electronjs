@@ -28,15 +28,16 @@ interface Api {
     showOpenDialog(): Promise<FileRef[]>;
     showSaveDialog(opts: { suggestedName: string; formats: ExportFormat[] }): Promise<FileRef | null>;
     registerDropped(paths: string[]): Promise<FileRef[]>;          // preload only (webUtils.getPathForFile)
-    readBytes(ref: FileRef): Promise<ArrayBuffer>;                 // .iep / .psd → workers (main doesn't parse)
+    readBytes(ref: FileRef, head?: number): Promise<ArrayBuffer>;  // images, .iep, .psd → workers (main doesn't parse)
     writeAtomic(ref: FileRef, data: ArrayBuffer): Promise<void>;   // tmp + fsync + rename
     recent: { list(): Promise<RecentItem[]>; add(ref: FileRef, thumbPng?: ArrayBuffer): Promise<void>; clear(): Promise<void> };
     reveal(ref: FileRef): Promise<void>;
   };
   codec: {
-    // Returns a MessagePort (transferred via ipcRenderer.postMessage) streaming decode results from codec-host
-    decode(ref: FileRef): Promise<{ requestId: string }>;           // port arrives on 'codec.port' event
+    // Returns a MessagePort (transferred via ipcRenderer.postMessage) to codec-host
+    decode(ref: FileRef): Promise<{ requestId: string }>;           // TIFF, CMYK JPEG; port arrives on 'codec.port' event
     encode(req: EncodeRequest): Promise<{ requestId: string }>;    // pixels sent over the port; bytes returned
+    convert(): Promise<{ requestId: string }>;                     // pixels + ICC profile over the port; sRGB returned
     cancel(requestId: string): Promise<void>;
   };
   recovery: {
@@ -72,9 +73,9 @@ interface Api {
 | `app.closeWindow()` | Close after the renderer resolved Save / Don't Save (main event `app.closeRequested` asks first) |
 | `dialog.openImage()` | Images and `.iep` projects |
 | `dialog.saveAs({ suggestedName, kind })` | `kind` = `'project'` or an export format; adds the extension; returns a **writable** ref |
-| `file.readBytes(ref)` | Bytes of a chosen file (≤ 2 GiB), parsed in the file worker |
+| `file.readBytes(ref, head?)` | Bytes of a chosen file (≤ 2 GiB), parsed in a renderer worker (images, `.iep`, PSD). `head` (1 to 4096) reads only that many bytes from the start, to recognise the format |
 | `file.writeAtomic(ref, bytes)` | Temp + fsync + rename; only save-dialog refs or an opened `.iep` (else `FORBIDDEN`) |
-| `codec.decode(ref)`, `codec.encode()` | Open a codec session; the MessagePort arrives via `codec.port` |
+| `codec.decode(ref)`, `codec.encode()`, `codec.convert()` | Open a session with codec-host; the MessagePort arrives via `codec.port`. `decode` is for TIFF and CMYK JPEG only ([ADR-0013](adr/0013-browser-native-decoding.md)): codec-host refuses other formats |
 | `recent.list()`, `recent.add({ ref, thumbnail? })`, `recent.open({ id })`, `recent.remove`, `recent.clear` | Recent files kept by main (`recent.json` + 256 px thumbnails); ids are opaque hashes, the renderer never sees paths; `recent.open` returns a fresh ref or `NOT_FOUND` (and drops the entry) if the file is gone. Events `recent.changed`, `menu.openRecent` |
 | `recovery.write({ id, name, project, thumbnail? })`, `recovery.list()`, `recovery.read({ id })`, `recovery.discard({ id })` | Autosave recovery in `<userData>/recovery/` (FR-DOC-10). Ids are UUIDs (validated, so never a path); the project bytes are written by the file worker's `.iep` writer and parsed only by it on recovery |
 | `window.moveDocument({ project, document, at })`, `app.takeHandover()` | A tab moved out (FR-DOC-03): main opens a window near `at` and hands the new renderer the project once. The document's file ref is kept only if main issued it, so a renderer cannot grant itself write access |
@@ -86,34 +87,40 @@ interface Api {
 
 Main also sends `menu.command` (a `MenuCommandId` from `shared/menu.ts`) for native menu clicks.
 The clipboard needs no IPC: Edit › Copy / Paste keep their native roles (so text fields work), which fire DOM
-`copy`/`paste` events that the renderer handles on the canvas; images are decoded and encoded by Chromium in
-the file worker, and written with the async Clipboard API (`clipboard-sanitized-write`, docs/06 §4). Menu
-accelerators are displayed but not registered; the renderer's keymap handles keys.
+`copy`/`paste` events that the renderer handles on the canvas; pasted images are decoded like opened files,
+copied ones are encoded by Chromium in the file worker and written with the async Clipboard API
+(`clipboard-sanitized-write`, docs/06 §4). Menu accelerators are displayed but not registered; the renderer's keymap handles keys.
 
 ### 1.1 codec-host messages (over the brokered MessagePort)
 
 **Encode as built:** the file worker (not the UI thread) flattens the document and posts `encode-start`
 (`width`, `height`, zod-validated `ExportOptions`, source EXIF), then 16 MB `chunk`s, then `encode-end`; the
 reply is `encoded { bytes }` or `error`. Chunks are structured-cloned, not transferred: Electron's
-`MessagePortMain` cannot receive transferred `ArrayBuffer`s (found by E2E).
+`MessagePortMain` cannot receive transferred `ArrayBuffer`s (found by E2E). A chunk is copied out of the image
+first, in both directions: cloning a view clones the whole buffer behind it, once per chunk.
 
+**Colour conversion as built (ADR-0013):** the decode worker posts `convert-start` (`width`, `components` 1 or
+3, the ICC profile), then `chunk`s of whole RGBA8 rows (up to 16 MB, four at a time). Each comes back as a
+`chunk` in sRGB at the same `offset`, in any order. The renderer closes the port when it has them all; an
+invalid message is answered with `error`. If codec-host dies, the port's `close` event ends the wait, here and
+for `decode` and `encode`.
 
 ```ts
-// renderer → codec-host
-type CodecRequest =
-  | { type: 'decode'; requestId: string; limitInputPixels: number }             // path is bound by main, not sent by renderer
-  | { type: 'encode'; requestId: string; width: number; height: number; format: ExportFormat;
-      options: EncodeOptions; metadata: MetadataPolicy }                        // followed by 'chunk' messages with RGBA8
-  | { type: 'chunk'; requestId: string; offset: number; data: ArrayBuffer }     // transferred
-  | { type: 'cancel'; requestId: string };
+// renderer → codec-host (`shared/codec-protocol.ts`)
+type RendererToCodec =
+  | { type: 'encode-start'; width: number; height: number; options: ExportOptions; exif: Uint8Array | null }
+  | { type: 'convert-start'; width: number; components: 1 | 3; icc: Uint8Array }
+  | { type: 'chunk'; offset: number; data: Uint8Array }     // RGBA8, after either start
+  | { type: 'encode-end' };
 
 // codec-host → renderer
-type CodecResponse =
-  | { type: 'decoded-header'; requestId: string; width: number; height: number; hasAlpha: boolean;
-      sourceProfile?: string; orientationApplied: number; exif?: ExifSummary }
-  | { type: 'chunk'; requestId: string; offset: number; data: ArrayBuffer }     // straight RGBA8 sRGB, row-major
-  | { type: 'encoded'; requestId: string; bytes: ArrayBuffer; sizeBytes: number }
-  | { type: 'error'; requestId: string; code: CodecErrorCode; message: string };
+type CodecToRenderer =
+  | { type: 'decoded-header'; width: number; height: number; byteLength: number;
+      sourceProfile: string | null; exif: Uint8Array | null }
+  | { type: 'chunk'; offset: number; data: Uint8Array }     // straight RGBA8 sRGB, row-major
+  | { type: 'done' }                                        // after a decode's last chunk
+  | { type: 'encoded'; bytes: Uint8Array }
+  | { type: 'error'; code: CodecErrorCode; message: string };
 
 type CodecErrorCode = 'UNSUPPORTED_FORMAT' | 'CORRUPT_IMAGE' | 'TOO_LARGE' | 'OUT_OF_MEMORY' | 'CANCELLED' | 'INTERNAL';
 ```

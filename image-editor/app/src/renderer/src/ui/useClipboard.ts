@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import type { Editor } from '../engine/editor';
-import { decodeClipboardImage, encodeClipboardPng } from '../lib/files';
+import { encodeClipboardPng } from '../lib/files';
+import { openPastedImage } from '../lib/open-image';
 import type { FileActions } from './useFileActions';
 
 const typing = (t: EventTarget | null) =>
@@ -15,8 +16,8 @@ function imageFrom(data: DataTransfer | null): Blob | null {
 }
 
 /**
- * Clipboard (FR-DOC-02, FR-DOC-12). Images are decoded by Chromium in the file worker, inside the renderer
- * sandbox (docs/06 §2); main never sees clipboard pixels.
+ * Clipboard (FR-DOC-02, FR-DOC-12). Pasted images are decoded like files, by Chromium in a worker inside the
+ * renderer sandbox (docs/06 §2); main never sees clipboard pixels.
  * - Edit › Paste / Ctrl+V (the native role, so text fields keep working): a new layer, or a new document
  *   when none is open. Edit › Paste as New Document always opens one.
  * - Edit › Copy / Ctrl+C: the active layer; Copy Merged / Ctrl+Shift+C: the visible image. PNG, so
@@ -26,7 +27,7 @@ export function useClipboard(editor: Editor | null, files: FileActions) {
   const pasteBlob = useCallback(
     async (blob: Blob, asNewDocument: boolean) => {
       try {
-        const { width, height, rgba } = await decodeClipboardImage(blob);
+        const { width, height, rgba } = await openPastedImage(blob);
         if (editor?.getSnapshot().doc && !asNewDocument) {
           editor.pasteAsLayer(width, height, rgba);
           files.reportNotice('Pasted as a new layer.');

@@ -24,10 +24,11 @@
 | Unit: CPU references | Vitest + fast-check | Blend modes vs the W3C formulas, adjustments, resampling kernels | PR |
 | GPU conformance | Vitest browser mode (Playwright Chromium, SwiftShader) | Each shader vs its CPU reference on random tiles (±1/255 target, ±2 max) | PR |
 | Golden images | Vitest (node), `pnpm test:golden` | Render fixture documents (every blend mode × opacity × mask, every filter/adjustment at 3 parameter sets, text samples) → compare with baselines. *As built (M2):* rendered by the CPU reference, which the GPU conformance tests tie the shaders to; see §5 | PR (full set, 3 OS) |
-| Import/export | Vitest (node) + codec-host in-process | Decode fixtures (ICC profiles, EXIF orientations 1–8, 16-bit PNG → 8-bit, CMYK JPEG → sRGB), encode round trips, metadata policy | PR |
+| Import | Vitest browser mode (Playwright Chromium) + Vitest (node) | Every kind of PNG, JPEG, WebP, AVIF, GIF and BMP (about 70 files, made in code by `test/fixtures/images/make.ts`: bit depths, orientations 1–8, ICC profiles, animation) opened by Chromium and compared with sharp's import of the same file: equal in every channel, AVIF within 1. The header readers against `sharp.metadata()`. TIFF and CMYK JPEG in codec-host in-process. | PR |
+| Export | Vitest (node) + codec-host in-process | Encode round trips, metadata policy | PR |
 | PSD | Vitest | Fixture PSDs (made in Photoshop, GIMP and Photopea) → model assertions + composite ΔE. Export → re-import → equality. | PR |
 | E2E | Playwright `_electron` | User journeys (below) | PR smoke (Linux) · nightly (3 OS) |
-| Fuzz | fast-check, Jazzer.js | PSD reader, `.iep` reader, codec-host decode | PR smoke 60 s · nightly 30 min |
+| Fuzz | fast-check, Jazzer.js | PSD reader, `.iep` reader, image header readers, damaged TIFFs in codec-host | PR smoke 60 s · nightly 30 min |
 | Performance | Custom bench harness (`pnpm bench`) in Electron | NFR-PERF-* | Nightly + before release |
 | Memory | Scripted long sessions + `process.getProcessMemoryInfo()` + TilePool stats | NFR-MEM-* | Nightly |
 
@@ -43,7 +44,7 @@
 | T-BRU-01 | Brush stroke with pressure 0→1 produces a size taper. Spacing is consistent at zoom levels 25 %–800 %. |
 | T-SEL-01 | Magic wand tolerance 32 contiguous vs non-contiguous against a fixture with known regions. As built: `engine/ops/wand.test.ts` (exact areas for contiguous, non-contiguous, tolerance 0/32/80, transparent pixels, anti-aliasing) and the wand journey in `e2e/selections.spec.ts` |
 | T-TRF-01 | Rotate 90° × 4 = identity (bit-exact). Free transform scale 50 % then 200 % stays within the bicubic tolerance. |
-| T-IO-01 | JPEG with EXIF orientation 6 opens upright. Display-P3 fixture converts to sRGB with ΔE < 2 against a reference conversion (LittleCMS). |
+| T-IO-01 | JPEG with EXIF orientation 6 opens upright. Display-P3 fixture converts to sRGB with ΔE < 2 against a reference conversion (LittleCMS). As built: `image-decode.browser.test.ts` (all orientations and profiles, no difference) and `e2e/import.spec.ts` |
 | T-IO-02 | Export JPEG with "Remove location": output has no GPS tags and has an sRGB ICC profile |
 | T-IO-03 | `.iep` round trip of a document containing every layer type → identical model and pixels. v1 fixture files load forever. |
 | T-IO-04 | Atomic save: kill the process during write → the original file is intact. As built: `main/services/atomic-write.test.ts` SIGKILLs a separate Node process running the real `writeAtomic` at 8 moments of a 32 MB save; the file is always exactly the old or the new bytes |
@@ -51,7 +52,7 @@
 | T-REC-01 | Kill the app with unsaved changes → the next launch offers recovery with ≤ 2 min of lost edits |
 | T-AI-01 | Remove background on 5 fixture photos → mask IoU ≥ 0.9 vs a stored reference matte (WASM provider in CI) |
 | T-BAT-01 | Batch of 50 images including 1 corrupt file → 49 outputs + 1 reported error. Cancel mid-way leaves no partial output files. |
-| T-SEC-01 | Bomb PNG (100k × 100k header) → `TOO_LARGE` without large allocation. Codec-host crash → auto restart, app keeps running. |
+| T-SEC-01 | Bomb PNG (100k × 100k header) → `TOO_LARGE` without large allocation. Codec-host crash → auto restart, app keeps running. As built: `image-decode.browser.test.ts` (no decoder runs for the bomb, and a damaged file is never handed to codec-host) and `e2e/import.spec.ts` (codec-host killed while opening files: a TIFF reports it, an image with a profile still opens, and the next export works) |
 
 ## 4. E2E user journeys (Playwright)
 

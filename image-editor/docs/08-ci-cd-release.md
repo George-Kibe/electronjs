@@ -72,7 +72,7 @@ publish: { provider: github, owner: George-Kibe, repo: electronjs, tagNamePrefix
 
 Installing sharp for each target platform and arch uses `pnpm install --config.supportedArchitectures`
 (os/cpu/libc lists) so that cross-arch builds get the right `@img/sharp-*` package. The CI verifies that
-codec-host starts and decodes a fixture in the **packaged** app (post-package smoke test) on every OS and arch.
+codec-host starts and decodes a TIFF in the **packaged** app (post-package smoke test) on every OS and arch.
 
 **Offline installers (docs/01 Q3, as built in M4 slice 6b).** `electron-builder.offline.yml` extends the
 regular config with `resources/models` (filled by `node test/fixtures/models/fetch.mjs && node
@@ -119,8 +119,8 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
   - Linux: AppImage, deb and rpm for x64 and arm64.
   - The install step writes a temporary `pnpm-workspace.yaml` with `supportedArchitectures`, so both
     architectures' sharp prebuilds are present. `scripts/check-packaged.mjs` then fails the job if any
-    packaged app lacks `@img/sharp-<platform>-<arch>`. A packaged smoke test (decode a fixture, security
-    baseline) runs on the native architecture.
+    packaged app lacks `@img/sharp-<platform>-<arch>`. A packaged smoke test (a photo, a TIFF through
+    codec-host, the security baseline) runs on the native architecture.
 - **Signing:** on tag builds only. Signing secrets are empty in every other run, so pull-request code never
   sees them, and a tag build without them fails.
   - Windows uses Azure Artifact Signing (`azureSignOptions`). The publisher name also goes into

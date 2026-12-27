@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import type { EncodeReply, RendererToCodec } from '@shared/codec-protocol';
-import { CODEC_CHUNK_BYTES, MAX_DOCUMENT_SIDE } from '@shared/constants';
+import { CODEC_CHUNK_BYTES } from '@shared/constants';
 import type { ExportOptions } from '@shared/export-options';
 import { flatten, flattenPreview } from '../engine/doc/flatten';
 import { clipToSelection, type SelectionClip } from '../engine/doc/selection';
@@ -23,8 +23,6 @@ export type FilesRequest =
   | { op: 'writePsd'; doc: DocSnapshot }
   /** Recent-files thumbnail (FR-GEN-08): a small PNG of the composite. */
   | { op: 'thumbnail'; doc: DocSnapshot; maxSide: number }
-  /** Clipboard paste (FR-DOC-02/12): decoded by Chromium inside the sandbox (docs/06 §2). */
-  | { op: 'decodeClipboard'; blob: Blob }
   /** Clipboard copy (FR-DOC-12): the snapshot's composite as PNG, transparency kept; only the selection, if any. */
   | { op: 'encodePng'; doc: DocSnapshot; selection?: SelectionClip | null }
   | {
@@ -42,7 +40,7 @@ export type FilesResponse =
       id: number;
       ok: false;
       message: string;
-      code: 'INVALID_PROJECT' | 'INVALID_PSD' | 'CODEC' | 'INTERNAL' | 'CLIPBOARD';
+      code: 'INVALID_PROJECT' | 'INVALID_PSD' | 'CODEC' | 'INTERNAL';
     }
   | { id: number; progress: number };
 
@@ -69,29 +67,6 @@ async function previewPng(doc: DocSnapshot, maxSide = 1024): Promise<Uint8Array 
   ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
   const blob = await canvas.convertToBlob({ type: 'image/png' });
   return new Uint8Array(await blob.arrayBuffer());
-}
-
-class ClipboardError extends Error {}
-
-/** Straight RGBA8 of a clipboard image (sRGB, as Chromium decodes it). */
-async function decodeClipboard(blob: Blob): Promise<{ width: number; height: number; rgba: Uint8Array }> {
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'default' });
-  } catch {
-    throw new ClipboardError('The clipboard holds an image in a format that cannot be pasted.');
-  }
-  const { width, height } = bitmap;
-  if (width > MAX_DOCUMENT_SIDE || height > MAX_DOCUMENT_SIDE) {
-    bitmap.close();
-    throw new ClipboardError(`The clipboard image is too large (${width} × ${height} px).`);
-  }
-  const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext('2d', { colorSpace: 'srgb' })!;
-  ctx.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  const data = ctx.getImageData(0, 0, width, height, { colorSpace: 'srgb' }).data;
-  return { width, height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
 }
 
 async function encodePng(doc: DocSnapshot, selection?: SelectionClip | null): Promise<Uint8Array> {
@@ -133,20 +108,17 @@ function encodeOverPort(
       if (event.data.type === 'encoded') resolve(event.data.bytes);
       else reject(Object.assign(new Error(event.data.message), { codec: true }));
     };
+    port.addEventListener('close', () =>
+      reject(Object.assign(new Error('The image encoder stopped unexpectedly. Try again.'), { codec: true })),
+    );
     const send = (m: RendererToCodec) => port.postMessage(m);
     send({ type: 'encode-start', width: doc.width, height: doc.height, options, exif: doc.exif });
     for (let offset = 0; offset < rgba.byteLength; offset += CODEC_CHUNK_BYTES) {
       // Structured-cloned, not transferred: Electron's MessagePortMain (the codec host's end) cannot
-      // receive transferred ArrayBuffers. The copy also keeps the cached flatten intact.
-      send({
-        type: 'chunk',
-        offset,
-        data: new Uint8Array(
-          rgba.buffer,
-          rgba.byteOffset + offset,
-          Math.min(CODEC_CHUNK_BYTES, rgba.byteLength - offset),
-        ),
-      });
+      // receive transferred ArrayBuffers. The chunk is copied out first, because cloning a view clones the
+      // whole buffer behind it.
+      const data = new Uint8Array(rgba.slice(offset, offset + CODEC_CHUNK_BYTES).buffer);
+      send({ type: 'chunk', offset, data });
     }
     send({ type: 'encode-end' });
     port.start();
@@ -170,9 +142,6 @@ self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
     } else if (req.op === 'writeIep') {
       const bytes = writeIep(req.doc, { appVersion: req.appVersion, previewPng: await previewPng(req.doc) });
       reply({ id, ok: true, result: bytes }, [bytes.buffer as ArrayBuffer]);
-    } else if (req.op === 'decodeClipboard') {
-      const decoded = await decodeClipboard(req.blob);
-      reply({ id, ok: true, result: decoded }, [decoded.rgba.buffer as ArrayBuffer]);
     } else if (req.op === 'encodePng') {
       const png = await encodePng(req.doc, req.selection);
       reply({ id, ok: true, result: png }, [png.buffer as ArrayBuffer]);
@@ -188,7 +157,6 @@ self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
   } catch (err) {
     if (err instanceof IepError) reply({ id, ok: false, code: 'INVALID_PROJECT', message: err.message });
     else if (err instanceof PsdError) reply({ id, ok: false, code: 'INVALID_PSD', message: err.message });
-    else if (err instanceof ClipboardError) reply({ id, ok: false, code: 'CLIPBOARD', message: err.message });
     else if (err instanceof Error && 'codec' in err)
       reply({ id, ok: false, code: 'CODEC', message: err.message });
     else {
