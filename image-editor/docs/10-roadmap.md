@@ -623,7 +623,9 @@ the distribution accounts are the maintainer's.
         Open: a document whose history has met the limit does not go back to the disk when the limit is raised
         (the setting says so); that needs a change in `engine/history`, which a human approves first.
   - [ ] 6b — custom gradient presets, with an editor for the colour stops (FR-PNT-04).
-  - [ ] 6c — colour profiles in PSD files: converted on import, sRGB on export (docs/09 §3).
+  - [x] 6c — colour profiles in PSD files: converted on import, sRGB on export (docs/09 §3). As built: the file
+        worker sends each layer's pixels to codec-host with the profile, as for images, and exported files carry an
+        sRGB profile. E2E green on 3 OSes (run 52162984269).
 
 ## Future
 
