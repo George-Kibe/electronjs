@@ -20,7 +20,7 @@ export default defineConfig({
           environment: 'node',
           // Coverage instrumentation (the CI check runs it) slows the large-image tests several times over.
           testTimeout: 30_000,
-          include: ['src/**/*.test.ts'],
+          include: ['src/**/*.test.ts', 'scripts/**/*.test.mjs'],
           exclude: ['src/**/*.gpu.test.ts', 'src/**/*.browser.test.ts'],
         },
       },

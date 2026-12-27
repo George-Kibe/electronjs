@@ -24,7 +24,7 @@ secrets, and Actions pinned by SHA. Only the differences are listed here.
 | `security` | ubuntu | CodeQL, `pnpm audit --prod`, gitleaks, Electronegativity, model-license check |
 
 **As built (M5).** The workflow calls `image-editor-ci-system.yml` once each for `ubuntu-24.04`,
-`windows-latest` and `macos-latest`, with two jobs:
+`windows-latest` and `macos-latest`, with two jobs, and for `ubuntu-26.04` with the second one only (ADR-0014):
 
 - `check`: typecheck, lint, formatting, unit tests with the coverage gates, GPU conformance, all golden images, build.
 - `e2e`: all E2E tests against the built and the packaged app. It waits for the checks of its own system only,
@@ -83,6 +83,11 @@ publish: { provider: github, owner: George-Kibe, repo: electronjs, tagNamePrefix
 Installing sharp for each target platform and arch uses `pnpm install --config.supportedArchitectures`
 (os/cpu/libc lists) so that cross-arch builds get the right `@img/sharp-*` package. The CI verifies that
 codec-host starts and decodes a TIFF in the **packaged** app (post-package smoke test) on every OS and arch.
+
+On Linux, `scripts/rename-glib.mjs` changes sharp's files after every install (`postinstall`), because the glib
+inside them clashes with the system's on newer distributions
+([ADR-0014](adr/0014-rename-bundled-glib-on-linux.md)). Packages contain the changed files, and
+`check-packaged.mjs` refuses a build without them, for example after `pnpm install --ignore-scripts`.
 
 **Size (NFR-SIZE-01, as built in M5 slice 3d).** An installer without AI models stays under 150 MB;
 `check-packaged.mjs` fails the release otherwise. What the renderer uses is bundled by Vite, so its libraries are

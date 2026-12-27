@@ -24,6 +24,12 @@ jobs:
       matrix:
         # ubuntu-24.04, not ubuntu-latest: that image is now 26.04, which Playwright 1.56 cannot install browsers on.
         os: [ubuntu-24.04, windows-latest, macos-latest]
+        checks: [true]
+        include:
+          # What is in a newer system can clash with what sharp brings along (NFR-COMP-01, ADR-0014).
+          - os: ubuntu-26.04
+            checks: false
     uses: ./.github/workflows/image-editor-ci-system.yml
     with:
       os: ${{ matrix.os }}
+      checks: ${{ matrix.checks }}

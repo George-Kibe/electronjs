@@ -7,7 +7,7 @@ shown in About → Licenses.
 | Component | Purpose | License | Notes |
 | --- | --- | --- | --- |
 | Electron / Chromium / Node.js | Runtime | MIT / BSD-3-Clause + others | `LICENSES.chromium.html` shipped by Electron |
-| [sharp](https://sharp.pixelplumbing.com/) | Decode/encode, ICC conversion, batch | Apache-2.0 | Prebuilt binaries bundle **libvips (LGPL-3.0-or-later)** and its dependencies, dynamically linked. LGPL obligations: notice + ability to replace the library (it ships as a separate shared library in `node_modules/@img/sharp-libvips-*`). |
+| [sharp](https://sharp.pixelplumbing.com/) | Decode/encode, ICC conversion, batch | Apache-2.0 | Prebuilt binaries bundle **libvips (LGPL-3.0-or-later)** and its dependencies, dynamically linked. LGPL obligations: notice + ability to replace the library (it ships as a separate shared library in `node_modules/@img/sharp-libvips-*`). **Changed on Linux** (since 2026-12-22): the symbols of the glib inside libvips are renamed (`g_*` → `v_*`), in the library and in sharp's addon, so that they do not clash with the system's glib. The change is made by [`app/scripts/rename-glib.mjs`](app/scripts/rename-glib.mjs); run it on another build of the library to use that one instead ([ADR-0014](docs/adr/0014-rename-bundled-glib-on-linux.md)). |
 | [ag-psd](https://github.com/Agamnentzar/ag-psd) | PSD read/write | MIT | |
 | [fflate](https://github.com/101arrowz/fflate) | `.iep` zip container (0.8.3, in use since M1) | MIT | |
 | [electron-updater](https://github.com/electron-userland/electron-builder) | Auto-update (6.8, in use since M1) | MIT | Dependencies MIT/ISC (builder-util-runtime, js-yaml, fs-extra, semver, lazy-val, tiny-typed-emitter, lodash.*) |

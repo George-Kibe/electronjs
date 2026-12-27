@@ -7,6 +7,10 @@ on:
       os:
         type: string
         required: true
+      checks:
+        description: Run the checks too, before the E2E tests.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -17,6 +21,7 @@ defaults:
 
 jobs:
   check:
+    if: inputs.checks
     runs-on: ${{ inputs.os }}
     env:
       CI: 'true'
@@ -62,6 +67,7 @@ jobs:
 
   e2e:
     needs: check
+    if: ${{ !failure() && !cancelled() }} # also when there were no checks
     runs-on: ${{ inputs.os }}
     env:
       CI: 'true'
@@ -76,7 +82,7 @@ jobs:
           node-version-file: image-editor/app/.nvmrc
           cache: pnpm
           cache-dependency-path: image-editor/app/pnpm-lock.yaml
-      - name: Allow Chromium's sandbox on Ubuntu 24.04 (AppArmor restricts unprivileged user namespaces)
+      - name: Allow Chromium's sandbox on Ubuntu (AppArmor restricts unprivileged user namespaces)
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The image pipes core dumps to a collector; a piped dump of a crashed renderer streams its whole
