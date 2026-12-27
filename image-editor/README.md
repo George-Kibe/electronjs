@@ -34,6 +34,7 @@ cd image-editor/app
 pnpm install
 pnpm dev              # Electron with HMR
 pnpm test             # unit tests (engine, codec host, main)
+pnpm test:coverage    # unit and browser tests, with the coverage limits
 pnpm test:gpu         # GPU conformance: shaders vs CPU reference in headless Chromium
 pnpm test:e2e         # Playwright E2E of the real Electron app
 pnpm dist             # local installer for the current OS
