@@ -68,6 +68,10 @@ test(`[${target}] painting: colour picker, swap/default, eyedropper, pencil and 
   // Choose red in the colour picker and paint with it.
   await win.getByRole('button', { name: /^Foreground colour/ }).click();
   const picker = win.getByRole('dialog', { name: 'Foreground colour' });
+  const square = picker.getByRole('slider', { name: 'Saturation and brightness' });
+  await square.press('Shift+ArrowUp');
+  await square.press('ArrowRight');
+  await expect(square).toHaveAttribute('aria-valuetext', 'Saturation 1 percent, brightness 10 percent');
   await picker.getByRole('textbox', { name: 'Hex' }).fill('FF0000');
   await expect(picker.getByRole('spinbutton', { name: 'Red' })).toHaveValue('255');
   await picker.getByRole('button', { name: 'OK' }).click();
