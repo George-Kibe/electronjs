@@ -28,6 +28,7 @@ import { fileFetch, ModelStore } from './services/models';
 import { BatchService } from './services/batch';
 import { SettingsStore } from './services/settings-store';
 import { UpdateService } from './services/updater';
+import { showWhenDrawn } from './show-window';
 import { acceptsNoSandbox } from './unprotected-start';
 
 const devServerUrl = process.env['ELECTRON_RENDERER_URL'];
@@ -89,8 +90,13 @@ const crash = new CrashReporter({
   },
   onWarning: (message, err) => logger.warn(message, err),
 });
-// A monitor only observes: Electron's own handling of uncaught exceptions in main stays as it was.
-process.on('uncaughtExceptionMonitor', (err, origin) => void crash.mainError(err, origin));
+// A monitor only observes: Electron's own handling of uncaught exceptions in main stays as it was. That is a box, and
+// main does nothing until somebody closes it, so this is the only trace of the error in the log.
+process.on('uncaughtExceptionMonitor', (err, origin) => {
+  logger.error('Uncaught error in the main process', err);
+  void crash.mainError(err, origin);
+});
+process.on('unhandledRejection', (reason) => logger.error('Unhandled rejection in the main process', reason));
 
 /** Native theme (menus, dialogs, title bar) and the interface scale follow the settings (FR-GEN-02). */
 function applyAppearance(s: Settings, windows = BrowserWindow.getAllWindows()): void {
@@ -174,7 +180,7 @@ function createWindow(
     webPreferences: secureWebPreferences(join(import.meta.dirname, '../preload/index.cjs')),
   });
   if (handover) handovers.set(win.webContents.id, handover);
-  win.once('ready-to-show', () => win.show());
+  showWhenDrawn(win);
   win.webContents.on('did-finish-load', () => applyAppearance(settings.get(), [win]));
   const guard = new CloseGuard(() => win.webContents.send('app.closeRequested'), {
     close: () => win.close(),
@@ -309,7 +315,7 @@ if (!app.requestSingleInstanceLock()) {
         webPreferences: secureWebPreferences(join(import.meta.dirname, '../preload/index.cjs')),
       });
       batchWindow = win;
-      win.once('ready-to-show', () => win.show());
+      showWhenDrawn(win);
       win.webContents.on('did-finish-load', () => applyAppearance(settings.get(), [win]));
       // Closing the window stops its run (what finished stays; nothing partial is left).
       win.on('closed', () => {

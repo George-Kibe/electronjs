@@ -215,6 +215,7 @@ All notable changes to ImageEditor are documented here. The format follows
 - A filter, adjustment or resize that was still running no longer stops when you change a setting or move a panel.
 - Dialog fields no longer lose focus while you type.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
+- On Linux the Batch window sometimes did not appear.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
 - Opening or exporting no longer waits forever if the image codec stops. The app says what happened.
 - A filter or gradient no longer waits forever if one of the workers computing it stops. The app says so.
@@ -229,6 +230,7 @@ All notable changes to ImageEditor are documented here. The format follows
   then replaced the file with the wrong document. Closing a tab with Save, and Revert, could affect the wrong
   tab in the same way. Every document now keeps its own file.
 - After the graphics card was reset, an export could contain an older state of the picture.
+- An error in the app's background process left no trace in its log file, so problems were hard to find.
 
 ### Changed
 - The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so

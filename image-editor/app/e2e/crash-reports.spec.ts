@@ -88,3 +88,25 @@ test(`[${target}] crash reports are off by default, opt-in, and carry no paths o
     await ingest.stop();
   }
 });
+
+test(`[${target}] errors nobody catches in the main process are in the log`, async () => {
+  const { app, close } = await launch();
+  let output = '';
+  app.process().stderr!.on('data', (d: Buffer) => (output += d.toString()));
+  await app.evaluate(({ dialog }) => {
+    dialog.showErrorBox = () => undefined; // Electron's own: main would wait until somebody closes it
+    setTimeout(() => {
+      throw new Error('thrown by a timer');
+    });
+    void Promise.reject(new Error('rejected by nobody'));
+  });
+  await expect.poll(() => output).toMatch(/Uncaught error in the main process.*thrown by a timer/s);
+  await expect.poll(() => output).toMatch(/Unhandled rejection in the main process.*rejected by nobody/s);
+  const log = await app.evaluate(({ app }) => {
+    const { readFileSync } = process.getBuiltinModule('node:fs');
+    return readFileSync(`${app.getPath('logs')}/main.log`, 'utf8');
+  });
+  expect(log).toContain('thrown by a timer');
+  expect(log).toContain('rejected by nobody');
+  await close();
+});

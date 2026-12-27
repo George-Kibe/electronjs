@@ -23,6 +23,13 @@ secrets, and Actions pinned by SHA. Only the differences are listed here.
 | `fuzz-smoke` | ubuntu | 60 s per fuzz target |
 | `security` | ubuntu | CodeQL, `pnpm audit --prod`, gitleaks, Electronegativity, model-license check |
 
+**As built (M5).** The workflow calls `image-editor-ci-system.yml` once each for `ubuntu-24.04`,
+`windows-latest` and `macos-latest`, with two jobs:
+
+- `check`: typecheck, lint, formatting, unit tests with the coverage gates, GPU conformance, all golden images, build.
+- `e2e`: all E2E tests against the built and the packaged app. It waits for the checks of its own system only,
+  because a macOS machine can take hours to get.
+
 ### `image-editor-nightly.yml`
 
 Full golden set, E2E on `{windows-latest, macos-latest, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm}`,
