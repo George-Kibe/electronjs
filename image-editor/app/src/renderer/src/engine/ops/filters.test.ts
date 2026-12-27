@@ -69,7 +69,7 @@ describe('filter lines (FR-FLT-01)', () => {
   });
 
   it('Gaussian: the radius is the standard deviation, exact or as three boxes', () => {
-    for (const sigma of [0.7, 2, 5, 25, 50]) {
+    for (const sigma of [0.7, 2, 5, 15]) {
       const { sum, variance } = moments(gaussianLine(sigma).run);
       expect(sum).toBeCloseTo(1, 4);
       expect(Math.sqrt(variance) / sigma, `σ ${sigma}`).toBeGreaterThan(0.95);
@@ -77,6 +77,87 @@ describe('filter lines (FR-FLT-01)', () => {
     }
     const [a, b, c] = gaussianBoxes(10);
     expect(Math.abs(a - b) + Math.abs(b - c)).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('a wide Gaussian, computed on a smaller picture (NFR-PERF-05)', () => {
+  type Pixel = [number, number, number, number];
+  /** The true Gaussian of a picture that changes in one direction only, premultiplied; the edge pixels repeat. */
+  function truth(pixels: Pixel[], sigma: number): number[][] {
+    const r = Math.ceil(5 * sigma);
+    const weights = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * sigma ** 2)));
+    const sum = weights.reduce((a, b) => a + b);
+    return pixels.map((_, at) => {
+      const out = [0, 0, 0, 0];
+      for (const [i, w] of weights.entries()) {
+        const p = pixels[Math.min(pixels.length - 1, Math.max(0, at + i - r))]!;
+        for (let c = 0; c < 4; c++) out[c]! += (w / sum) * (c === 3 ? p[3] : (p[c]! * p[3]) / 255);
+      }
+      return out;
+    });
+  }
+  const pictures: Record<string, (at: number) => Pixel> = {
+    'black next to white': (at) => (at < 150 ? [0, 0, 0, 255] : [255, 255, 255, 255]),
+    'a thin frame': (at) => (at < 3 ? [255, 255, 255, 255] : [0, 0, 0, 255]),
+    'colour next to nothing': (at) => (at > 140 ? [255, 0, 128, 255] : [0, 0, 0, 0]),
+    stripes: (at) => (Math.floor(at / 11) % 2 ? [255, 200, 0, 255] : [0, 60, 255, 200]),
+  };
+  const cases = [16, 31, 50, 100, 250].flatMap((radius) =>
+    Object.keys(pictures).flatMap((name) => [
+      { radius, name, across: true },
+      { radius, name, across: false },
+    ]),
+  );
+
+  it.each(cases)('radius $radius, $name (across: $across): within 1.5 levels', ({ radius, name, across }) => {
+    const pixel = pictures[name]!;
+    const tiles = layer((x, y) => pixel(across ? x : y));
+    const out = run({ kind: 'gaussian-blur', radius }, tiles);
+    const length = across ? W : H;
+    const expected = truth(
+      Array.from({ length }, (_, i) => pixel(i)),
+      radius,
+    );
+    let worst = 0;
+    for (let i = 0; i < length; i++)
+      for (const other of [0, 130, (across ? H : W) - 1]) {
+        const [r, g, b, a] = across ? at(out, i, other) : at(out, other, i);
+        const got = [(r! * a!) / 255, (g! * a!) / 255, (b! * a!) / 255, a!];
+        for (let c = 0; c < 4; c++) worst = Math.max(worst, Math.abs(got[c]! - expected[i]![c]!));
+      }
+    expect(worst).toBeLessThan(1.5);
+  });
+
+  it('gives the same pixels whole and tile by tile', () => {
+    let seed = 1;
+    const noise = () => (seed = (seed * 48271) % 0x7fffffff) & 255;
+    const tiles = layer(() => [noise(), noise(), noise(), noise()]);
+    for (const radius of [16, 50, 200]) {
+      const filter: Filter = { kind: 'gaussian-blur', radius };
+      const whole = run(filter, tiles);
+      for (const key of tiles.keys()) {
+        const alone = run(filter, tiles, { keys: new Set([key]) });
+        const [a, b] = [alone.get(key)!, whole.get(key)!];
+        expect(
+          a.every((v, i) => v === b[i]),
+          `radius ${radius}, tile ${key}`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('keeps to the selection, and sharpens with a wide radius too', () => {
+    const half = layer((x) => (x < 150 ? [90, 90, 90, 255] : [160, 160, 160, 255]));
+    const sel = new Uint8Array(TILE_SIZE * TILE_SIZE);
+    for (let i = 0; i < sel.length; i++) sel[i] = i % TILE_SIZE < 145 ? 255 : 0;
+    const out = run({ kind: 'gaussian-blur', radius: 40 }, half, { selection: new Map([['0,0', sel]]) });
+    expect(at(out, 144, 10)[0]).toBeGreaterThan(110);
+    expect(at(out, 145, 10)).toEqual([90, 90, 90, 255]); // not selected
+    expect(at(out, 260, 10)).toEqual([160, 160, 160, 255]);
+    const sharp = run({ kind: 'unsharp-mask', amount: 100, radius: 20, threshold: 0 }, half);
+    expect(at(sharp, 149, 50)[0]).toBeLessThan(65);
+    expect(at(sharp, 150, 50)[0]).toBeGreaterThan(185);
+    expect(at(sharp, 5, 50)[0]).toBe(90); // far from the edge
   });
 });
 

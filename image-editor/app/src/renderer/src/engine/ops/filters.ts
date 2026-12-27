@@ -156,6 +156,8 @@ function gaussianWeights(sigma: number): Float32Array {
  */
 type LineBlur = {
   reach: number;
+  /** The passes run on a picture this many times smaller, a power of two (1 = the picture itself). */
+  scale: number;
   /** Blurs `n` pixels of `line` (using `tmp`) and returns the buffer that holds the result. */
   run(line: Float32Array, tmp: Float32Array, n: number): Float32Array;
   /** Stages for `rows` rows of `width` floats; the last emits finished rows to `sink`. */
@@ -253,24 +255,48 @@ function chain(width: number, rows: number, radii: number[], sink: Emit): RowSta
   return stage;
 }
 
+/** The exact kernel, for blurs of a few pixels. */
+function kernelLine(sigma: number): LineBlur {
+  const w = gaussianWeights(sigma);
+  return {
+    reach: w.length - 1,
+    scale: 1,
+    run(line, tmp, n) {
+      convolveLine(line, tmp, n, w);
+      return tmp;
+    },
+    vertical: (width, rows, sink) => verticalKernel(width, rows, w, sink),
+  };
+}
+
+/**
+ * From this radius on, the blur runs on a smaller picture. What is left of a picture then has no detail finer than a
+ * quarter of the radius, so cells of that size hold all of it: straight lines between them are within half a level
+ * of the Gaussian, even across a black and white edge.
+ */
+const SMALLER_FROM = 16;
+
 /** Photoshop's Gaussian Blur radius is the standard deviation, in pixels. */
 export function gaussianLine(radius: number): LineBlur {
   if (radius <= 0)
-    return { reach: 0, run: (line) => line, vertical: (w, rows, sink) => chain(w, rows, [0], sink) };
-  if (radius < EXACT_BELOW) {
-    const w = gaussianWeights(radius);
     return {
-      reach: w.length - 1,
-      run(line, tmp, n) {
-        convolveLine(line, tmp, n, w);
-        return tmp;
-      },
-      vertical: (width, rows, sink) => verticalKernel(width, rows, w, sink),
+      reach: 0,
+      scale: 1,
+      run: (line) => line,
+      vertical: (w, rows, sink) => chain(w, rows, [0], sink),
     };
+  if (radius < EXACT_BELOW) return kernelLine(radius);
+  if (radius >= SMALLER_FROM) {
+    const scale = Math.min(TILE_SIZE / 4, 2 ** Math.floor(Math.log2(radius / 4)));
+    // Averaging into cells and drawing lines between them blur a little too: the variances add up.
+    const rest = radius ** 2 - (scale ** 2 - 1) / 12 - scale ** 2 / 6;
+    const cells = kernelLine(Math.sqrt(rest) / scale);
+    return { ...cells, scale, reach: (cells.reach + 1) * scale };
   }
   const [a, b, c] = gaussianBoxes(radius);
   return {
     reach: a + b + c,
+    scale: 1,
     run(line, tmp, n) {
       boxLine(line, tmp, n, a);
       boxLine(tmp, line, n, b);
@@ -285,11 +311,148 @@ function boxBlurLine(radius: number): LineBlur {
   const r = Math.max(0, Math.round(radius));
   return {
     reach: r,
+    scale: 1,
     run(line, tmp, n) {
       boxLine(line, tmp, n, r);
       return tmp;
     },
     vertical: (width, rows, sink) => chain(width, rows, [r], sink),
+  };
+}
+
+// ---- a smaller picture and back -------------------------------------------------------------------
+
+/** A rectangle, in pixels or in cells of the smaller picture. */
+type Area = { x0: number; y0: number; x1: number; y1: number };
+
+/**
+ * The smaller picture, row by row: each cell is the average of `s` × `s` pixels, premultiplied. Beyond the canvas the
+ * edge pixels repeat.
+ */
+function shrink(input: FilterInput, cells: Area, s: number, emit: (row: Float32Array) => void): void {
+  const { tiles, size } = input;
+  const N = TILE_SIZE;
+  const sums = new Float64Array((cells.x1 - cells.x0) * 4);
+  const out = new Float32Array(sums.length);
+  const left = cells.x0 * s;
+  const right = cells.x1 * s;
+
+  /** Adds pixel (x, y) once for each of the pixels from `first` to `end` that it stands for. */
+  const repeat = (x: number, y: number, first: number, end: number, times: number) => {
+    const t = tiles.get(tileKey(Math.floor(x / N), Math.floor(y / N)));
+    if (!t) return;
+    const i = ((y % N) * N + (x % N)) * 4;
+    for (let at = first; at < end;) {
+      const cell = Math.floor(at / s);
+      const next = Math.min(end, (cell + 1) * s);
+      const c = (cell - cells.x0) * 4;
+      const alpha = t[i + 3]! * (next - at) * times;
+      sums[c]! += t[i]! * alpha;
+      sums[c + 1]! += t[i + 1]! * alpha;
+      sums[c + 2]! += t[i + 2]! * alpha;
+      sums[c + 3]! += alpha;
+      at = next;
+    }
+  };
+  /** Adds a row of pixels, `times` over. */
+  const add = (y: number, times: number) => {
+    const ty = Math.floor(y / N);
+    const end = Math.min(size.width, right);
+    for (let x = Math.max(0, left); x < end;) {
+      const tx = Math.floor(x / N);
+      const to = Math.min(end, (tx + 1) * N);
+      const t = tiles.get(tileKey(tx, ty));
+      if (!t) {
+        x = to;
+        continue;
+      }
+      let i = ((y - ty * N) * N + (x - tx * N)) * 4;
+      let c = ((x - left) / s) * 4;
+      while (x < to) {
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let a = 0;
+        for (const next = Math.min(to, x + s); x < next; x++, i += 4) {
+          const alpha = t[i + 3]!;
+          r += t[i]! * alpha;
+          g += t[i + 1]! * alpha;
+          b += t[i + 2]! * alpha;
+          a += alpha;
+        }
+        sums[c]! += r * times;
+        sums[c + 1]! += g * times;
+        sums[c + 2]! += b * times;
+        sums[c + 3]! += a * times;
+        c += 4;
+      }
+    }
+    repeat(0, y, left, 0, times);
+    repeat(size.width - 1, y, size.width, right, times);
+  };
+
+  const last = size.height - 1;
+  const toAlpha = INV255 / (s * s);
+  const toColour = toAlpha * INV255;
+  for (let top = cells.y0 * s; top < cells.y1 * s; top += s) {
+    sums.fill(0);
+    if (top < 0) add(0, s);
+    else if (top > last) add(last, s);
+    else for (let y = top; y < top + s && y <= last; y++) add(y, y === last ? top + s - y : 1);
+    for (let c = 0; c < out.length; c += 4) {
+      out[c] = sums[c]! * toColour;
+      out[c + 1] = sums[c + 1]! * toColour;
+      out[c + 2] = sums[c + 2]! * toColour;
+      out[c + 3] = sums[c + 3]! * toAlpha;
+    }
+    emit(out);
+  }
+}
+
+/**
+ * Back to full size: takes the rows of `cells` and gives those of `pixels`, on straight lines between the centres of
+ * the cells. Those must reach at least one cell further than the pixels on every side.
+ */
+function grow(cells: Area, pixels: Area, s: number, emit: Emit): RowStage {
+  const above = new Float32Array((cells.x1 - cells.x0) * 4);
+  const row = new Float32Array(above.length);
+  const out = new Float32Array((pixels.x1 - pixels.x0) * 4);
+  /** The centre of the row above, in pixels. */
+  let centre = (cells.y0 - 0.5) * s;
+  return {
+    push(below) {
+      for (let y = Math.max(pixels.y0, centre); y < Math.min(pixels.y1, centre + s); y++) {
+        const f = (y + 0.5 - centre) / s;
+        for (let i = 0; i < row.length; i++) row[i] = above[i]! + (below[i]! - above[i]!) * f;
+        // The same along the row, from the centre of cell `c` to that of the next.
+        let o = 0;
+        for (let c = pixels.x0 / s - 1, x = pixels.x0; x < pixels.x1; c++) {
+          const i = (c - cells.x0) * 4;
+          const start = (x + 0.5) / s - 0.5 - c;
+          const dr = row[i + 4]! - row[i]!;
+          const dg = row[i + 5]! - row[i + 1]!;
+          const db = row[i + 6]! - row[i + 2]!;
+          const da = row[i + 7]! - row[i + 3]!;
+          let r = row[i]! + dr * start;
+          let g = row[i + 1]! + dg * start;
+          let b = row[i + 2]! + db * start;
+          let a = row[i + 3]! + da * start;
+          for (const end = Math.min(pixels.x1, (c + 1.5) * s); x < end; x++, o += 4) {
+            out[o] = r;
+            out[o + 1] = g;
+            out[o + 2] = b;
+            out[o + 3] = a;
+            r += dr / s;
+            g += dg / s;
+            b += db / s;
+            a += da / s;
+          }
+        }
+        emit(out, y - pixels.y0);
+      }
+      above.set(below);
+      centre += s;
+    },
   };
 }
 
@@ -431,7 +594,7 @@ function combine(
  * need (their own rows and columns and `reach` more on each side) is read, blurred along the row, and fed
  * down the column stages, which emit finished rows that are combined into the wanted tiles. Every pixel is
  * blurred once in each direction with memory for a few rows; for box-based blurs the cost does not grow
- * with the radius.
+ * with the radius. A wide blur does the same on a smaller picture (`LineBlur.scale`).
  */
 function separable(
   blur: LineBlur,
@@ -475,51 +638,71 @@ function separable(
   const xb = Math.min(W, (txMax + 1) * N + reach);
   const span = xb - xa;
   const outTiles = new Map<TileKey, Uint8Array>();
+  const totalRows = tyMax - tyMin + 1;
+  /** Takes finished rows that start at (xa, ya) of the canvas. */
+  const sinkAt =
+    (xa: number, ya: number): Emit =>
+    (row, j) => {
+      const y = ya + j;
+      if (y < ymin || y >= ymax) return;
+      const ty = Math.floor(y / N);
+      const ly = y - ty * N;
+      for (const tx of byRow.get(ty) ?? []) {
+        const key = tileKey(tx, ty);
+        const src = input.tiles.get(key) ?? null;
+        let data = outTiles.get(key);
+        if (!data) {
+          data = src ? new Uint8Array(src) : new Uint8Array(N * N * 4);
+          outTiles.set(key, data);
+        }
+        const sel = input.selection?.get(key) ?? null;
+        const x0 = tx * N;
+        const w = Math.min(N, W - x0);
+        if (!sel && amount < 0 && !input.preserveAlpha) {
+          // The common case inline: a plain blur of the whole tile row.
+          for (let lx = 0, o = ly * N * 4, f = (x0 - xa) * 4; lx < w; lx++, o += 4, f += 4) {
+            const fa = row[f + 3]!;
+            if (fa <= 1 / 510) {
+              data[o] = data[o + 1] = data[o + 2] = data[o + 3] = 0;
+              continue;
+            }
+            const inv = 255 / fa;
+            data[o] = Math.min(255, (row[f]! * inv + 0.5) | 0);
+            data[o + 1] = Math.min(255, (row[f + 1]! * inv + 0.5) | 0);
+            data[o + 2] = Math.min(255, (row[f + 2]! * inv + 0.5) | 0);
+            data[o + 3] = Math.min(255, (fa * 255 + 0.5) | 0);
+          }
+          continue;
+        }
+        for (let lx = 0; lx < w; lx++) {
+          const p = ly * N + lx;
+          const k = sel ? sel[p]! * INV255 : 1;
+          if (k === 0) continue;
+          combine(src, p * 4, row, (x0 + lx - xa) * 4, k, data, input.preserveAlpha, amount, threshold);
+        }
+      }
+      if (ly === N - 1 || y === ymax - 1) onRow?.(ty - tyMin + 1, totalRows);
+    };
+  const s = blur.scale;
+  if (s > 1) {
+    // Tiles and `reach` are whole cells, so that every job computes the same ones.
+    const pixels = { x0: txMin * N, y0: ymin, x1: Math.min(W, (txMax + 1) * N), y1: ymax };
+    const cells = {
+      x0: (pixels.x0 - reach) / s,
+      y0: (pixels.y0 - reach) / s,
+      x1: Math.ceil(pixels.x1 / s) + reach / s,
+      y1: Math.ceil(pixels.y1 / s) + reach / s,
+    };
+    const across = cells.x1 - cells.x0;
+    const back = grow(cells, pixels, s, sinkAt(pixels.x0, pixels.y0));
+    const down = blur.vertical(across * 4, cells.y1 - cells.y0, (row) => back.push(row));
+    const tmp = new Float32Array(across * 4);
+    shrink(input, cells, s, (row) => down.push(blur.run(row, tmp, across)));
+    return finished(input, outTiles);
+  }
   const line = new Float32Array(span * 4);
   const tmp = new Float32Array(span * 4);
-  const totalRows = tyMax - tyMin + 1;
-  const sink: Emit = (row, j) => {
-    const y = ya + j;
-    if (y < ymin || y >= ymax) return;
-    const ty = Math.floor(y / N);
-    const ly = y - ty * N;
-    for (const tx of byRow.get(ty) ?? []) {
-      const key = tileKey(tx, ty);
-      const src = input.tiles.get(key) ?? null;
-      let data = outTiles.get(key);
-      if (!data) {
-        data = src ? new Uint8Array(src) : new Uint8Array(N * N * 4);
-        outTiles.set(key, data);
-      }
-      const sel = input.selection?.get(key) ?? null;
-      const x0 = tx * N;
-      const w = Math.min(N, W - x0);
-      if (!sel && amount < 0 && !input.preserveAlpha) {
-        // The common case inline: a plain blur of the whole tile row.
-        for (let lx = 0, o = ly * N * 4, f = (x0 - xa) * 4; lx < w; lx++, o += 4, f += 4) {
-          const fa = row[f + 3]!;
-          if (fa <= 1 / 510) {
-            data[o] = data[o + 1] = data[o + 2] = data[o + 3] = 0;
-            continue;
-          }
-          const inv = 255 / fa;
-          data[o] = Math.min(255, (row[f]! * inv + 0.5) | 0);
-          data[o + 1] = Math.min(255, (row[f + 1]! * inv + 0.5) | 0);
-          data[o + 2] = Math.min(255, (row[f + 2]! * inv + 0.5) | 0);
-          data[o + 3] = Math.min(255, (fa * 255 + 0.5) | 0);
-        }
-        continue;
-      }
-      for (let lx = 0; lx < w; lx++) {
-        const p = ly * N + lx;
-        const k = sel ? sel[p]! * INV255 : 1;
-        if (k === 0) continue;
-        combine(src, p * 4, row, (x0 + lx - xa) * 4, k, data, input.preserveAlpha, amount, threshold);
-      }
-    }
-    if (ly === N - 1 || y === ymax - 1) onRow?.(ty - tyMin + 1, totalRows);
-  };
-  const down = blur.vertical(span * 4, yb - ya, sink);
+  const down = blur.vertical(span * 4, yb - ya, sinkAt(xa, ya));
   for (let y = ya; y < yb; y++) {
     // The row's span as premultiplied floats, then blurred along the row.
     const ty = Math.floor(y / N);
@@ -544,6 +727,11 @@ function separable(
     }
     down.push(blur.run(line, tmp, span));
   }
+  return finished(input, outTiles);
+}
+
+/** The computed tiles; an empty array for one that became fully transparent. */
+function finished(input: FilterInput, outTiles: Map<TileKey, Uint8Array>): Array<[TileKey, Uint8Array]> {
   const out: Array<[TileKey, Uint8Array]> = [];
   for (const [key, data] of outTiles) {
     let any = false;
