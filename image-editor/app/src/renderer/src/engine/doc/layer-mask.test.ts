@@ -141,13 +141,17 @@ describe('layer masks (FR-LAY-04)', () => {
     const { d, red } = doc();
     const mask = halfMask();
     new SetLayerMaskCommand('Add Mask', red, mask).do(d);
-    const result = runOpsJob({
-      op: 'resample',
-      layers: [fromGrid(red, d.raster(red).tiles), fromGrid(`${red}#mask`, mask.grid)],
-      src: { width: W, height: H },
-      dst: { width: 150, height: 100 },
-      filter: 'bilinear',
-    });
+    const resize = (linear: boolean) =>
+      runOpsJob({
+        op: 'resample',
+        layers: [fromGrid(red, d.raster(red).tiles), fromGrid(`${red}#mask`, mask.grid)],
+        src: { width: W, height: H },
+        dst: { width: 150, height: 100 },
+        filter: 'bilinear',
+        linear,
+      });
+    const result = resize(false);
+    expect(resize(true)[1]).toEqual(result[1]); // coverage is no light
     const grids = new Map(result.map((l) => [l.id, toGrid(l.tiles)]));
     replacePixels('Image Size', grids, {
       width: 150,

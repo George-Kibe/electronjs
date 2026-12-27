@@ -1314,8 +1314,9 @@ export class Editor {
     history.onError = (m) => this.notice(m);
   }
 
-  private onHistoryChange(): void {
-    this.version++;
+  /** `pixels`: false when only the list of steps changed. */
+  private onHistoryChange(pixels = true): void {
+    if (pixels) this.version++;
     // Undo or any other step while Fade is open: what it fades is gone, so it closes (FR-FLT-02).
     if (this.fading && !this.fadeTarget) this.endFade();
     // Crop, image/canvas size and rotation change the canvas size: show the whole new canvas.
@@ -1471,6 +1472,7 @@ export class Editor {
   }
 
   private changed(): void {
+    if (this.abort.signal.aborted) return; // disposed while a job was running: nothing is shown here any more
     this.snapshot = this.buildSnapshot();
     for (const l of this.listeners) l();
     this.requestRender();
@@ -4285,8 +4287,8 @@ export class Editor {
     if (this.doc) this.exec(cropDocument(this.doc, rect, deletePixels));
   }
 
-  /** Image › Image Size: resamples every layer (in the ops worker). */
-  resizeImage(width: number, height: number, filter: ResampleFilter): Promise<void> {
+  /** Image › Image Size: resamples every layer (in the ops worker), in linear light if asked (ADR-0015). */
+  resizeImage(width: number, height: number, filter: ResampleFilter, linear = false): Promise<void> {
     const doc = this.doc;
     if (!doc || (width === doc.width && height === doc.height)) return Promise.resolve();
     const sx = width / doc.width;
@@ -4294,7 +4296,7 @@ export class Editor {
     const g = doc.meta.guides;
     return this.runJob(
       'Image Size',
-      { op: 'resample', layers: this.layerTiles(), src: this.size(), dst: { width, height }, filter },
+      { op: 'resample', layers: this.layerTiles(), src: this.size(), dst: { width, height }, filter, linear },
       (grids) =>
         replacePixels('Image Size', grids, {
           width,
@@ -4537,7 +4539,7 @@ export class Editor {
   /** Preferences › Memory budget for history and snapshots (bytes). */
   setMemoryBudget(bytes: number): void {
     this.historyBytes = Math.max(256 * 1024 ** 2, bytes);
-    this.history?.setLimits({ maxBytes: this.historyBytes });
+    this.limitHistory({ maxBytes: this.historyBytes });
     this.changed();
   }
 
@@ -4551,7 +4553,19 @@ export class Editor {
   /** Preferences › History steps (20…1000). */
   setHistoryLimit(steps: number): void {
     this.historySteps = Math.min(1000, Math.max(20, Math.round(steps)));
-    this.history?.setLimits({ maxSteps: this.historySteps });
+    this.limitHistory({ maxSteps: this.historySteps });
+  }
+
+  /**
+   * New limits can drop old steps, but no pixel changes, so a running job keeps its result. The app sets them after
+   * every settings change, also when a panel has been moved.
+   */
+  private limitHistory(limits: Parameters<History['setLimits']>[0]): void {
+    const history = this.history;
+    if (!history) return;
+    history.onChange = () => this.onHistoryChange(false);
+    history.setLimits(limits);
+    this.bindHistory(history);
   }
 
   /** History › New Snapshot: the current state, named "Snapshot n". */
@@ -5370,6 +5384,10 @@ export class Editor {
     this.resizeObserver.disconnect();
     this.strokeBuffer.clear();
     this.compositor.dispose();
+    // The document may live on in another Editor (`adopt`). What is still being computed here must not reach it: it
+    // would cover the changes made there since.
+    this.doc = null;
+    this.history = null;
   }
 }
 
