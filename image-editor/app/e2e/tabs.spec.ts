@@ -1,5 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
-import { canvasPixel, docCanvas, launch, paintLine, target } from './app';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { strFromU8, unzipSync } from 'fflate';
+import { canvasPixel, docCanvas, launch, newProfile, paintLine, target } from './app';
 
 const tab = (win: Page, name: string) => win.getByRole('tab', { name: new RegExp(`^${name}`) });
 const footer = (win: Page) => win.locator('footer');
@@ -60,5 +63,67 @@ test(`[${target}] tabs: several documents, switching, closing, and the unsaved-c
   await expect
     .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length).catch(() => 0))
     .toBe(0);
+  await close();
+});
+
+/** Save dialogs stay open until the returned function chooses a file. */
+async function slowSaveDialog(app: ElectronApplication): Promise<(path: string) => Promise<void>> {
+  type Dialog = { choose?: ((path: string) => void) | undefined };
+  await app.evaluate(({ dialog }) => {
+    dialog.showSaveDialog = (() =>
+      new Promise((resolve) => {
+        (globalThis as Dialog).choose = (filePath) => resolve({ canceled: false, filePath });
+      })) as typeof dialog.showSaveDialog;
+  });
+  return async (path) => {
+    await expect.poll(() => app.evaluate(() => Boolean((globalThis as Dialog).choose))).toBe(true);
+    await app.evaluate((_electron, filePath) => {
+      const open = globalThis as Dialog;
+      open.choose!(filePath);
+      open.choose = undefined;
+    }, path);
+  };
+}
+
+test(`[${target}] tabs: saving and closing keep to their document while another tab is shown (FR-DOC-03/04/11)`, async () => {
+  const { app, win, close } = await launch();
+  const dir = newProfile(); // any empty folder
+  const sizeIn = (name: string) => {
+    const manifest = unzipSync(readFileSync(join(dir, name)))['manifest.json']!;
+    const { width, height } = (JSON.parse(strFromU8(manifest)) as { document: Record<string, number> })
+      .document;
+    return [width, height];
+  };
+  await newDocument(win, 300, 200);
+  await win.keyboard.press('ControlOrMeta+i');
+  await expect(tab(win, 'Untitled-1')).toHaveAccessibleName('Untitled-1, unsaved changes');
+  await win.keyboard.press('ControlOrMeta+n');
+  await newDocument(win, 200, 100);
+  await win.keyboard.press('ControlOrMeta+i');
+  await expect(tab(win, 'Untitled-2')).toHaveAccessibleName('Untitled-2, unsaved changes');
+
+  // Save the first one, and go to the second before the file is written.
+  const choose = await slowSaveDialog(app);
+  await tab(win, 'Untitled-1').click();
+  await win.keyboard.press('ControlOrMeta+s');
+  await tab(win, 'Untitled-2').click();
+  await choose(join(dir, 'First.iep'));
+  await expect(tab(win, 'First.iep')).toHaveAccessibleName('First.iep');
+  await expect(tab(win, 'Untitled-2')).toHaveAccessibleName('Untitled-2, unsaved changes');
+  await expect(tab(win, 'Untitled-2')).toHaveAttribute('aria-selected', 'true');
+  expect(sizeIn('First.iep')).toEqual([300, 200]);
+
+  // Close the second one with Save, and go to the first meanwhile: the second closes.
+  await win.getByTitle('Close Untitled-2').click();
+  await win
+    .getByRole('dialog', { name: 'Save changes?' })
+    .getByRole('button', { name: 'Save', exact: true })
+    .click();
+  await tab(win, 'First.iep').click();
+  await choose(join(dir, 'Second.iep'));
+  await expect(win.getByRole('tab')).toHaveCount(1);
+  await expect(tab(win, 'First.iep')).toBeVisible();
+  expect(sizeIn('Second.iep')).toEqual([200, 100]);
+  expect(sizeIn('First.iep')).toEqual([300, 200]);
   await close();
 });
