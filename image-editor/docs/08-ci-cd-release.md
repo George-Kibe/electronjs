@@ -38,7 +38,7 @@ for human visual review. This is the **only** way baselines change.
 
 | Job | Output |
 | --- | --- |
-| `win` | NSIS x64 + arm64, signed with Azure Artifact Signing. sharp's prebuilt `@img/sharp-win32-*` is included for the target arch. |
+| `win` | An NSIS installer each for x64 and arm64, signed with Azure Artifact Signing. sharp's prebuilt `@img/sharp-win32-*` is included for the target arch. |
 | `mac` | DMG + ZIP for x64 and arm64 (separate builds, because sharp prebuilds are per-arch; no universal build), hardened runtime, `libvips-cpp` dylibs signed, notarized, stapled |
 | `linux` | AppImage, deb, rpm for x64 and arm64 |
 | `offline-variant` | (M4+) Same installers with the AI model under `resources/models/`, marked `-offline` |
@@ -54,6 +54,7 @@ asar: true
 asarUnpack:
   - "**/node_modules/sharp/**"
   - "**/node_modules/@img/**"               # native libvips binaries must live outside asar
+files: ["out/**/*", "package.json", "!**/node_modules/@img/sharp-!(*-${arch})/**"]   # only its own architecture's
 fileAssociations:
   - { ext: iep, name: ImageEditor Project, role: Editor, icon: build/iep-doc, mimeType: application/x-imageeditor-project }
   - { ext: [png, jpg, jpeg, webp, avif, gif, bmp, tif, tiff, psd], name: Image, role: Editor, rank: Alternate }
@@ -63,6 +64,8 @@ mac:
   target: [{ target: dmg, arch: [x64, arm64] }, { target: zip, arch: [x64, arm64] }]
 win:
   target: [{ target: nsis, arch: [x64, arm64] }]
+nsis: { artifactName: "${productName}-Setup-${version}-${arch}.${ext}", buildUniversalInstaller: false }
+toolsets: { appimage: 1.0.3 }                  # AppImages that start without libfuse2
 linux:
   target: [AppImage, deb, rpm]
   category: Graphics
@@ -73,6 +76,11 @@ publish: { provider: github, owner: George-Kibe, repo: electronjs, tagNamePrefix
 Installing sharp for each target platform and arch uses `pnpm install --config.supportedArchitectures`
 (os/cpu/libc lists) so that cross-arch builds get the right `@img/sharp-*` package. The CI verifies that
 codec-host starts and decodes a TIFF in the **packaged** app (post-package smoke test) on every OS and arch.
+
+**Size (NFR-SIZE-01, as built in M5 slice 3d).** An installer without AI models stays under 150 MB;
+`check-packaged.mjs` fails the release otherwise. What the renderer uses is bundled by Vite, so its libraries are
+`devDependencies`: as `dependencies`, `onnxruntime-web` (150 MB) and `ag-psd` were packed a second time and never
+loaded. Only what main and codec-host load at run time belongs under `dependencies`.
 
 **Offline installers (docs/01 Q3, as built in M4 slice 6b).** `electron-builder.offline.yml` extends the
 regular config with `resources/models` (filled by `node test/fixtures/models/fetch.mjs && node
@@ -112,14 +120,15 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
   Pull requests that change the workflow, `electron-builder.yml` or `scripts/check-packaged.mjs` run the
   same builds **unsigned** as a dry run and publish nothing.
 - **Builds:** one job per OS, building every architecture.
-  - Windows: one NSIS installer with x64 + arm64 inside, because electron-updater's Windows updater does
-    not choose by architecture.
+  - Windows: one NSIS installer for x64 and one for arm64 (both in one would be over 150 MB). `latest.yml` lists
+    both, and electron-updater takes the one with its own architecture in the file name.
   - macOS: dmg + zip for x64 and arm64 in one run, so `latest-mac.yml` lists both zips (Squirrel.Mac
     installs from the zip).
   - Linux: AppImage, deb and rpm for x64 and arm64.
   - The install step writes a temporary `pnpm-workspace.yaml` with `supportedArchitectures`, so both
     architectures' sharp prebuilds are present. `scripts/check-packaged.mjs` then fails the job if any
-    packaged app lacks `@img/sharp-<platform>-<arch>`. A packaged smoke test (a photo, a TIFF through
+    packaged app lacks `@img/sharp-<platform>-<arch>` or carries another one, or if an installer is too large. A
+    packaged smoke test (a photo, a TIFF through
     codec-host, the security baseline) runs on the native architecture.
 - **Signing:** on tag builds only. Signing secrets are empty in every other run, so pull-request code never
   sees them, and a tag build without them fails.
@@ -142,9 +151,7 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
   | `APPLE_API_KEY` (.p8 contents), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | secret | macOS notarization |
   | `CRASH_REPORT_DSN` | secret | Opt-in crash reports (ADR-0009), baked in as `MAIN_VITE_CRASH_REPORT_DSN` |
 
-- **Not yet:** pruning the other architecture's sharp binaries from each app (an `afterPack` hook; today
-  every app carries both, about 10–20 MB extra), release-please (tags are pushed by hand until it is set up),
-  SBOM and license bundle,
+- **Not yet:** release-please (tags are pushed by hand until it is set up), SBOM and license bundle,
   source-map upload to the crash-report project, staged rollout percentages (`stagingPercentage` is edited
   in the published `latest*.yml`), and the arm64 smoke tests (no native arm64 runner in the matrix yet).
 

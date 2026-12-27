@@ -28,6 +28,7 @@ import { fileFetch, ModelStore } from './services/models';
 import { BatchService } from './services/batch';
 import { SettingsStore } from './services/settings-store';
 import { UpdateService } from './services/updater';
+import { acceptsNoSandbox } from './unprotected-start';
 
 const devServerUrl = process.env['ELECTRON_RENDERER_URL'];
 const isDev = !app.isPackaged && devServerUrl !== undefined;
@@ -216,7 +217,11 @@ if (!app.requestSingleInstanceLock()) {
     void crash.processGone('renderer', details.reason, details.exitCode);
   });
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    if (app.isPackaged && app.commandLine.hasSwitch('no-sandbox')) {
+      logger.warn('The sandbox is switched off (--no-sandbox)');
+      if (!(await acceptsNoSandbox((options) => dialog.showMessageBox(options)))) return app.quit();
+    }
     logger.info('GPU feature status', app.getGPUFeatureStatus());
     protocol.handle(APP_SCHEME, (request) =>
       new URL(request.url).host === APP_HOST
