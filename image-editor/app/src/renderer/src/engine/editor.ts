@@ -1472,6 +1472,7 @@ export class Editor {
   }
 
   private changed(): void {
+    if (this.abort.signal.aborted) return; // disposed while a job was running: nothing is shown here any more
     this.snapshot = this.buildSnapshot();
     for (const l of this.listeners) l();
     this.requestRender();
@@ -5383,6 +5384,10 @@ export class Editor {
     this.resizeObserver.disconnect();
     this.strokeBuffer.clear();
     this.compositor.dispose();
+    // The document may live on in another Editor (`adopt`). What is still being computed here must not reach it: it
+    // would cover the changes made there since.
+    this.doc = null;
+    this.history = null;
   }
 }
 

@@ -199,6 +199,12 @@ export class Compositor {
   /** A cleared buffer the size of the canvas. Return it with release(). */
   private acquire(): Target {
     const gl = this.gl;
+    // A buffer is read on units 0 and 2. One that is used again may still be bound there, and WebGL leaves out
+    // every draw into a texture that the program could also read, even when its shader does not.
+    for (const unit of [gl.TEXTURE2, gl.TEXTURE0]) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
     let t = this.free.pop();
     if (!t) {
       const texture = gl.createTexture()!;
@@ -211,6 +217,7 @@ export class Compositor {
       const framebuffer = gl.createFramebuffer()!;
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
       t = { texture, framebuffer };
       this.pool.push(t);
     }
