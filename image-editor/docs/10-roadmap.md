@@ -612,6 +612,8 @@ the distribution accounts are the maintainer's.
         says that large images will be slow, unless the user turned acceleration off, and the status bar goes on
         saying it. Preferences › Performance › History on disk (5 to 100 GB, 20 by default) caps each window's
         scratch file; beyond it the oldest steps are dropped, as on a full disk.
+        Open: a document whose history has met the limit does not go back to the disk when the limit is raised
+        (the setting says so); that needs a change in `engine/history`, which a human approves first.
   - [ ] 6b — custom gradient presets, with an editor for the colour stops (FR-PNT-04).
   - [ ] 6c — colour profiles in PSD files: converted on import, sRGB on export (docs/09 §3).
 

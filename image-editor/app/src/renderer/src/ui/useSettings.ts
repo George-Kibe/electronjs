@@ -14,11 +14,19 @@ const prefersDark = () => window.matchMedia('(prefers-color-scheme: dark)').matc
  */
 export function useSettings(editor: Editor | null, totalMemoryBytes: number) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  /** False while `settings` still holds the defaults, before main has sent the saved ones. */
+  const [loaded, setLoaded] = useState(false);
   const [systemDark, setSystemDark] = useState(prefersDark);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.settings.get().then(setSettings, (err) => setError(errorMessage(err)));
+    api.settings.get().then(
+      (s) => {
+        setSettings(s);
+        setLoaded(true);
+      },
+      (err) => setError(errorMessage(err)),
+    );
     return events.onSettingsChanged((s) => {
       const parsed = Settings.safeParse(s);
       if (parsed.success) setSettings(parsed.data);
@@ -60,5 +68,5 @@ export function useSettings(editor: Editor | null, totalMemoryBytes: number) {
     }
   }, []);
 
-  return { settings, theme, update, error, dismissError: () => setError(null) };
+  return { settings, loaded, theme, update, error, dismissError: () => setError(null) };
 }

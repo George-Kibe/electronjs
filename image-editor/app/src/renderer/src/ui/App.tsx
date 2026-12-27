@@ -744,7 +744,11 @@ export function App() {
                 recovery={recovery.items}
                 onRecover={(item) => void recovery.recover(item).catch(files.reportError)}
                 onDiscardRecovery={(id) => void recovery.discard(id)}
-                slowGraphics={snap?.softwareRendering === true && prefs.settings.performance.gpu === 'auto'}
+                slowGraphics={
+                  snap?.softwareRendering === true &&
+                  prefs.loaded &&
+                  prefs.settings.performance.gpu === 'auto'
+                }
               />
             )}
           </div>
