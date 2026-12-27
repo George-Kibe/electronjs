@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { PRODUCT_NAME } from '@shared/constants';
 import { memoryBudgetBytes, type Settings, type SettingsPatch } from '@shared/settings';
+import { MAC } from '../../lib/platform';
 import { describeUpdate } from '../update-text';
 import type { Updates } from '../useUpdates';
 import { megabytes, type Models } from '../useModels';
@@ -220,22 +221,25 @@ export function PreferencesDialog({
                   ))}
                 </select>
               </Row>
-              <Row
-                label="Graphics acceleration"
-                hint="Turn off if the canvas looks wrong or the app is unstable. Applies after a restart."
-              >
-                <select
-                  aria-label="Graphics acceleration"
-                  value={performance.gpu}
-                  onChange={(e) =>
-                    onChange({ performance: { gpu: e.target.value as Settings['performance']['gpu'] } })
-                  }
-                  className={selectClass}
+              {/* Without it a Mac draws nothing: Chromium has no software WebGL there. */}
+              {!MAC && (
+                <Row
+                  label="Graphics acceleration"
+                  hint="Turn off if the canvas looks wrong or the app is unstable. Applies after a restart."
                 >
-                  <option value="auto">On (recommended)</option>
-                  <option value="off">Off (software)</option>
-                </select>
-              </Row>
+                  <select
+                    aria-label="Graphics acceleration"
+                    value={performance.gpu}
+                    onChange={(e) =>
+                      onChange({ performance: { gpu: e.target.value as Settings['performance']['gpu'] } })
+                    }
+                    className={selectClass}
+                  >
+                    <option value="auto">On (recommended)</option>
+                    <option value="off">Off (software)</option>
+                  </select>
+                </Row>
+              )}
             </>
           )}
           {section === 'Files' && (

@@ -211,6 +211,8 @@ All notable changes to ImageEditor are documented here. The format follows
 - Preferences › Performance › History on disk limits how much space older history steps may take (20 GB unless
   you change it).
 - If the app cannot use the graphics card, it says that large images will be slow.
+- Graphics acceleration can no longer be turned off on a Mac, where the app could not start without it. On other
+  computers that draw nothing without it, the app now offers to turn it on again.
 
 ### Fixed
 - Dialog fields no longer lose focus while you type.

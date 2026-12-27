@@ -132,7 +132,9 @@ export async function launch(
     await app.close();
   };
   try {
-    await win.getByRole('button', { name: /Open/ }).first().waitFor({ timeout: 30_000 });
+    // Or the screen that says why nothing can be drawn.
+    const ready = win.getByRole('button', { name: /Open/ }).first();
+    await ready.or(win.getByRole('alert')).first().waitFor({ timeout: 30_000 });
   } catch (err) {
     await close();
     throw err;

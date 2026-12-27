@@ -50,7 +50,9 @@ const settings = new SettingsStore({
   writeAtomic,
   onWarning: (message, err) => logger.warn(message, err),
 });
-if (settings.get().performance.gpu === 'off') app.disableHardwareAcceleration();
+// Not on macOS: Chromium has no software WebGL there, so the app could draw nothing at all (NFR-COMP-01).
+if (settings.get().performance.gpu === 'off' && process.platform !== 'darwin')
+  app.disableHardwareAcceleration();
 
 /** Names that identify this user or machine; crash reports never contain them (FR-GEN-07). */
 function machineSecrets(): string[] {

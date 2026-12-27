@@ -221,6 +221,7 @@ Space, arrows, [ ], 0–9) cannot be given to a command. The menus show the shor
 | --- | --- |
 | Long operation (> 300 ms) | Non-blocking progress in the status bar. Cancel where possible (filters, AI, export). |
 | GPU unavailable | Welcome screen note: "Graphics acceleration is not available, so large images will be slow. A newer graphics driver may help." Not when the user turned it off. The status bar goes on saying "No graphics acceleration: slower". (Planned as a banner with a Help link; a note covers nothing, and there is no help page yet.) |
+| No WebGL2 at all | A screen in place of the editor says why. If the user had turned graphics acceleration off, "Turn It On" undoes that there, because Preferences cannot be opened. macOS has no such preference: Chromium has no software WebGL there, so nothing could be drawn. |
 | Memory pressure | Status bar memory meter turns amber at 80 %. Suggest reducing history. |
 | Unsupported PSD features | Non-blocking notice listing what was rasterized/ignored, with "Details" |
 | Recovery available | Welcome screen card: "Recover 2 unsaved documents" with thumbnails |

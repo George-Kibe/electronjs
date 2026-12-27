@@ -12,8 +12,8 @@ import {
   type KeymapCommandId,
 } from '@shared/keymap';
 import { Button } from './Button';
+import { MAC } from '../../lib/platform';
 
-const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.userAgent);
 const LABELS = new Map(KEYMAP_COMMANDS.map((c) => [c.id, `${c.group} › ${c.label}`]));
 const DEFAULTS = new Map(KEYMAP_COMMANDS.map((c) => [c.id, c.keys]));
 
