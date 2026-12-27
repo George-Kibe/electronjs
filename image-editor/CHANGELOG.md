@@ -237,6 +237,8 @@ All notable changes to ImageEditor are documented here. The format follows
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
 - Painting right after the graphics card was reset did nothing, without a word. Now the app says that the graphics
   are restarting.
+- At its first start on Windows and Linux the app fetched a spelling dictionary from Google, which it never used. It
+  no longer does: without update checks, model downloads and crash reports it contacts nobody.
 - If the settings or the list of recent files could not be saved once, for example because the disk was full, later
   changes were not saved either until the app was started again.
 
