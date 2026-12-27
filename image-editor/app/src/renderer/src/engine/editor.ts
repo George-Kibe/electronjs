@@ -202,7 +202,7 @@ import {
 } from './tools/lasso';
 import { fromGrid, runOpsJob, toGrid, type LayerTiles, type OpsJob } from './ops/jobs';
 import type { WandOptions } from './ops/wand';
-import { presetStops, type GradientPreset, type GradientType } from './ops/gradient';
+import { presetStops, type GradientPreset, type GradientStop, type GradientType } from './ops/gradient';
 import {
   ADJUSTMENT_LABELS,
   defaultAdjustment,
@@ -295,6 +295,8 @@ export type ToolOptions = {
   gradient: {
     type: GradientType;
     preset: GradientPreset;
+    /** A gradient of the user's own, painted instead of the preset. Its stops are in order. */
+    custom: { name: string; stops: GradientStop[] } | null;
     opacity: number;
     mode: BlendMode;
     dither: boolean;
@@ -327,7 +329,15 @@ export const DEFAULT_TOOL_OPTIONS: ToolOptions = {
   lasso: DEFAULT_LASSO,
   wand: { tolerance: 32, contiguous: true, antiAlias: true, sampleAll: false, mode: 'replace' },
   bucket: { tolerance: 32, contiguous: true, antiAlias: true, sampleAll: false },
-  gradient: { type: 'linear', preset: 'fg-bg', opacity: 1, mode: 'normal', dither: true, reverse: false },
+  gradient: {
+    type: 'linear',
+    preset: 'fg-bg',
+    custom: null,
+    opacity: 1,
+    mode: 'normal',
+    dither: true,
+    reverse: false,
+  },
   clone: { ...brushDefaults(), aligned: true, sampleAll: false },
   text: DEFAULT_TEXT_STYLE,
   shape: DEFAULT_SHAPE_STYLE,
@@ -3447,7 +3457,7 @@ export class Editor {
         fill: {
           gradient: {
             type: o.type,
-            stops: presetStops(o.preset, fg, bg),
+            stops: o.custom?.stops ?? presetStops(o.preset, fg, bg),
             start: d.start,
             end: d.end,
             reverse: o.reverse,

@@ -1,0 +1,65 @@
+name: image-editor-nightly
+
+# The performance requirements, measured every night in the packaged app (image-editor/docs/07 §6).
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'image-editor/app/bench/**'
+      - 'image-editor/app/playwright.bench.config.ts'
+      - '.github/workflows/image-editor-nightly.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-editor-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: image-editor/app
+
+jobs:
+  bench:
+    name: bench (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CI: 'true'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: image-editor/app/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: image-editor/app/.nvmrc
+          cache: pnpm
+          cache-dependency-path: image-editor/app/pnpm-lock.yaml
+      # Both as in image-editor-ci.yml.
+      - name: Allow Chromium's sandbox on Ubuntu 24.04 (AppArmor restricts unprivileged user namespaces)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: pnpm install --frozen-lockfile
+      - name: Cache AI models
+        uses: actions/cache@v4
+        with:
+          path: image-editor/app/test/fixtures/models/.cache
+          key: ai-models-all-${{ hashFiles('image-editor/app/src/shared/models.ts') }}
+      - name: Fetch AI models
+        run: node test/fixtures/models/fetch.mjs
+      - name: Build and package (electron-builder --dir)
+        run: pnpm pack:dir
+      - name: Benchmarks
+        run: xvfb-run -a -s '-screen 0 1920x1080x24' pnpm bench
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-editor-bench
+          path: |
+            image-editor/app/bench-results/
+            image-editor/app/test-results/bench/
+          retention-days: 90

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
-import { canvasPixel, docCanvas, launch, paintLine, target, zoomField } from './app';
+import { canvasPixel, docCanvas, launch, newProfile, paintLine, target, zoomField } from './app';
 
 const W = 300;
 const H = 200;
@@ -68,6 +68,10 @@ test(`[${target}] painting: colour picker, swap/default, eyedropper, pencil and 
   // Choose red in the colour picker and paint with it.
   await win.getByRole('button', { name: /^Foreground colour/ }).click();
   const picker = win.getByRole('dialog', { name: 'Foreground colour' });
+  const square = picker.getByRole('slider', { name: 'Saturation and brightness' });
+  await square.press('Shift+ArrowUp');
+  await square.press('ArrowRight');
+  await expect(square).toHaveAttribute('aria-valuetext', 'Saturation 1 percent, brightness 10 percent');
   await picker.getByRole('textbox', { name: 'Hex' }).fill('FF0000');
   await expect(picker.getByRole('spinbutton', { name: 'Red' })).toHaveValue('255');
   await picker.getByRole('button', { name: 'OK' }).click();
@@ -271,6 +275,72 @@ test(`[${target}] gradient: drag a linear or radial gradient onto the layer, one
     .toBeLessThan(25);
   expect((await canvasPixel(win, ...at(150, 140)))[0]).toBeGreaterThan(100); // half way out
   expect(await canvasPixel(win, ...at(10, 10))).toEqual([255, 255, 255]);
+  await close();
+});
+
+test(`[${target}] gradient editor: add a colour, save the gradient, paint with it, find it again after a restart (FR-PNT-04)`, async () => {
+  const profile = newProfile();
+  let { win, close } = await launch([], profile);
+  await newDocument(win);
+  const at = await docToPage(win);
+  const chooseGradientTool = async () => {
+    await win.keyboard.press('g');
+    await win.keyboard.press('Shift+g');
+  };
+  const options = () => win.getByRole('toolbar', { name: 'Tool options' });
+  const colours = () => options().getByRole('combobox', { name: 'Colours' });
+  const editor = () => win.getByRole('dialog', { name: 'Edit Gradient' });
+  const stops = () => editor().getByRole('slider', { name: /^Colour stop/ });
+  await chooseGradientTool();
+  await options().getByRole('button', { name: 'Edit Gradient…' }).click();
+
+  // Starts from the gradient in use: black to white. A stop between them, half way, made red.
+  await expect(stops()).toHaveCount(2);
+  await editor().getByRole('button', { name: 'Add Stop' }).click();
+  await expect(stops()).toHaveCount(3);
+  await expect(stops().nth(1)).toHaveAttribute('aria-valuenow', '50');
+  await editor().getByLabel('Stop colour').fill('#ff0000');
+  await expect(stops().nth(1)).toHaveAttribute('aria-valuetext', '50 %, #FF0000, opacity 100 %');
+  // The keyboard moves a stop, and removes it; the pointer adds one where the bar is clicked.
+  await stops().nth(1).press('Shift+ArrowRight');
+  await expect(stops().nth(1)).toHaveAttribute('aria-valuenow', '60');
+  await stops().nth(1).press('Shift+ArrowLeft');
+  await expect(stops().nth(1)).toHaveAttribute('aria-valuenow', '50');
+  const bar = (await editor().getByTitle('Click to add a colour').boundingBox())!;
+  await win.mouse.click(bar.x + bar.width * 0.25, bar.y + bar.height / 2);
+  await expect(stops()).toHaveCount(4);
+  await expect(stops().nth(1)).toHaveAttribute('aria-valuenow', '25');
+  await stops().nth(1).press('Delete');
+  await expect(stops()).toHaveCount(3);
+
+  // It needs a name; saving chooses it for the tool.
+  const save = editor().getByRole('button', { name: 'Save' });
+  await expect(save).toBeDisabled();
+  await editor().getByLabel('Gradient name').fill('Sunset');
+  await save.click();
+  await expect(editor()).toHaveCount(0);
+  await expect(colours().locator('option:checked')).toHaveText('Sunset');
+  await drag(win, at(0, 100), at(299, 100));
+  await expect(history(win)).toContainText('Gradient', { timeout: 15_000 });
+  await expect
+    .poll(async () => {
+      const [r, g, b] = await canvasPixel(win, ...at(150, 50));
+      return r! > 200 && g! < 60 && b! < 60;
+    })
+    .toBe(true);
+  await close();
+
+  // The next start still has it; deleting it goes back to the colours of the preset.
+  ({ win, close } = await launch([], profile));
+  await newDocument(win);
+  await chooseGradientTool();
+  await colours().selectOption({ label: 'Sunset' });
+  await options().getByRole('button', { name: 'Edit Gradient…' }).click();
+  await expect(editor().getByLabel('Gradient name')).toHaveValue('Sunset');
+  await expect(stops()).toHaveCount(3);
+  await editor().getByRole('button', { name: 'Delete Gradient' }).click();
+  await expect(editor()).toHaveCount(0);
+  await expect(colours().locator('option', { hasText: 'Sunset' })).toHaveCount(0);
   await close();
 });
 

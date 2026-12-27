@@ -41,14 +41,24 @@ describe('colour conversion over a port (ADR-0013)', () => {
     const pixels = noise(width * 4 * 6000);
     expect(pixels.length).toBeGreaterThan(3 * CODEC_CHUNK_BYTES);
     const want = Buffer.from(await convertToSrgb(pixels, width, WIDE_RGB, 3));
-    await convertOverPort(session(), pixels, width, WIDE_RGB, 3);
+    await convertOverPort(session(), [pixels], width, WIDE_RGB, 3);
     expect(want.equals(pixels)).toBe(true);
+  });
+
+  it('converts many separate tiles, each in its place', async () => {
+    const bytes = 256 * 256 * 4;
+    const tiles = Array.from({ length: 150 }, (_, i) => noise(bytes).map((v) => v ^ i));
+    expect(tiles.length * bytes).toBeGreaterThan(2 * CODEC_CHUNK_BYTES);
+    const want = await Promise.all(tiles.map((t) => convertToSrgb(t.slice(), 256, WIDE_RGB, 3)));
+    await convertOverPort(session(), tiles, 256, WIDE_RGB, 3);
+    tiles.forEach((t, i) => expect(Buffer.from(want[i]!).equals(t), `tile ${i}`).toBe(true));
+    await convertOverPort(session(), [], 256, WIDE_RGB, 3); // nothing to do
   });
 
   it('converts grey, and an image smaller than a band', async () => {
     const pixels = noise(W * 4 * 3).map((v, i, all) => (i % 4 === 3 ? v : all[i - (i % 4)]!));
     const want = await convertToSrgb(pixels, W, GREY, 1);
-    await convertOverPort(session(), pixels, W, GREY, 1);
+    await convertOverPort(session(), [pixels], W, GREY, 1);
     expect(Buffer.from(want).equals(pixels)).toBe(true);
   });
 
@@ -83,7 +93,7 @@ describe('colour conversion over a port (ADR-0013)', () => {
     broken.fill(0, 128); // still says it is an RGB profile
     const pixels = noise(W * 4 * 3);
     const before = pixels.slice();
-    await convertOverPort(session(), pixels, W, broken, 3);
+    await convertOverPort(session(), [pixels], W, broken, 3);
     expect(pixels).toEqual(before);
   });
 });

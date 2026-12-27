@@ -5,10 +5,12 @@ import type { ExportOptions } from '@shared/export-options';
 import { flatten, flattenPreview } from '../engine/doc/flatten';
 import { clipToSelection, type SelectionClip } from '../engine/doc/selection';
 import { IepError, readIep, writeIep } from '../engine/io/iep';
-import { PsdError, readPsdFile } from '../engine/io/psd';
+import { PsdError, profiledColours, readPsdFile, type PsdImport } from '../engine/io/psd';
 import { writePsdFile } from '../engine/io/psd-write';
 import { snapshotLayers, type DocSnapshot, type LayerSnapshot } from '../engine/io/snapshot';
 import { freeBuffers } from '../engine/tiles/free';
+import { TILE_SIZE } from '../engine/tiles/tile';
+import { convertOverPort } from '../lib/profile-convert';
 
 /**
  * File worker (docs/02 §2): `.iep` zip read/write, PSD import, flattening for export and previews. Keeps full-canvas
@@ -17,6 +19,8 @@ import { freeBuffers } from '../engine/tiles/free';
  */
 export type FilesRequest =
   | { op: 'readIep'; bytes: Uint8Array; maxTileBytes: number }
+  /** The answer to 'needsPort': a codec-host colour conversion, or null if it cannot be had. */
+  | { op: 'port'; port: MessagePort | null }
   /** PSD import (FR-DOC-07): parsed here, never on the page (docs/06 §2). */
   | { op: 'readPsd'; bytes: Uint8Array; maxBytes: number }
   | { op: 'writeIep'; doc: DocSnapshot; appVersion: string }
@@ -43,7 +47,8 @@ export type FilesResponse =
       message: string;
       code: 'INVALID_PROJECT' | 'INVALID_PSD' | 'CODEC' | 'INTERNAL';
     }
-  | { id: number; progress: number };
+  | { id: number; progress: number }
+  | { id: number; needsPort: true };
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -126,8 +131,46 @@ function encodeOverPort(
   });
 }
 
+const ports = new Map<number, (port: MessagePort | null) => void>();
+
+/** Reads a PSD and has its colours converted to sRGB (docs/09 §3) when it declares another profile. */
+async function openPsd(
+  bytes: Uint8Array,
+  maxBytes: number,
+  askForPort: () => void,
+  id: number,
+): Promise<PsdImport> {
+  const result = readPsdFile(bytes, { maxBytes });
+  if (!result.profile) return result;
+  const { icc, name, components } = result.profile;
+  try {
+    const port = await new Promise<MessagePort | null>((resolve) => {
+      ports.set(id, resolve);
+      askForPort();
+    });
+    if (!port) throw new Error('codec-host could not be started.');
+    const { parts, finish } = profiledColours(result.doc);
+    await convertOverPort(port, parts, TILE_SIZE, icc, components);
+    finish();
+    result.doc.sourceProfile = name;
+    return result;
+  } catch (err) {
+    console.warn('[files worker] the colours of a PSD were not converted', err);
+    const fresh = readPsdFile(bytes, { maxBytes }); // some tiles may have been converted
+    fresh.notices.push(
+      `Its colour profile (${name}) could not be converted, so colours may look slightly different.`,
+    );
+    return fresh;
+  }
+}
+
 self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
   const { id, ...req } = event.data;
+  if (req.op === 'port') {
+    ports.get(id)?.(req.port);
+    ports.delete(id);
+    return;
+  }
   const reply = (m: FilesResponse, transfer: Transferable[] = []) => self.postMessage(m, transfer);
   const progress = (p: number) => reply({ id, progress: p });
   try {
@@ -135,7 +178,7 @@ self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
       const result = readIep(req.bytes, { maxTileBytes: req.maxTileBytes });
       reply({ id, ok: true, result }, [...new Set(tileBuffers(result.doc.layers))]);
     } else if (req.op === 'readPsd') {
-      const result = readPsdFile(req.bytes, { maxBytes: req.maxBytes });
+      const result = await openPsd(req.bytes, req.maxBytes, () => reply({ id, needsPort: true }), id);
       reply({ id, ok: true, result }, [...new Set(tileBuffers(result.doc.layers))]);
     } else if (req.op === 'writePsd') {
       const result = writePsdFile(req.doc);

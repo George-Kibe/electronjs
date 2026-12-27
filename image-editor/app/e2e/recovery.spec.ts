@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { canvasPixel, docCanvas, launch, newProfile, paintLine, stubSaveDialog, target } from './app';
+import { tempFolder } from './temp';
 
 const recoveryFiles = (profile: string) => {
   const dir = join(profile, 'recovery');
@@ -37,7 +37,7 @@ test(`[${target}] recovery: a crash leaves a snapshot that the next launch resto
   await expect.poll(() => canvasPixel(win, cx, cy)).toEqual([0, 0, 0]);
 
   // Saving the recovered document makes the snapshot unnecessary.
-  const dir = mkdtempSync(join(tmpdir(), 'ie-recovered-'));
+  const dir = tempFolder('recovered');
   await stubSaveDialog(second.app, join(dir, 'Recovered.iep'));
   await win.keyboard.press('ControlOrMeta+s');
   await expect(win.getByLabel('Document', { exact: true })).toHaveText('Recovered.iep');
