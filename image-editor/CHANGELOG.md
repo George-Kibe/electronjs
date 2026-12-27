@@ -211,6 +211,7 @@ All notable changes to ImageEditor are documented here. The format follows
 
 ### Fixed
 - Dialog fields no longer lose focus while you type.
+- In the dark theme, scrollbars and checkboxes are dark, too. They were white.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
 - On Linux the Batch window sometimes did not appear.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.

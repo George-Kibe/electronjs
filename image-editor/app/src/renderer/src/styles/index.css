@@ -13,8 +13,14 @@
   --color-focus: #74c0fc;
 }
 
+/* What Chromium draws itself follows the theme, too: scrollbars, checkboxes, lists. */
+:root {
+  color-scheme: dark;
+}
+
 /* Light theme (FR-GEN-02): same tokens, light values. The canvas surround stays neutral grey. */
 :root[data-theme='light'] {
+  color-scheme: light;
   --color-ui-bg: #e8e8ea;
   --color-ui-panel: #f6f6f7;
   --color-ui-raised: #e2e3e6;
