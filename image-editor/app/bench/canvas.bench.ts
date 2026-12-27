@@ -1,8 +1,10 @@
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { docCanvas, launch, zoomField } from '../e2e/app';
+import { docCanvas, launch, newProfile, zoomField } from '../e2e/app';
 import {
   clearTimed,
+  drawnInSoftware,
   expectHistory,
   framesOf,
   framesOfSlider,
@@ -31,10 +33,18 @@ const dir = workFolder();
 const picture = join(dir, '24mp.jpg');
 test.beforeAll(() => photo(picture, 6000, 4000));
 
+/** Starts the app without autosave: writing a document of this size would take time from the frames. */
+function start() {
+  const profile = newProfile();
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ files: { autosaveMinutes: 0 } }));
+  return launch([], profile);
+}
+
 test('pan and zoom: 24 MP, 20 full layers (NFR-PERF-03)', async () => {
-  const { app, win, close } = await launch();
+  const { app, win, close } = await start();
   const size = await maximize(app, win);
   await open(app, win, picture);
+  if (await drawnInSoftware(win)) test.slow(); // up to two seconds for a frame
   // Every layer has pixels of its own: a copy shares its tiles with the original until it changes.
   for (let layers = 2; layers <= 20; layers++) {
     await win.keyboard.press('ControlOrMeta+j');
@@ -56,7 +66,7 @@ test('pan and zoom: 24 MP, 20 full layers (NFR-PERF-03)', async () => {
 });
 
 test('adjustment layer: its slider on 24 MP (NFR-PERF-04)', async () => {
-  const { app, win, close } = await launch();
+  const { app, win, close } = await start();
   const size = await maximize(app, win);
   await open(app, win, picture);
   await menu(app, 'Layer', 'New Adjustment Layer', 'Hue/Saturation');
@@ -70,7 +80,7 @@ test('adjustment layer: its slider on 24 MP (NFR-PERF-04)', async () => {
 });
 
 test('brush: 200 px on 6000×4000 (NFR-PERF-02)', async () => {
-  const { app, win, close } = await launch();
+  const { app, win, close } = await start();
   const size = await maximize(app, win);
   await open(app, win, picture);
   await win.keyboard.press('b');

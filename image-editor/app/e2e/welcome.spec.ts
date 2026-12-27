@@ -1,8 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch, newProfile, paintLine, docCanvas, stubSaveDialog, target } from './app';
+import { tempFolder } from './temp';
 
 const recentCards = (win: Page) => win.getByRole('list', { name: 'Recent files' }).getByRole('listitem');
 const footer = (win: Page) => win.locator('footer');
@@ -17,7 +16,7 @@ async function openRecentMenuLabels(app: ElectronApplication): Promise<string[]>
 
 test(`[${target}] welcome: new document presets, recent files with thumbnails, open recent (FR-DOC-01/02, FR-GEN-08)`, async () => {
   const profile = newProfile();
-  const dir = mkdtempSync(join(tmpdir(), 'ie-welcome-'));
+  const dir = tempFolder('welcome');
   const projectPath = join(dir, 'Poster.iep');
 
   const first = await launch([], profile);
@@ -41,6 +40,28 @@ test(`[${target}] welcome: new document presets, recent files with thumbnails, o
   await form.getByRole('button', { name: 'Create' }).click();
   await expect(footer(win)).toContainText('600 × 400 px');
   await expect(footer(win)).toContainText(/strokes RGBA/, { timeout: 15_000 });
+
+  // The same form in a dialog: in the preset's name, Escape leaves only the name, and Enter saves the preset.
+  await win.keyboard.press('ControlOrMeta+n');
+  const dialog = win.getByRole('dialog', { name: 'New Document' });
+  const presetName = dialog.getByRole('textbox', { name: 'Preset name' });
+  await dialog.getByRole('spinbutton', { name: 'Width' }).fill('500');
+  await dialog.getByRole('button', { name: 'Save preset' }).click();
+  await presetName.press('Escape');
+  await expect(presetName).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Save preset' }).click();
+  await presetName.fill('Card');
+  await presetName.press('Enter');
+  await expect(dialog.getByRole('combobox', { name: 'Preset' })).toHaveValue('Card');
+  await win.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  // A click on plain text keeps the keys in the dialog: E does not choose the eraser behind it, Escape closes it.
+  await win.keyboard.press('ControlOrMeta+n');
+  await dialog.getByText('Size', { exact: true }).click();
+  await win.keyboard.press('e');
+  await win.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(win.getByRole('toolbar', { name: 'Tool options' })).toContainText('Brush');
 
   // Paint and save a project: it joins the recent list (and the File › Open Recent menu).
   const box = (await docCanvas(win).boundingBox())!;
