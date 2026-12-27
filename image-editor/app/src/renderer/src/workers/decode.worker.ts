@@ -28,7 +28,7 @@ async function open(bytes: Uint8Array): Promise<void> {
         reply({ type: 'port' });
       });
       if (!port) throw new Error('codec-host could not be started.');
-      await convertOverPort(port, rgba, width, icc, components);
+      await convertOverPort(port, [rgba], width, icc, components);
     });
     if (image === 'codec-host') return reply({ type: 'codec-host' });
     reply({ type: 'image', image }, [image.rgba.buffer as ArrayBuffer]);

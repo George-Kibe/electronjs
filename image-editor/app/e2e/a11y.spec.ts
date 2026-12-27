@@ -92,6 +92,13 @@ test(`[${target}] accessibility: every window, options bar and dialog meets WCAG
       await win.keyboard.press('Escape');
       await expect(win.getByRole('dialog')).toHaveCount(0);
     }
+    await win.keyboard.press('g');
+    await win.keyboard.press('Shift+g');
+    await expectAccessible(win, 'Gradient options');
+    await win.getByRole('button', { name: 'Edit Gradient…' }).click();
+    await expect(win.getByRole('dialog', { name: 'Edit Gradient' })).toBeVisible();
+    await expectAccessible(win, 'Edit Gradient dialog');
+    await win.keyboard.press('Escape');
     await win.getByRole('button', { name: /^Foreground colour/ }).click();
     await expect(win.getByRole('dialog')).toBeVisible();
     await expectAccessible(win, 'colour picker');
