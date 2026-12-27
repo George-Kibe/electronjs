@@ -42,6 +42,9 @@ mac:
     # Squirrel.Mac installs updates from the zip (latest-mac.yml lists it); the dmg is for first installs.
     - target: zip
       arch: [x64, arm64]
+dmg:
+  # Compressed with bzip2, not zlib: with that, the image for Intel Macs was at the limit of 150 MB (NFR-SIZE-01).
+  format: UDBZ
 # AppImages that start on a system without libfuse2, which Ubuntu has not installed since 22.04 (NFR-COMP-01).
 toolsets:
   appimage: 1.0.3
