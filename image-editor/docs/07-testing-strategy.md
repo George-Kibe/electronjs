@@ -111,8 +111,8 @@ that client before quitting. Don't replace it with `firstWindow()` or with retri
 | Pan/zoom frame time p95 (24 MP, 20 layers) | < 16.7 ms | 16.7 ms, no frame late |
 | Adjustment slider preview (24 MP) | ≥ 30 fps | 60 fps |
 | Gaussian blur r=50 (24 MP, GPU) | < 1 s | **1.06 s** |
-| AI background removal (12 MP) | < 4 s WebGPU / < 15 s WASM | 7.7 s WASM (no WebGPU on Linux) |
-| Cold start → welcome screen | < 2 s | 1.7 s |
+| AI background removal (12 MP) | < 4 s WebGPU / < 15 s WASM | 8.5 s WASM (no WebGPU on Linux) |
+| Cold start → welcome screen | < 2 s | 1.8 s |
 | Save `.iep` (24 MP, 10 layers) | < 3 s | **60 s** |
 | Memory: 24 MP, 20 layers, 100 history steps | < 4 GB | 3.7 GB |
 | Memory: no document | < 250 MB | 205 MB |
@@ -131,12 +131,16 @@ The laptop: i7-1185G7 (4 cores), Intel Iris Xe, 32 GB, Ubuntu 26.04, a canvas of
 
 What the numbers mean:
 - **Opening** ends when the picture can be read back from the canvas.
+- **The blur and AI background removal** begin with the command and end when the document has the result. For the AI
+  that includes loading the model from the disk.
 - **Pan, zoom and sliders** move in every frame for 3 to 8 seconds; measured is the time between frames.
 - **Cold start** begins when the program is started and ends when the welcome screen has been painted. On Linux
-  the app's files are dropped from the system's cache first, as after a restart.
+  the app's files are dropped from the system's cache first, as after a restart. Other systems do not let a program
+  do that, so there it is recorded as a warm start, which says nothing about a cold one.
 - **Memory** is what all processes of the app hold themselves and share with each other, as a system monitor shows
   it. Two things are named beside it but do not count: the program's files in memory, which the system can drop at
-  any time, and the GPU's buffers.
+  any time, and the GPU's buffers. macOS only tells how much is resident, with shared pages counted in every process,
+  so there the number is recorded but not compared with the limit.
 - **Saving** ends when the file is on the disk under its name.
 
 E2E also records `brush-latency` (pointer → frame) and `adjust-latency` (adjustment change → frame) as test

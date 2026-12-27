@@ -1,14 +1,20 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { docCanvas } from '../e2e/app';
 import type { BudgetId } from './budgets';
 
-/** Hands a measurement to the reporter (bench/reporter.ts). */
-export function record(id: BudgetId, value: number, detail: string): void {
-  test.info().annotations.push({ type: `bench:${id}`, description: JSON.stringify({ value, detail }) });
+/**
+ * Hands a measurement to the reporter (bench/reporter.ts). `counts` is false for one that cannot be compared with the
+ * budget; the detail says why.
+ */
+export function record(id: BudgetId, value: number, detail: string, counts = true): void {
+  test.info().annotations.push({
+    type: `bench:${id}`,
+    description: JSON.stringify({ value, detail, counts }),
+  });
 }
 
 export function percentile(values: readonly number[], p: number): number {
@@ -18,10 +24,11 @@ export function percentile(values: readonly number[], p: number): number {
 
 export const median = (values: readonly number[]) => percentile(values, 0.5);
 
-/** A folder for this file's test images, removed at the end. */
-export function workFolder(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'ie-bench-'));
-  test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
+/** A folder for this file's test images, removed at the end, also of a failed run. */
+export function workFolder(parent = tmpdir()): string {
+  mkdirSync(parent, { recursive: true });
+  const dir = mkdtempSync(join(parent, 'ie-bench-'));
+  test.afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
   return dir;
 }
 

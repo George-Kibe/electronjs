@@ -63,7 +63,6 @@ export const BUDGETS = {
     what: 'Gaussian blur, radius 50, on a 24 MP layer',
     max: 1000,
     unit: 'ms',
-    gpu: true,
   },
   'ai-webgpu': {
     requirement: 'NFR-PERF-06',
@@ -81,6 +80,13 @@ export const BUDGETS = {
   'cold-start': {
     requirement: 'NFR-PERF-07',
     what: 'Cold start to the welcome screen',
+    max: 2000,
+    unit: 'ms',
+  },
+  // Where the system's file cache cannot be emptied. Within the limit it proves nothing about a cold start.
+  'warm-start': {
+    requirement: 'NFR-PERF-07',
+    what: 'Start to the welcome screen, files in the system cache',
     max: 2000,
     unit: 'ms',
   },

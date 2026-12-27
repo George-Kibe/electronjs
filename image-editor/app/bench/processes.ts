@@ -16,6 +16,7 @@ export async function startApp(): Promise<{ child: ChildProcess; started: number
 }
 
 export async function stopApp(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return; // it ended by itself
   const exited = once(child, 'exit');
   child.kill();
   await exited;
@@ -45,12 +46,12 @@ export async function shownAt(port: number): Promise<number> {
 export function forgetFiles(): boolean {
   if (process.platform !== 'linux') return false;
   const folder = dirname(packagedExecutable());
-  for (const name of readdirSync(folder, { recursive: true, encoding: 'utf8' })) {
-    const file = join(folder, name);
-    // The small ones are thousands, hardly read at the start, and hold next to nothing.
-    if (statSync(file).size > 65_536)
-      execFileSync('dd', [`if=${file}`, 'iflag=nocache', 'count=0', 'status=none']);
-  }
+  // The small ones are thousands, hardly read at the start, and hold next to nothing.
+  const files = readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .map((name) => join(folder, name))
+    .filter((file) => statSync(file).isFile() && statSync(file).size > 65_536);
+  execFileSync('sync', files); // what is not on the disk yet cannot be dropped
+  for (const file of files) execFileSync('dd', [`if=${file}`, 'iflag=nocache', 'count=0', 'status=none']);
   return true;
 }
 
@@ -95,7 +96,8 @@ function gpuMemory(pid: number): number {
   return [...clients.values()].reduce((a, b) => a + b, 0);
 }
 
-export type Memory = { value: number; detail: string };
+/** `own`: only what the app holds itself, as the budgets count it. */
+export type Memory = { value: number; detail: string; own: boolean };
 
 /**
  * Memory of a process and everything it started, in MB, as a system monitor counts it: what the system cannot get
@@ -118,6 +120,7 @@ export function linuxMemory(pid: number): Memory {
   return {
     value: mb(own),
     detail: `${pids.length} processes; besides, ${mb(files).toFixed(0)} MB of program files and ${mb(gpu).toFixed(0)} MB on the GPU`,
+    own: true,
   };
 }
 
@@ -134,6 +137,7 @@ export async function memoryOf(app: ElectronApplication): Promise<Memory> {
   const kib = metrics.reduce((sum, m) => sum + (own ? m.own! : m.resident), 0);
   return {
     value: (kib * 1024) / 1e6,
-    detail: `${metrics.length} processes, ${own ? 'private memory' : 'resident, with shared pages counted in each'}`,
+    detail: `${metrics.length} processes, ${own ? 'private memory' : 'resident: too much, with program files, and shared pages counted in each'}`,
+    own,
   };
 }

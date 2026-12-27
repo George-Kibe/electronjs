@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { appRoot, docCanvas, launch } from '../e2e/app';
@@ -6,13 +6,12 @@ import { memoryOf } from './processes';
 import { expectHistory, maximize, open, photo, record, workFolder } from './support';
 
 const dir = workFolder();
+// The profile holds the history's scratch file. The temp folder may itself be memory, so it goes next to the app.
+const profile = workFolder(join(appRoot, 'test-results'));
 
 test('memory: 24 MP, 20 full layers, 100 history steps (NFR-MEM-01)', async () => {
   const picture = join(dir, '24mp.jpg');
   await photo(picture, 6000, 4000);
-  // The profile holds the history's scratch file. The temp folder may itself be memory, so it goes next to the app.
-  mkdirSync(join(appRoot, 'test-results'), { recursive: true });
-  const profile = mkdtempSync(join(appRoot, 'test-results', 'profile-'));
   writeFileSync(join(profile, 'settings.json'), JSON.stringify({ performance: { memoryBudgetMB: 4096 } }));
   const { app, win, close } = await launch([], profile);
   await maximize(app, win);
@@ -45,10 +44,10 @@ test('memory: 24 MP, 20 full layers, 100 history steps (NFR-MEM-01)', async () =
   const memory = await memoryOf(app);
   const footer = await win.locator('footer').innerText();
   await close();
-  rmSync(profile, { recursive: true, force: true });
   record(
     'memory-document',
     memory.value,
     `${memory.detail}; ${/[^\n]*history on disk/.exec(footer)?.[0] ?? 'no history on disk'}`,
+    memory.own,
   );
 });

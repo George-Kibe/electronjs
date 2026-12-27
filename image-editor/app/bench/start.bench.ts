@@ -38,7 +38,7 @@ test('cold start and idle memory (NFR-PERF-07, NFR-MEM-02)', async () => {
       median(fresh),
       `files read from disk: ${list(fresh)}; from the cache: ${list(cached)}`,
     );
-  else record('cold-start', median(cached), `files in the system's cache: ${list(cached)}`);
+  else record('warm-start', median(cached), list(cached));
 
   if (!idle) {
     const { app, close } = await launch();
@@ -46,5 +46,5 @@ test('cold start and idle memory (NFR-PERF-07, NFR-MEM-02)', async () => {
     idle = await memoryOf(app);
     await close();
   }
-  record('memory-idle', idle.value, idle.detail);
+  record('memory-idle', idle.value, idle.detail, idle.own);
 });

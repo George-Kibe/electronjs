@@ -5,7 +5,7 @@ import { cpus, release, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { BUDGETS, type Budget, type BudgetId } from './budgets';
 
-type Measured = { id: BudgetId; value: number; detail: string };
+type Measured = { id: BudgetId; value: number; detail: string; counts: boolean };
 
 /** Compares what the benchmarks recorded with the budgets: a table, and bench-results/<system>.json. */
 export default class BenchReporter implements Reporter {
@@ -22,8 +22,14 @@ export default class BenchReporter implements Reporter {
     const software = this.measured.some((m) => /swiftshader|llvmpipe/i.test(m.detail));
     const rows = this.measured.map((m) => {
       const budget: Budget = BUDGETS[m.id];
-      const counts = !(budget.gpu && software);
-      return { ...m, ...budget, verdict: m.value <= budget.max ? 'ok' : counts ? 'OVER' : 'no GPU' };
+      const verdict = !m.counts
+        ? '–'
+        : m.value <= budget.max
+          ? 'ok'
+          : budget.gpu && software
+            ? 'no GPU'
+            : 'OVER';
+      return { ...m, ...budget, verdict };
     });
     console.log('');
     for (const r of rows) {
