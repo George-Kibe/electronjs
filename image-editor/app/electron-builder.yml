@@ -8,6 +8,8 @@ directories:
 files:
   - out/**/*
   - package.json
+  # Only the package's own architecture: one node_modules holds sharp's binaries for all that are built.
+  - '!**/node_modules/@img/sharp-!(*-${arch})/**'
 asar: true
 # sharp's native addon and the libvips shared libraries must live outside the asar archive.
 asarUnpack:
@@ -23,8 +25,11 @@ win:
     - target: nsis
       arch: [x64, arm64]
 nsis:
-  # No spaces: GitHub renames uploaded files with spaces, and latest.yml must name the asset exactly.
-  artifactName: ${productName}-Setup-${version}.${ext}
+  # One installer per architecture: one for both would be over 150 MB (NFR-SIZE-01). The updater takes the one with
+  # its own architecture in the name. No spaces: GitHub renames uploaded files with spaces, and latest.yml must name
+  # the asset exactly.
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+  buildUniversalInstaller: false
   oneClick: false
   perMachine: false
   allowElevation: true
@@ -37,6 +42,12 @@ mac:
     # Squirrel.Mac installs updates from the zip (latest-mac.yml lists it); the dmg is for first installs.
     - target: zip
       arch: [x64, arm64]
+dmg:
+  # Compressed with bzip2, not zlib: with that, the image for Intel Macs was at the limit of 150 MB (NFR-SIZE-01).
+  format: UDBZ
+# AppImages that start on a system without libfuse2, which Ubuntu has not installed since 22.04 (NFR-COMP-01).
+toolsets:
+  appimage: 1.0.3
 linux:
   category: Graphics
   # deb/rpm need a maintainer; without it electron-builder asks for an author e-mail in package.json.

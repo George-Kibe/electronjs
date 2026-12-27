@@ -16,6 +16,7 @@ export default tseslint.config(
       '*.config.ts',
       'test/**/*.ts',
       'e2e/**/*.ts',
+      'bench/**/*.ts',
     ],
     languageOptions: { globals: globals.node },
   },
@@ -40,8 +41,9 @@ export default tseslint.config(
     },
   },
   {
-    // Build scripts may run tools directly. T-IO-04 kills a separate process in the middle of a save.
-    files: ['scripts/**/*.{ts,mjs}', 'src/main/services/atomic-write.test.ts'],
+    // Build scripts may run tools directly. T-IO-04 kills a separate process in the middle of a save, and the
+    // benchmarks start the packaged app themselves to time its start.
+    files: ['scripts/**/*.{ts,mjs}', 'bench/**/*.ts', 'src/main/services/atomic-write.test.ts'],
     rules: { 'no-restricted-imports': 'off' },
   },
   {

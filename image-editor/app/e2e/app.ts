@@ -2,11 +2,11 @@ import {
   _electron as electron,
   chromium,
   expect,
+  type Browser,
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import { createServer, type AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
@@ -14,7 +14,7 @@ import sharp from 'sharp';
 export const appRoot = resolve(import.meta.dirname, '..');
 export const target = process.env.E2E_TARGET === 'packaged' ? 'packaged' : 'dev';
 
-function packagedExecutable(): string {
+export function packagedExecutable(): string {
   const dist = join(appRoot, 'dist');
   if (process.platform === 'win32') return join(dist, 'win-unpacked', 'ImageEditor.exe');
   if (process.platform === 'darwin') {
@@ -27,29 +27,37 @@ function packagedExecutable(): string {
   return join(dist, 'linux-unpacked', 'image-editor');
 }
 
-async function freePort(): Promise<number> {
-  return new Promise((ok, fail) => {
-    const srv = createServer();
-    srv.once('error', fail);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as AddressInfo;
-      srv.close(() => ok(port));
-    });
-  });
+/** Chromium writes the debugger port it chose into the profile. */
+const portFile = (userDataDir: string) => join(userDataDir, 'DevToolsActivePort');
+
+/** A second client for the running app. (Its page is not always the one Playwright's launcher sees, see `launch`.) */
+export async function connect(userDataDir: string): Promise<Browser> {
+  const file = portFile(userDataDir);
+  let port: string | undefined;
+  await expect
+    .poll(() => (port = existsSync(file) ? readFileSync(file, 'utf8').split('\n')[0] : ''))
+    .toMatch(/^\d+$/);
+  return chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+}
+
+/**
+ * Chromium's switches. It chooses a port itself (0): one that was free a moment ago can be taken by then, and the app
+ * then starts without a debugger, which Playwright waits for until the test times out. Each launch gets its own
+ * profile, so settings and recent files never leak between tests (or into the developer's real profile).
+ */
+export function switches(userDataDir: string): string[] {
+  rmSync(portFile(userDataDir), { force: true }); // of an earlier start with this profile
+  return ['--remote-debugging-port=0', `--user-data-dir=${userDataDir}`];
 }
 
 function start(
   files: string[],
-  cdpPort: number,
   userDataDir: string,
   extraEnv: Record<string, string>,
 ): Promise<ElectronApplication> {
   // A scripted "no update" feed unless a test sets one: E2E never contacts the real update server.
   const env = { ...(process.env as Record<string, string>), E2E_FAKE_UPDATE: 'none', ...extraEnv };
-  // Our port comes after Playwright's own --remote-debugging-port=0, and Chromium uses the last one.
-  // Each launch gets its own profile, so settings and recent files never leak between tests (or into the
-  // developer's real profile).
-  const debug = [`--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userDataDir}`];
+  const debug = switches(userDataDir);
   if (target === 'packaged') {
     const executablePath = packagedExecutable();
     if (!existsSync(executablePath))
@@ -90,8 +98,7 @@ export async function launch(
   userDataDir = newProfile(),
   env: Record<string, string> = {},
 ): Promise<Launched> {
-  const cdpPort = await freePort();
-  const app = await start(files, cdpPort, userDataDir, env);
+  const app = await start(files, userDataDir, env);
   // Surface main-process logs (GPU/child-process crashes, codec errors) in the test output.
   app.process().stdout?.on('data', (d: Buffer) => process.stdout.write(`[main] ${d}`));
   app.process().stderr?.on('data', (d: Buffer) => process.stdout.write(`[main:err] ${d}`));
@@ -107,7 +114,7 @@ export async function launch(
     )
     .toMatch(/^(app|https?):/);
 
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
+  const browser = await connect(userDataDir);
   const win = browser
     .contexts()
     .flatMap((c) => c.pages())
@@ -165,6 +172,10 @@ export async function stubSaveDialog(app: ElectronApplication, path: string): Pr
     dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as typeof dialog.showSaveDialog;
   }, path);
 }
+
+/** Whether every window is on screen: Playwright finds and reads the page of a hidden one as well. */
+export const allVisible = (app: ElectronApplication): Promise<boolean> =>
+  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => w.isVisible()));
 
 /** The document canvas (layer thumbnails are canvases too). */
 export const docCanvas = (win: Page) => win.getByRole('img', { name: /^Canvas/ });

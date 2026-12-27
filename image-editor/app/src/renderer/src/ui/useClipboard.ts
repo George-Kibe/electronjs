@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import type { Editor } from '../engine/editor';
+import { freeBuffers } from '../engine/tiles/free';
 import { encodeClipboardPng } from '../lib/files';
 import { openPastedImage } from '../lib/open-image';
 import type { FileActions } from './useFileActions';
@@ -34,6 +35,7 @@ export function useClipboard(editor: Editor | null, files: FileActions) {
         } else {
           await files.openPixels(width, height, rgba, 'Pasted image');
         }
+        freeBuffers(rgba); // the document has its tiles
       } catch (err) {
         files.reportError(err);
       }

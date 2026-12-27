@@ -28,6 +28,8 @@ import { fileFetch, ModelStore } from './services/models';
 import { BatchService } from './services/batch';
 import { SettingsStore } from './services/settings-store';
 import { UpdateService } from './services/updater';
+import { showWhenDrawn } from './show-window';
+import { acceptsNoSandbox } from './unprotected-start';
 
 const devServerUrl = process.env['ELECTRON_RENDERER_URL'];
 const isDev = !app.isPackaged && devServerUrl !== undefined;
@@ -37,6 +39,10 @@ const rendererRoot = join(import.meta.dirname, '../renderer');
 // failing. "Unsafe" refers to running untrusted web content on SwiftShader; this renderer only runs our
 // own bundled code from app:// and never loads remote content (docs/06 §4).
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+
+// NFR-REL-02: when the GPU process has crashed, for lack of memory for example, Chromium refuses WebGL to the page
+// until the app restarts. That is meant for web pages that crash it on purpose. Here it would cost the open documents.
+app.disableDomainBlockingFor3DAPIs();
 
 // Settings load before `ready`: "GPU off" must be applied now (FR-GEN-04). userData honours --user-data-dir.
 const settings = new SettingsStore({
@@ -84,8 +90,13 @@ const crash = new CrashReporter({
   },
   onWarning: (message, err) => logger.warn(message, err),
 });
-// A monitor only observes: Electron's own handling of uncaught exceptions in main stays as it was.
-process.on('uncaughtExceptionMonitor', (err, origin) => void crash.mainError(err, origin));
+// A monitor only observes: Electron's own handling of uncaught exceptions in main stays as it was. That is a box, and
+// main does nothing until somebody closes it, so this is the only trace of the error in the log.
+process.on('uncaughtExceptionMonitor', (err, origin) => {
+  logger.error('Uncaught error in the main process', err);
+  void crash.mainError(err, origin);
+});
+process.on('unhandledRejection', (reason) => logger.error('Unhandled rejection in the main process', reason));
 
 /** Native theme (menus, dialogs, title bar) and the interface scale follow the settings (FR-GEN-02). */
 function applyAppearance(s: Settings, windows = BrowserWindow.getAllWindows()): void {
@@ -169,7 +180,7 @@ function createWindow(
     webPreferences: secureWebPreferences(join(import.meta.dirname, '../preload/index.cjs')),
   });
   if (handover) handovers.set(win.webContents.id, handover);
-  win.once('ready-to-show', () => win.show());
+  showWhenDrawn(win);
   win.webContents.on('did-finish-load', () => applyAppearance(settings.get(), [win]));
   const guard = new CloseGuard(() => win.webContents.send('app.closeRequested'), {
     close: () => win.close(),
@@ -216,7 +227,11 @@ if (!app.requestSingleInstanceLock()) {
     void crash.processGone('renderer', details.reason, details.exitCode);
   });
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    if (app.isPackaged && app.commandLine.hasSwitch('no-sandbox')) {
+      logger.warn('The sandbox is switched off (--no-sandbox)');
+      if (!(await acceptsNoSandbox((options) => dialog.showMessageBox(options)))) return app.quit();
+    }
     logger.info('GPU feature status', app.getGPUFeatureStatus());
     protocol.handle(APP_SCHEME, (request) =>
       new URL(request.url).host === APP_HOST
@@ -300,7 +315,7 @@ if (!app.requestSingleInstanceLock()) {
         webPreferences: secureWebPreferences(join(import.meta.dirname, '../preload/index.cjs')),
       });
       batchWindow = win;
-      win.once('ready-to-show', () => win.show());
+      showWhenDrawn(win);
       win.webContents.on('did-finish-load', () => applyAppearance(settings.get(), [win]));
       // Closing the window stops its run (what finished stays; nothing partial is left).
       win.on('closed', () => {

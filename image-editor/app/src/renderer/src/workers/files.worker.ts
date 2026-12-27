@@ -8,6 +8,7 @@ import { IepError, readIep, writeIep } from '../engine/io/iep';
 import { PsdError, readPsdFile } from '../engine/io/psd';
 import { writePsdFile } from '../engine/io/psd-write';
 import { snapshotLayers, type DocSnapshot, type LayerSnapshot } from '../engine/io/snapshot';
+import { freeBuffers } from '../engine/tiles/free';
 
 /**
  * File worker (docs/02 §2): `.iep` zip read/write, PSD import, flattening for export and previews. Keeps full-canvas
@@ -163,5 +164,7 @@ self.onmessage = async (event: MessageEvent<{ id: number } & FilesRequest>) => {
       console.error('[files worker]', err);
       reply({ id, ok: false, code: 'INTERNAL', message: 'Something went wrong while processing the file.' });
     }
+  } finally {
+    freeBuffers(req); // this worker's copy of the document, or the file's bytes
   }
 };

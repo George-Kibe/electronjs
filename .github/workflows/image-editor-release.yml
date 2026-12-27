@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One NSIS installer for x64 and arm64: electron-updater's Windows updater does not choose by arch.
+          # Both archs in one run, so latest.yml lists both installers; the updater takes the one for its arch.
           - { name: windows, os: windows-latest, args: --win --x64 --arm64 }
           # Both archs in one run, so latest-mac.yml lists both zips. sharp prebuilds are per arch (no universal).
           - { name: macos, os: macos-latest, args: --mac --x64 --arm64 }
@@ -164,7 +164,7 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm exec electron-builder ${{ matrix.args }} --publish never
 
-      - name: Every build bundles its own sharp binaries (and the offline ones every model)
+      - name: Every build bundles its own sharp binaries (the offline ones every model), and is under 150 MB
         run: node scripts/check-packaged.mjs dist ${{ matrix.offline && '--offline' || '' }}
 
       # Post-package smoke test on the native arch: a photo opens, codec-host starts and decodes a TIFF, and the

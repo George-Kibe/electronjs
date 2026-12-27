@@ -28,6 +28,7 @@ import {
   SetTextCommand,
   TreeCommand,
   cloneTree,
+  layerGrids,
   type Command,
 } from './doc/commands';
 import {
@@ -625,7 +626,12 @@ export type EditorState = {
   /** Documents open in other tabs, and the tab order (FR-DOC-03). */
   background: Session[];
   tabOrder: string[];
+  /** Goes on where it was, so that a version never means two different states. */
+  version: number;
 };
+
+/** A document and a state of it, as it is saved. */
+export type SaveToken = { id: string; top: Command | null };
 
 type DocSnapshotEntry = { id: string; name: string; state: DocState };
 
@@ -646,11 +652,11 @@ const sessionDirty = (history: History | null, file: EditorState['file']) =>
 
 export type EditorOptions = {
   /**
-   * Called when a lost WebGL context is not restored in time. The host should give the editor's state to
-   * a new Editor on a new canvas (NFR-REL-02: pixels live in CPU tiles, nothing is lost).
+   * Called when a lost WebGL context is not restored in time and a new one can be made. The host should give the
+   * editor's state to a new Editor on a new canvas (NFR-REL-02: pixels live in CPU tiles, nothing is lost).
    */
   onUnrecoverableContextLoss?: () => void;
-  /** How long to wait for `webglcontextrestored` before giving up on this canvas. */
+  /** How long to wait for `webglcontextrestored` before looking for a new canvas, and between further looks. */
   restoreTimeoutMs?: number;
   /** Short user-facing explanation when an action is refused (e.g. painting on a locked layer). */
   onNotice?: (message: string) => void;
@@ -675,6 +681,8 @@ export class Editor {
   private gl: WebGL2RenderingContext;
   private compositor!: Compositor;
   private strokeBuffer!: StrokeBuffer;
+  /** The GPU and the stroke format, for the status bar. */
+  private gpu = '';
   private doc: Document | null = null;
   private history: History | null = null;
   private file: EditorState['file'] = { ref: null, isProject: false, readOnlyReason: null, savedTop: null };
@@ -882,13 +890,7 @@ export class Editor {
         e.preventDefault(); // ask the browser to restore the context
         console.warn('[engine] WebGL context lost; waiting for restore');
         this.stroke = null; // any stroke in progress cannot be committed
-        // Some drivers never restore (seen on Linux software GL). Fall back to a fresh canvas.
-        window.clearTimeout(this.restoreTimer);
-        this.restoreTimer = window.setTimeout(() => {
-          if (!this.gl.isContextLost()) return;
-          console.warn('[engine] WebGL context was not restored; moving the document to a new canvas');
-          this.options.onUnrecoverableContextLoss?.();
-        }, this.options.restoreTimeoutMs ?? 1500);
+        this.waitForContext();
         this.changed();
       },
       { signal },
@@ -902,12 +904,42 @@ export class Editor {
     console.info(`[engine] ${this.snapshot.gpu}`);
   }
 
+  /** The tiles of the documents in all tabs. */
+  private *openTiles(): Generator<Tile> {
+    if (this.doc)
+      for (const grid of layerGrids(this.doc.layers)) for (const [, tile] of grid.entries()) yield tile;
+    for (const { doc } of this.background.values())
+      for (const grid of layerGrids(doc.layers)) for (const [, tile] of grid.entries()) yield tile;
+  }
+
   private initGpu(): void {
     this.compositor = new Compositor(this.gl);
+    this.compositor.textures.openTiles = () => this.openTiles();
     this.compositor.surround = this.surround;
     this.strokeBuffer = new StrokeBuffer(this.gl, this.compositor.quad);
     // Composite buffers need the same capability the stroke self-test checked (blending into the format).
     this.compositor.targetFormat = this.strokeBuffer.format;
+    // Asked once: the answer waits for the GPU to finish everything it was given before.
+    const debug = this.gl.getExtension('WEBGL_debug_renderer_info');
+    const name = debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
+    this.gpu = `${name} · strokes ${this.strokeBuffer.format.toUpperCase()}`;
+  }
+
+  /**
+   * Some drivers never restore a lost context (seen on Linux software GL): then the host moves the documents to a
+   * new canvas. After a crash there may be no context for that one either, for a while. Until one can be made, the
+   * documents stay here, where they can be saved.
+   */
+  private waitForContext(): void {
+    window.clearTimeout(this.restoreTimer);
+    this.restoreTimer = window.setTimeout(() => {
+      if (!this.gl.isContextLost()) return;
+      const trial = document.createElement('canvas').getContext('webgl2');
+      if (!trial || trial.isContextLost()) return this.waitForContext();
+      trial.getExtension('WEBGL_lose_context')?.loseContext(); // frees it now, not at some garbage collection
+      console.warn('[engine] WebGL context was not restored; moving the document to a new canvas');
+      this.options.onUnrecoverableContextLoss?.();
+    }, this.options.restoreTimeoutMs ?? 1500);
   }
 
   /** NFR-REL-02: pixels live in CPU tiles, so a lost GPU context only needs re-uploading. */
@@ -943,16 +975,16 @@ export class Editor {
     rgba: Uint8Array,
     meta: { name: string; sourceProfile: string | null; exif: Uint8Array | null },
     file: DocumentFile | null = null,
-    /** Revert: reload into the same tab. */
-    replace = false,
-  ): void {
+    /** Revert: the tab to reload it into. */
+    replace?: string,
+  ): string | null {
     const doc = new Document(
       width,
       height,
       createRasterLayer('Background', TileGrid.fromRgba(width, height, rgba)),
       meta,
     );
-    this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
+    return this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
   }
 
   /** Opens a project read by the file worker. */
@@ -960,24 +992,24 @@ export class Editor {
     snapshot: DocSnapshot,
     file: DocumentFile | null,
     readOnlyReason: string | null,
-    replace = false,
-  ): void {
+    replace?: string,
+  ): string | null {
     const doc = fromSnapshot(snapshot);
     if (file) doc.meta.name = file.displayName;
-    this.open(doc, { ref: file, isProject: file !== null, readOnlyReason }, undefined, replace);
+    return this.open(doc, { ref: file, isProject: file !== null, readOnlyReason }, undefined, replace);
   }
 
   /**
    * Opens a document imported from another format (a PSD, FR-DOC-07). It is not a project: Save asks where
    * to save one. Text that arrived without its rendering is drawn here (the file worker has no fonts).
    */
-  openImported(snapshot: DocSnapshot, file: DocumentFile | null, replace = false): void {
+  openImported(snapshot: DocSnapshot, file: DocumentFile | null, replace?: string): string | null {
     const doc = fromSnapshot(snapshot);
     if (file) doc.meta.name = file.displayName;
     for (const l of doc.allLayers())
       if (l.type === 'text' && l.tiles.size === 0)
         for (const [k, t] of this.renderTextModel(l.text, textOrigin(l)).tiles.entries()) l.tiles.set(k, t);
-    this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
+    return this.open(doc, { ref: file, isProject: false, readOnlyReason: null }, undefined, replace);
   }
 
   /**
@@ -1151,19 +1183,27 @@ export class Editor {
     return null;
   }
 
-  /** Identifies the current history state; take it together with getDocSnapshot() when saving. */
-  saveToken(): Command | null {
-    return this.history?.top ?? null;
+  /** Identifies a document's current state; take it together with getDocSnapshot() when saving. */
+  saveToken(id: string = this.docId): SaveToken {
+    const history = id === this.docId ? this.history : this.background.get(id)?.history;
+    return { id, top: history?.top ?? null };
   }
 
   /**
-   * Records a successful save of the state identified by `token`: the document now lives at `ref` (a
-   * project) and is clean — unless it was edited while the file was being written.
+   * Records a successful save of the state identified by `token`: that document now lives at `ref` (a
+   * project) and is clean — unless it was edited while the file was being written. By now another tab may be
+   * shown, or its own closed.
    */
-  markSaved(ref: DocumentFile, token: Command | null): void {
-    if (!this.doc) return;
-    this.doc.meta.name = ref.displayName;
-    this.file = { ref, isProject: true, readOnlyReason: null, savedTop: token };
+  markSaved(ref: DocumentFile, token: SaveToken): void {
+    const file = { ref, isProject: true, readOnlyReason: null, savedTop: token.top };
+    const hidden = this.background.get(token.id);
+    if (hidden) {
+      hidden.doc.meta.name = ref.displayName;
+      hidden.file = file;
+    } else if (this.doc && token.id === this.docId) {
+      this.doc.meta.name = ref.displayName;
+      this.file = file;
+    } else return;
     this.changed();
   }
 
@@ -1182,6 +1222,7 @@ export class Editor {
       docId: this.docId,
       background: [...this.background.values()],
       tabOrder: [...this.tabOrder],
+      version: this.version,
     };
   }
 
@@ -1205,23 +1246,30 @@ export class Editor {
       this.background.set(s.id, s);
     }
     this.tabOrder = [...state.tabOrder];
-    this.version++;
+    this.version = state.version + 1;
     this.changed();
   }
 
   /**
-   * Shows `doc` in a new tab after the active one, or in place of the active one with `replace` (Revert).
+   * Shows `doc` in a new tab after the active one, or in the tab `replace` (Revert). Returns its id, or null if
+   * the tab to replace was closed meanwhile.
    */
   private open(
     doc: Document,
     file: Omit<EditorState['file'], 'savedTop'> = { ref: null, isProject: false, readOnlyReason: null },
     id: string = crypto.randomUUID(),
-    replace = false,
-  ): void {
+    replace?: string,
+  ): string | null {
+    if (replace !== undefined && !this.tabOrder.includes(replace)) return null;
     this.settleText();
     this.dropToolDrags();
+    const hidden = replace !== undefined && this.background.get(replace);
+    if (hidden) {
+      this.stash();
+      this.show(hidden);
+    }
     const at = this.tabOrder.indexOf(this.docId);
-    if (replace && at >= 0) this.tabOrder.splice(at, 1, id);
+    if (replace !== undefined) this.tabOrder.splice(at, 1, id);
     else {
       this.stash();
       this.tabOrder.splice(at + 1, 0, id);
@@ -1254,6 +1302,7 @@ export class Editor {
     this.version++;
     this.viewport.rotateTo(0); // a new document opens upright
     this.fitToScreen();
+    return id;
   }
 
   /** Points a history's callbacks at this Editor (new documents, and adopted ones after a GPU reset). */
@@ -1288,7 +1337,6 @@ export class Editor {
 
   private buildSnapshot(): EditorSnapshot {
     const doc = this.doc;
-    const debug = this.gl.getExtension('WEBGL_debug_renderer_info');
     return {
       doc: doc
         ? {
@@ -1418,9 +1466,7 @@ export class Editor {
         (this.history?.loading && this.historyLoadingShown
           ? { label: 'Reading history back', progress: null }
           : null),
-      gpu: this.gl.isContextLost()
-        ? 'Graphics context lost — restoring…'
-        : `${debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2'} · strokes ${this.strokeBuffer.format.toUpperCase()}`,
+      gpu: this.gl.isContextLost() ? 'Graphics context lost — restoring…' : this.gpu,
     };
   }
 
@@ -2312,22 +2358,14 @@ export class Editor {
     }
     // The preview stays on the canvas until the job's pixels replace it.
     this.adjustPreview = this.adjustedDocument(doc, layerId, adjustment, mask);
-    const selection = doc.selection
-      ? [...doc.selection.entries()].map(([k, t]): [TileKey, Uint8Array] => [
-          k,
-          new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength),
-        ])
-      : null;
-    const job: OpsJob = {
-      op: 'adjust',
-      layer: fromGrid(layerId, doc.raster(layerId).tiles),
-      adjustment,
-      selection,
-    };
+    // Tiles outside the selection stay the very same: nothing to compute, to upload or to keep for undo.
+    const all = fromGrid(layerId, doc.raster(layerId).tiles);
+    const layer = { ...all, tiles: all.tiles.filter(([k]) => !doc.selection || doc.selection.tile(k)) };
+    const job: OpsJob = { op: 'adjust', layer, adjustment, selection: this.selectionTiles() };
     try {
       await this.runJobFor(label, job, (result) => {
         const before = this.doc!.raster(layerId).tiles.copy();
-        this.exec(replaceLayers(label, new Map(result.map((l) => [l.id, toGrid(l.tiles)]))));
+        this.exec(replaceLayers(label, new Map([[layerId, this.withResult(layerId, result)]])));
         this.rememberFade(layerId, label, before);
       });
     } finally {
@@ -2754,8 +2792,8 @@ export class Editor {
     };
   }
 
-  /** The layer's grid with a filter job's result applied (empty tiles = now transparent). */
-  private filtered(layerId: string, result: LayerTiles[]): TileGrid {
+  /** The layer's grid with the tiles a filter or an adjustment changed (empty ones = now transparent). */
+  private withResult(layerId: string, result: LayerTiles[]): TileGrid {
     const grid = new TileGrid();
     for (const [k, t] of this.doc!.raster(layerId).tiles.entries()) grid.set(k, t);
     for (const [k, bytes] of result[0]?.tiles ?? []) {
@@ -2772,7 +2810,7 @@ export class Editor {
     try {
       await this.runJobFor(label, this.filterJob(layerId, filter, null), (result) => {
         const before = this.doc!.raster(layerId).tiles.copy();
-        this.exec(replaceLayers(label, new Map([[layerId, this.filtered(layerId, result)]])));
+        this.exec(replaceLayers(label, new Map([[layerId, this.withResult(layerId, result)]])));
         this.rememberFade(layerId, label, before);
       });
     } finally {
@@ -2812,7 +2850,7 @@ export class Editor {
     try {
       const result = await run(this.filterJob(f.layerId, f.filter, keys), () => undefined);
       if (this.filtering === f && this.doc === doc && f.seq === seq && f.preview)
-        this.filterPreview = withLayerTiles(doc, f.layerId, this.filtered(f.layerId, result));
+        this.filterPreview = withLayerTiles(doc, f.layerId, this.withResult(f.layerId, result));
     } catch (err) {
       this.notice(err instanceof Error ? err.message : 'The preview failed.');
     } finally {
@@ -4368,11 +4406,11 @@ export class Editor {
         this.changed();
       });
       this.job = null;
-      // How long pixel jobs take (NFR-PERF-05 reads 'job:Gaussian Blur').
-      performance.measure(`job:${label}`, { start: started, end: performance.now() });
       if (this.doc !== doc || this.version !== version)
         return this.notice(`${label} was cancelled because the document changed.`);
       onResult(result);
+      // How long pixel jobs take, until the document has their result (`pnpm bench` reads it).
+      performance.measure(`job:${label}`, { start: started, end: performance.now() });
     } catch (err) {
       this.job = null;
       this.notice(err instanceof Error ? err.message : `${label} failed.`);
@@ -5302,6 +5340,7 @@ export class Editor {
           : null,
       },
     );
+    if (this.compositor.refining) this.requestRender();
     // Overlays (scrollbars, crop box) follow pans and zooms through the separate view store.
     const { zoom, panX, panY, rotation } = this.viewport;
     const v = this.view;

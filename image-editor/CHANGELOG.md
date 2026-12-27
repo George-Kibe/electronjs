@@ -212,12 +212,22 @@ All notable changes to ImageEditor are documented here. The format follows
 ### Fixed
 - Dialog fields no longer lose focus while you type.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
+- On Linux the Batch window sometimes did not appear.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
 - Opening or exporting no longer waits forever if the image codec stops. The app says what happened.
+- A filter or gradient no longer waits forever if one of the workers computing it stops. The app says so.
 - Some TIFF files (tiled ones) opened with their old picture after another program had saved them again. On
   Windows they also stayed locked, so they could not be replaced or deleted until the app closed.
+- The AppImage did not start on Ubuntu 22.04 and later unless `libfuse2` was installed.
 - If a window stops working, the app now offers to reload it, and your unsaved documents can be recovered. The
   window used to stay blank and could not be closed.
+- When the graphics card ran out of memory, an error message could replace the whole window, with your unsaved
+  work behind it. Now the document stays open and can be saved, and the picture comes back by itself.
+- If you switched to another tab while a project was being saved, that tab got the file's name, and saving it
+  then replaced the file with the wrong document. Closing a tab with Save, and Revert, could affect the wrong
+  tab in the same way. Every document now keeps its own file.
+- After the graphics card was reset, an export could contain an older state of the picture.
+- An error in the app's background process left no trace in its log file, so problems were hard to find.
 - On newer Linux systems such as Ubuntu 26.04, TIFF and CMYK JPEG files did not open and every Batch run failed.
 
 ### Changed
@@ -225,8 +235,21 @@ All notable changes to ImageEditor are documented here. The format follows
   a file made to attack the app can do much less harm. TIFF and CMYK JPEG files, colour profiles and Batch are
   still handled outside it. Images look the same as before, with one exception: what the first frame of a GIF
   leaves uncovered is transparent instead of black.
+- Downloads are smaller: every installer without AI models is under 150 MB. Windows has one installer for each
+  processor type, x64 and arm64, instead of a single one of 316 MB.
+- The AppImage asks before it starts on a system that does not let it isolate the part that opens your files, such
+  as Ubuntu 24.04 and later. The .deb and .rpm packages are not affected.
 - Exporting large images takes less time: the pixels of a 96-megapixel image reach the encoder in 0.6 seconds
   instead of 8.
+- Large images with many layers move smoothly when zoomed out. With 20 layers of 24 megapixels, every step of
+  panning or zooming used to take more than a second.
+- Image › Adjustments take about a sixth of the time on large images, and with a selection only the part it
+  touches is worked on.
+- Gaussian Blur and Unsharp Mask with a radius of 16 pixels or more take half the time: a radius of 50 on
+  24 megapixels about half a second instead of one. They are now also right up to the edge of the canvas, where
+  a narrow frame around an image used to come out up to a fifth too bright or too dark.
+- The app gives memory back as soon as an image is opened or changed. With a 24-megapixel photo open it takes
+  460 MB instead of 650.
 - Renamed the project from `image-resizer` to `image-editor`. Removed the legacy plain-JS resizer
   (available in git history at `3eadc27`). Its batch-resize purpose lives on as the Batch feature.
 

@@ -54,6 +54,12 @@ profiles, and every format in a batch run) would run code with the user's rights
 decode batch images in the Batch window, as background removal does (batch is the largest part that is left),
 or (b) apply OS sandboxing to codec-host (AppContainer / seatbelt / seccomp-bpf).
 
+**The AppImage on systems that block the sandbox.** Ubuntu since 24.04 lets a program make a sandbox only if an
+AppArmor profile allows it. The deb and rpm packages install one. An AppImage cannot, and its start script then
+passes `--no-sandbox`, because Chromium would not start otherwise. The page and its decoders have the user's
+rights there, against NFR-SEC-01. So the app asks before it starts that way (`main/unprotected-start.ts`), names
+the other packages, and quits by default. Where the sandbox works (Fedora, for example) nothing is asked.
+
 ## 3. Resource limits (decompression bombs)
 
 | Limit | Value | Enforcement |
@@ -79,6 +85,9 @@ with these specifics:
 - `--enable-unsafe-swiftshader` is set so machines without a usable GPU get software WebGL instead of a
   broken canvas (NFR-COMP-01). Chromium calls it "unsafe" because SwiftShader JIT-compiles shaders from
   untrusted websites. Our renderer only loads our own bundled code from `app://`, never remote content.
+- `app.disableDomainBlockingFor3DAPIs()` is called for the same reason. When the GPU process has crashed, for lack
+  of memory for example, Chromium refuses WebGL to the page until the app restarts, against websites that crash it
+  on purpose. Here a restart would cost the open documents (NFR-REL-02).
 - **IPC sender check compares scheme, host and port explicitly.** Node's `URL` reports origin `"null"` for
   both `app://` and `file://`, so an origin comparison would accept any local file page. (Found by the M0
   unit tests; regression-tested in `security.test.ts`.)
