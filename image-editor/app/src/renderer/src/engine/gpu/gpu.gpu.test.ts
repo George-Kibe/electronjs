@@ -1122,12 +1122,18 @@ describe('WebGL context loss (NFR-REL-02)', () => {
     const next = new Editor(editorCanvas());
     next.adopt(editor.exportState());
     editor.dispose();
+    const last = editor.getSnapshot();
+    const onChange = vi.fn();
+    editor.subscribe(onChange);
     next.addLayer();
     finish();
     await vi.waitFor(() =>
       expect(onNotice).toHaveBeenCalledWith('Invert was cancelled because the document changed.'),
     );
+    await new Promise((r) => setTimeout(r)); // the old editor's clean-up after the job
     expect(next.getSnapshot().history.entries.map((e) => e.label)).toEqual(['New Layer']);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(editor.getSnapshot()).toBe(last);
     next.dispose();
   });
 

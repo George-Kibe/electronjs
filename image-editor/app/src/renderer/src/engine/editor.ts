@@ -1471,6 +1471,7 @@ export class Editor {
   }
 
   private changed(): void {
+    if (this.abort.signal.aborted) return; // disposed while a job was running: nothing is shown here any more
     this.snapshot = this.buildSnapshot();
     for (const l of this.listeners) l();
     this.requestRender();
