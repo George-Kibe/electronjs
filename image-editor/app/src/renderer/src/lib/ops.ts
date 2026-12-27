@@ -107,6 +107,7 @@ async function inBands(
   const bands = Math.min(POOL_SIZE, rows.length);
   const from = (b: number) => Math.floor((b * rows.length) / bands);
   const progress = new Array<number>(bands).fill(0);
+  let over = false;
   const parts = await Promise.all(
     Array.from({ length: bands }, (_, b) => {
       const mine = new Set(rows.slice(from(b), from(b + 1)));
@@ -134,11 +135,12 @@ async function inBands(
         band,
         (p) => {
           progress[b] = p;
-          onProgress?.(progress.reduce((x, y) => x + y, 0) / bands);
+          // When a band fails, so does the job, but the other bands work on: whoever waited must not hear of them.
+          if (!over) onProgress?.(progress.reduce((x, y) => x + y, 0) / bands);
         },
         transfer,
       );
     }),
-  );
+  ).finally(() => (over = true));
   return [{ id: job.layer.id, tiles: parts.flatMap((p) => p[0]?.tiles ?? []) }];
 }

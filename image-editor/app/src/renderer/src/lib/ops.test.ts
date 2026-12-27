@@ -21,6 +21,9 @@ class StandIn {
     for (const { id, job } of this.posted.splice(0))
       this.onmessage!({ data: { id, ok: true, result: runOpsJob(job) } });
   }
+  report(progress: number): void {
+    for (const { id } of this.posted) this.onmessage!({ data: { id, progress } });
+  }
 }
 
 beforeEach(() => {
@@ -71,11 +74,16 @@ it('nothing to adjust: no work, and a layer without changes', async () => {
 
 it('a worker that crashes fails its job instead of leaving it to wait, and is replaced', async () => {
   const { runOps } = await import('./ops');
-  const result = runOps(invert);
+  const progress: number[] = [];
+  const result = runOps(invert, (p) => progress.push(p));
   const [first, second, ...others] = StandIn.made;
+  first!.report(0.4);
+  expect(progress).toEqual([0.1]); // of four bands
   second!.onerror!({ message: 'out of memory' });
   await expect(result).rejects.toThrow(/stopped unexpectedly/);
-  first!.answer(); // too late: nobody waits for it any more
+  first!.report(0.8); // too late: the editor would show the job as running again, for good
+  expect(progress).toEqual([0.1]);
+  first!.answer(); // nobody waits for this either
   for (const w of others) w.answer();
 
   const again = runOps(invert);

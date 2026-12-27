@@ -2003,6 +2003,20 @@ describe('texture cache (ADR-0003, docs/02 §5.2)', () => {
     expect([10, 11, 40, 41, 1e9].map(bytesFor)).toEqual([0, 1, 1, 2, 5].map(textureBytes));
   });
 
+  it('so is a transform that would, all tiles of its layers counted', () => {
+    // 64 tiles, a quarter of them in view: with a perspective they are all drawn, from full-size textures if possible.
+    const doc = new Document(8 * TILE_SIZE, 8 * TILE_SIZE, [createRasterLayer('top', grid(8, 8, 1))]);
+    const perspective = { layerIds: new Set([doc.layers[0]!.id]), matrix: [1, 0, 0, 0, 1, 0, 1e-4, 0, 1] };
+    const bytesWith = (frameBytes: number) => {
+      const { draw, textures } = screen(256, 256);
+      Object.assign(textures, { frameBytes });
+      draw(doc, 0.25, perspective);
+      return [textures.size, textures.bytes];
+    };
+    expect(bytesWith(100 * FULL)).toEqual([64, 64 * FULL]);
+    expect(bytesWith(20 * FULL)).toEqual([64, 64 * textureBytes(1)]);
+  });
+
   it('short of memory, shrinks what a frame did not draw, and then drops it, the oldest first', () => {
     const gl = context(4, 4);
     const [a, b, c, d] = [1, 2, 3, 4].map(pattern) as [Tile, Tile, Tile, Tile];

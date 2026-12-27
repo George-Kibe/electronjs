@@ -32,6 +32,8 @@ type FrameOptions = {
   scale?: number;
   /** The most tiles the frame can draw. */
   tiles?: number;
+  /** Layers under Free Transform: they draw all their tiles, and may show them larger than the view does. */
+  enlarged?: { scale: number; tiles: number } | null;
   /** The view changed since the last frame. */
   moving?: boolean;
 };
@@ -56,6 +58,8 @@ export class TextureCache {
   private used = 0;
   private frame = 0;
   private level = 0;
+  /** How many levels below what they should be this frame's textures stay, to fit into memory. */
+  private coarser = 0;
   private allowance = 0;
   private blurred = false;
   private reduce: { program: Program; uploads: WebGLTexture[]; framebuffer: WebGLFramebuffer } | null = null;
@@ -75,12 +79,21 @@ export class TextureCache {
   openTiles: () => Iterable<Tile> = () => [];
 
   /** A frame starts: the textures it draws are kept by endFrame. */
-  beginFrame({ scale = 1, tiles = 0, moving = false }: FrameOptions = {}): void {
+  beginFrame({ scale = 1, tiles = 0, enlarged, moving = false }: FrameOptions = {}): void {
     this.frame++;
     this.blurred = false;
     this.allowance = moving ? SHARPEN.moving : SHARPEN.resting;
     this.level = levelFor(scale);
-    while (this.level < MAX_LEVEL && tiles * textureBytes(this.level) > this.frameBytes) this.level++;
+    const own = enlarged ?? { scale, tiles: 0 };
+    const bytes = () =>
+      tiles * textureBytes(this.fitting(this.level)) +
+      own.tiles * textureBytes(this.fitting(levelFor(own.scale)));
+    this.coarser = 0;
+    while (this.coarser < MAX_LEVEL && bytes() > this.frameBytes) this.coarser++;
+  }
+
+  private fitting(level: number): number {
+    return Math.min(MAX_LEVEL, level + this.coarser);
   }
 
   /** A frame ended: over a limit, make room. */
@@ -100,6 +113,7 @@ export class TextureCache {
    * puts the caller's back.
    */
   get(tile: Tile, resume?: () => void, level = this.level): WebGLTexture {
+    level = this.fitting(level);
     const entry = this.textures.get(tile.id);
     if (!entry) return this.add(tile, level, resume).texture;
     entry.wanted = entry.frame === this.frame ? Math.min(entry.wanted, level) : level;

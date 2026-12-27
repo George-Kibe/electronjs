@@ -4373,11 +4373,11 @@ export class Editor {
         this.changed();
       });
       this.job = null;
-      // How long pixel jobs take (NFR-PERF-05 reads 'job:Gaussian Blur').
-      performance.measure(`job:${label}`, { start: started, end: performance.now() });
       if (this.doc !== doc || this.version !== version)
         return this.notice(`${label} was cancelled because the document changed.`);
       onResult(result);
+      // How long pixel jobs take, until the document has their result (`pnpm bench` reads it).
+      performance.measure(`job:${label}`, { start: started, end: performance.now() });
     } catch (err) {
       this.job = null;
       this.notice(err instanceof Error ? err.message : `${label} failed.`);

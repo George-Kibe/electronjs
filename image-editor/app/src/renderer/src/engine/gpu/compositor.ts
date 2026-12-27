@@ -263,9 +263,18 @@ export class Compositor {
       size.width,
       size.height,
     ].join();
+    const scale = viewport.zoom * size.dpr;
+    const { transform: turned } = overlays;
     this.textures.beginFrame({
-      scale: viewport.zoom * size.dpr,
+      scale,
       tiles: tilesOf(doc.layers, visible.length),
+      enlarged: turned && {
+        scale: scale * enlargement(turned.matrix),
+        tiles: tilesOf(
+          [...doc.allLayers()].filter((l) => turned.layerIds.has(l.id)),
+          Infinity,
+        ),
+      },
       moving: view !== this.lastView && this.lastView !== '',
     });
     this.lastView = view;
