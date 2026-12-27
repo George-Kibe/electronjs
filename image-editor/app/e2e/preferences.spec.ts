@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canvasPixel, docCanvas, launch, newProfile, target } from './app';
 
@@ -91,8 +91,10 @@ if (process.platform === 'darwin') {
     await forced.close();
 
     const profile = newProfile();
-    writeFileSync(join(profile, 'settings.json'), JSON.stringify({ performance: { gpu: 'off' } }));
+    const saved = { general: { theme: 'light' }, performance: { gpu: 'off' } };
+    writeFileSync(join(profile, 'settings.json'), JSON.stringify(saved));
     const chosen = await launch([], profile);
+    await expect.poll(() => theme(chosen.win)).toBe('light'); // the saved settings have arrived
     await expect(note(chosen.win)).toBeHidden();
     await newDocument(chosen.win);
     await expect(chosen.win.locator('footer')).toContainText(slower);
@@ -106,6 +108,12 @@ if (process.platform === 'darwin') {
     const without = await launch(['--disable-gpu', '--disable-software-rasterizer'], profile);
     const screen = without.win.getByRole('alert');
     await expect(screen).toContainText('Hardware acceleration is unavailable');
+    // A folder in place of the file: the setting cannot be saved, and the screen must not say that it was.
+    rmSync(settings);
+    mkdirSync(settings);
+    await screen.getByRole('button', { name: 'Turn It On' }).click();
+    await expect(screen).toContainText('The setting could not be saved');
+    rmdirSync(settings);
     await screen.getByRole('button', { name: 'Turn It On' }).click();
     await expect(screen).toContainText('Graphics acceleration is on again');
     await expect.poll(() => readFileSync(settings, 'utf8')).toMatch(/"gpu":\s*"auto"/);

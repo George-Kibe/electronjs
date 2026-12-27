@@ -6,7 +6,8 @@ type Props = {
   reason: string;
   /** The user turned graphics acceleration off, and this computer draws nothing without it. */
   turnedOff: boolean;
-  onTurnOn: () => void;
+  /** Saves the setting; false if that failed. */
+  onTurnOn: () => Promise<boolean>;
 };
 
 /**
@@ -14,25 +15,29 @@ type Props = {
  * reach here, so a choice made there can be undone on this screen.
  */
 export function NoGraphics({ reason, turnedOff, onTurnOn }: Props) {
-  const [turnedOn, setTurnedOn] = useState(false);
+  const [state, setState] = useState<'off' | 'saving' | 'on' | 'failed'>('off');
   return (
     <main role="alert" className="flex h-full items-center justify-center p-8 text-center">
       <div className="max-w-md">
         <h1 className="mb-2 text-base font-semibold">Hardware acceleration is unavailable</h1>
         <p className="text-ui-muted">{reason}</p>
-        {turnedOn ? (
+        {state === 'on' ? (
           <p className="mt-3">Graphics acceleration is on again. Close the app and start it once more.</p>
         ) : (
-          turnedOff && (
+          // Once tried, `turnedOff` is false even if the setting could not be saved: main applies it first.
+          (turnedOff || state !== 'off') && (
             <>
               <p className="mt-3 mb-3">
-                Graphics acceleration is turned off in Preferences, and this computer cannot draw without it.
+                {state === 'failed'
+                  ? 'The setting could not be saved. Check that the disk is not full, then try again.'
+                  : 'Graphics acceleration is turned off in Preferences, and this computer cannot draw without it.'}
               </p>
               <Button
                 variant="primary"
+                disabled={state === 'saving'}
                 onClick={() => {
-                  onTurnOn();
-                  setTurnedOn(true);
+                  setState('saving');
+                  void onTurnOn().then((saved) => setState(saved ? 'on' : 'failed'));
                 }}
               >
                 Turn It On

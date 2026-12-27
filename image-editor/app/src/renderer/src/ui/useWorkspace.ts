@@ -6,7 +6,7 @@ import type { Workspace } from './workspace';
  * The panel layout (FR-GEN-01): local state so dragging a splitter is smooth, saved to the settings
  * 300 ms after the last change. Changes made elsewhere (settings loaded at startup, another window) win.
  */
-export function useWorkspace(settings: Settings, update: (patch: SettingsPatch) => Promise<void>) {
+export function useWorkspace(settings: Settings, update: (patch: SettingsPatch) => Promise<unknown>) {
   const saved = settings.workspace;
   const [ws, setWs] = useState<Workspace>(saved);
   const lastSent = useRef<string>(JSON.stringify(saved));

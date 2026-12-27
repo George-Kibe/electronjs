@@ -59,12 +59,15 @@ export function useSettings(editor: Editor | null, totalMemoryBytes: number) {
     );
   }, [editor, settings, theme, totalMemoryBytes]);
 
-  const update = useCallback(async (patch: SettingsPatch) => {
+  /** Applies and saves a change; false (and `error`) if it could not be saved. */
+  const update = useCallback(async (patch: SettingsPatch): Promise<boolean> => {
     try {
       setSettings(await api.settings.update(patch));
       setError(null);
+      return true;
     } catch (err) {
       setError(errorMessage(err));
+      return false;
     }
   }, []);
 

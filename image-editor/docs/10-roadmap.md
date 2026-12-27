@@ -326,8 +326,8 @@ start only after approval):
         uses the compositor's CPU reference, within the selection, keeping alpha when transparency is locked;
         one undo step, computed in bands on the ops worker pool (`ops/gradient.ts`): a 24 MP gradient takes
         about 0.6 s on the 4-core laptop. A golden sheet covers the five types
-        at three settings. Not yet: editing a gradient's stops and saving custom presets (FR-PNT-04's
-        "custom presets"), which needs a gradient editor. E2E green on 3 OSes (run 46065389156).
+        at three settings. Editing a gradient's stops and saving custom presets came with M5 (slice 6b). E2E
+        green on 3 OSes (run 46065389156).
 - [x] Slice 2 — Clone Stamp (S; FR-PNT-05), brush blend modes and "Lock transparent pixels" for every
       painting tool (FR-PNT-10)
   - [x] 2a Clone Stamp (FR-PNT-05). As built: S. Alt-click sets the source (a crosshair marks it, and during
@@ -622,7 +622,8 @@ the distribution accounts are the maintainer's.
         scratch file; beyond it the oldest steps are dropped, as on a full disk.
         Open: a document whose history has met the limit does not go back to the disk when the limit is raised
         (the setting says so); that needs a change in `engine/history`, which a human approves first.
-  - [ ] 6b — custom gradient presets, with an editor for the colour stops (FR-PNT-04).
+  - [x] 6b — custom gradient presets, with an editor for the colour stops (FR-PNT-04). As built: docs/03 §5.10. E2E
+        green on 3 OSes (run 52164562774).
   - [x] 6c — colour profiles in PSD files: converted on import, sRGB on export (docs/09 §3). As built: the file
         worker sends each layer's pixels to codec-host with the profile, as for images, and exported files carry an
         sRGB profile. E2E green on 3 OSes (run 52162984269).
