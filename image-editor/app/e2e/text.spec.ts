@@ -1,9 +1,8 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { docCanvas, launch, stubSaveDialog, target, zoomField } from './app';
+import { tempFolder } from './temp';
 
 const W = 400;
 const H = 240;
@@ -89,7 +88,7 @@ test(`[${target}] type tool: click, type, commit; edit in place; rasterize (FR-T
 });
 
 test(`[${target}] a text layer saved in a project reopens as editable text (FR-TXT-01, docs/05 §2)`, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ie-text-'));
+  const dir = tempFolder('text');
   const saved = join(dir, 'poster');
   {
     const { app, win, close } = await launch();

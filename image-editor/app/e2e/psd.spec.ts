@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { initializeCanvas, readPsd, writePsd } from 'ag-psd';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { WIDE_RGB } from '../test/fixtures/images/make';
+import { convertToSrgb } from '../src/codec-host/convert';
 import { appRoot, canvasPixel, docCanvas, launch, stubSaveDialog, target, zoomField } from './app';
 
 const dir = mkdtempSync(join(tmpdir(), 'ie-e2e-psd-'));
@@ -40,5 +43,49 @@ test(`[${target}] opens a layered PSD: groups, adjustments, styles, a notice; sa
   await win.keyboard.press('ControlOrMeta+s');
   await expect(win.getByLabel('Document', { exact: true })).toHaveText('from-psd.iep');
   expect(existsSync(`${saved}.iep`)).toBe(true);
+  await close();
+});
+
+test(`[${target}] a PSD in another colour space opens in sRGB, and is exported with an sRGB profile (FR-DOC-07/08, NFR-QUAL-03)`, async () => {
+  const [W, H] = [300, 200];
+  const colour = [40, 160, 90, 255];
+  const data = new Uint8ClampedArray(W * H * 4).map((_, i) => colour[i % 4]!);
+  const imageData = { width: W, height: H, data };
+  const file = join(dir, 'wide.psd');
+  writeFileSync(
+    file,
+    Buffer.from(
+      writePsd({
+        width: W,
+        height: H,
+        imageData,
+        children: [{ name: 'Green', left: 0, top: 0, imageData }],
+        imageResources: { iccProfile: new Uint8Array(WIDE_RGB) },
+      }),
+    ),
+  );
+  const [r, g, b] = await convertToSrgb(Uint8Array.from(colour), 1, WIDE_RGB, 3);
+  expect(Math.abs(r! - colour[0]!)).toBeGreaterThan(10); // the profile matters
+
+  const { app, win, close } = await launch([file]);
+  await expect(win.locator('footer')).toContainText('converted from Wide test RGB');
+  await expect(win.getByRole('status').filter({ hasText: 'Opened wide.psd with changes' })).toHaveCount(0);
+  const out = join(dir, 'exported.psd');
+  await stubSaveDialog(app, out);
+  await app.evaluate(({ Menu, BrowserWindow }) => {
+    const file = Menu.getApplicationMenu()!.items.find((i) => i.label === 'File')!;
+    const item = file.submenu!.items.find((i) => i.label.startsWith('Export as PSD'))!;
+    item.click(undefined, BrowserWindow.getAllWindows()[0], undefined as never);
+  });
+  await expect.poll(() => existsSync(out)).toBe(true);
+  const noCanvas = () => {
+    throw new Error('no canvas here');
+  };
+  initializeCanvas(noCanvas, (width, height) => {
+    return { width, height, data: new Uint8ClampedArray(width * height * 4) } as ImageData;
+  });
+  const psd = readPsd(readFileSync(out), { useImageData: true });
+  expect([...psd.children![0]!.imageData!.data.slice(0, 4)]).toEqual([r, g, b, 255]);
+  expect(Buffer.from(psd.imageResources!.iccProfile!).toString('latin1')).toContain('sRGB IEC61966-2.1');
   await close();
 });

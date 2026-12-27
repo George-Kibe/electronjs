@@ -217,6 +217,11 @@ All notable changes to ImageEditor are documented here. The format follows
   as they were.
 
 ### Fixed
+- PSD files in another colour space, such as Adobe RGB or Display P3, open in the right colours. Exported PSD files say
+  that their colours are sRGB.
+- Dialogs: the arrow keys move the colour in the colour picker's square, and Enter after a preset's name in New
+  Document saves the preset instead of creating the document. After a click on plain text in a dialog, or when the
+  button in use goes away, Escape still closes the dialog, and shortcuts no longer reach the document behind it.
 - A filter, adjustment or resize that was still running no longer stops when you change a setting or move a panel.
 - On a transparent document a brush stroke did not show until you let go of the mouse button, and layers in a group
   could be missing on screen after a layer with a blend mode or an adjustment.
@@ -250,6 +255,8 @@ All notable changes to ImageEditor are documented here. The format follows
   a file made to attack the app can do much less harm. TIFF and CMYK JPEG files, colour profiles and Batch are
   still handled outside it. Images look the same as before, with one exception: what the first frame of a GIF
   leaves uncovered is transparent instead of black.
+- Updated Electron to 44.13.3 and sharp to 0.35.6, with three months of security fixes for the parts that open and
+  draw images.
 - Downloads are smaller: every installer without AI models is under 150 MB. Windows has one installer for each
   processor type, x64 and arm64, instead of a single one of 316 MB.
 - The AppImage asks before it starts on a system that does not let it isolate the part that opens your files, such

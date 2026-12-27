@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPsd, writePsd } from 'ag-psd';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { srgbProfile } from '@shared/image/srgb-profile';
+import { GREY, WIDE_RGB } from '../../../../../test/fixtures/images/make';
 import { compositePixel } from '../doc/flatten';
 import { readIep, writeIep } from './iep';
-import { adjustmentOf, fontOf, iccName, PsdError, readPsdFile, rgbOf, scanPsd } from './psd';
+import { adjustmentOf, fontOf, profiledColours, PsdError, readPsdFile, rgbOf, scanPsd } from './psd';
 import { applyFonts } from './psd-fonts';
 import { fromSnapshot, snapshotLayers, toSnapshot, type LayerSnapshot } from './snapshot';
 
@@ -221,6 +224,45 @@ describe('PSD import (FR-DOC-07, docs/09 §3)', () => {
     expect(byName(other.layers, 'Box').type).toBe('text');
   });
 
+  it('hands over a colour profile that is not sRGB, and everything its colours are in', () => {
+    const bytes = fixture('layered.psd');
+    const text = fixture('text.psd');
+    const withProfile = (file: Uint8Array, icc: Uint8Array) => {
+      const psd = readPsd(file, { useImageData: true });
+      psd.imageResources = { ...psd.imageResources, iccProfile: icc };
+      return readPsdFile(new Uint8Array(writePsd(psd)), LIMIT);
+    };
+    expect(readPsdFile(bytes, LIMIT).profile).toBeNull();
+    expect(withProfile(bytes, srgbProfile()).profile).toBeNull(); // nothing to convert
+    expect(withProfile(bytes, GREY).profile).toBeNull(); // does not describe RGB: ignored
+    const { profile, doc, notices } = withProfile(text, WIDE_RGB);
+    expect(profile).toMatchObject({ name: 'Wide test RGB', components: 3 });
+    expect(notices.join()).not.toContain('profile');
+
+    // Invert everything it hands over: the pixels and the text's own colours follow, transparency does not.
+    const before = structuredClone(doc.layers);
+    const { parts, finish } = profiledColours(doc);
+    for (const part of parts) for (let i = 0; i < part.length; i++) if (i % 4 !== 3) part[i] = 255 - part[i]!;
+    finish();
+    let runs = 0;
+    doc.layers.forEach((l, i) => {
+      const old = before[i]!;
+      if (l.type !== 'text' || old.type !== 'text') return;
+      l.text.paragraphs.forEach((para, p) =>
+        para.runs.forEach((run, r) => {
+          const [red, green, blue, alpha] = old.text.paragraphs[p]!.runs[r]!.color;
+          expect(run.color).toEqual([255 - red, 255 - green, 255 - blue, alpha]);
+          runs++;
+        }),
+      );
+      l.tiles.forEach(([, tile], t) => {
+        const was = old.tiles[t]![1];
+        expect(tile.every((v, k) => v === (k % 4 === 3 ? was[k]! : 255 - was[k]!))).toBe(true);
+      });
+    });
+    expect(runs).toBeGreaterThan(0);
+  });
+
   it('survives a save and reopen as .iep: every value it produced is in range', () => {
     const live = fromSnapshot(doc);
     const back = readIep(writeIep(toSnapshot(live), { appVersion: '0.1.0' }), { maxTileBytes: 1e9 });
@@ -228,7 +270,7 @@ describe('PSD import (FR-DOC-07, docs/09 §3)', () => {
     expect(back.doc.layers.map((l) => l.name)).toEqual(doc.layers.map((l) => l.name));
   });
 
-  it('maps colours, fonts, ICC names and adjustments defensively', () => {
+  it('maps colours, fonts and adjustments defensively', () => {
     expect(rgbOf({ fr: 1, fg: 0.5, fb: 0 })).toEqual([255, 128, 0]);
     expect(rgbOf({ h: 120, s: 100, b: 100 })).toEqual([0, 255, 0]);
     expect(rgbOf({ c: 0, m: 100, y: 100, k: 0 })).toEqual([255, 0, 0]);
@@ -243,18 +285,6 @@ describe('PSD import (FR-DOC-07, docs/09 §3)', () => {
     expect(fontOf('Helvetica-Light')).toEqual({ family: 'Helvetica', weight: 300, italic: false });
     expect(adjustmentOf({ type: 'posterize', levels: 1e9 })).toEqual({ kind: 'posterize', levels: 255 });
     expect(adjustmentOf({ type: 'channel mixer' })).toBeNull();
-    // A v2 ICC profile named "Adobe RGB (1998)".
-    const icc = new Uint8Array(200);
-    const v = new DataView(icc.buffer);
-    v.setUint32(128, 1);
-    v.setUint32(132, 0x64657363);
-    v.setUint32(136, 144);
-    v.setUint32(140, 40);
-    v.setUint32(144, 0x64657363);
-    v.setUint32(152, 17);
-    icc.set(new TextEncoder().encode('Adobe RGB (1998)'), 156);
-    expect(iccName(icc)).toBe('Adobe RGB (1998)');
-    expect(iccName(new Uint8Array(10))).toBeNull();
   });
 
   describe('refuses hostile or broken files before decoding (docs/06 §3)', () => {

@@ -6,10 +6,10 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
+import { tempFolder } from './temp';
 
 export const appRoot = resolve(import.meta.dirname, '..');
 export const target = process.env.E2E_TARGET === 'packaged' ? 'packaged' : 'dev';
@@ -88,9 +88,7 @@ export type Launched = {
 
 /** A fresh, empty profile folder (pass it to several launches to test persistence). */
 export function newProfile(): string {
-  // realpath: on macOS the temp folder is behind a symlink (/var → /private/var), and Electron reports
-  // the resolved path.
-  return realpathSync(mkdtempSync(join(tmpdir(), 'ie-profile-')));
+  return tempFolder('profile');
 }
 
 export async function launch(
