@@ -1220,16 +1220,30 @@ describe('WebGL context loss (NFR-REL-02)', () => {
     editor.dispose();
   });
 
-  it('keeps working after the context is restored', async () => {
+  it('says why it does not paint without a context, and paints when it is restored', async () => {
     const onUnrecoverableContextLoss = vi.fn();
+    const onNotice = vi.fn();
     const canvas = editorCanvas();
-    const editor = new Editor(canvas, { onUnrecoverableContextLoss, restoreTimeoutMs: 5000 });
+    canvas.setPointerCapture = () => undefined; // refuses pointers that are not real
+    const editor = new Editor(canvas, { onUnrecoverableContextLoss, onNotice, restoreTimeoutMs: 5000 });
     editor.newDocument(64, 64);
+    editor.setTool('brush');
+    const rect = canvas.getBoundingClientRect();
+    const paint = () => {
+      const at = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+      for (const type of ['pointerdown', 'pointerup'])
+        canvas.dispatchEvent(new PointerEvent(type, { ...at, pointerId: 1, pointerType: 'mouse' }));
+      return editor.getSnapshot().history.entries.map((e) => e.label);
+    };
     const ext = canvas.getContext('webgl2')!.getExtension('WEBGL_lose_context')!;
     ext.loseContext();
     await vi.waitFor(() => expect(editor.getSnapshot().gpu).toMatch(/lost/));
+    expect(paint()).toEqual([]);
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith('The graphics are restarting. Paint again in a moment.');
     ext.restoreContext();
     await vi.waitFor(() => expect(editor.getSnapshot().gpu).toMatch(/strokes RGBA/));
+    expect(paint()).toEqual(['Brush']);
+    expect(onNotice).toHaveBeenCalledOnce();
     expect(onUnrecoverableContextLoss).not.toHaveBeenCalled();
     editor.dispose();
   });

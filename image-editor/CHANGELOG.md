@@ -235,6 +235,8 @@ All notable changes to ImageEditor are documented here. The format follows
   tab in the same way. Every document now keeps its own file.
 - After the graphics card was reset, an export could contain an older state of the picture.
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
+- Painting right after the graphics card was reset did nothing, without a word. Now the app says that the graphics
+  are restarting.
 - If the settings or the list of recent files could not be saved once, for example because the disk was full, later
   changes were not saved either until the app was started again.
 
