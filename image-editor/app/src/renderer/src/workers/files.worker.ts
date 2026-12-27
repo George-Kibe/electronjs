@@ -2,7 +2,8 @@
 import type { EncodeReply, RendererToCodec } from '@shared/codec-protocol';
 import { CODEC_CHUNK_BYTES } from '@shared/constants';
 import type { ExportOptions } from '@shared/export-options';
-import { flatten, flattenPreview } from '../engine/doc/flatten';
+import { flatten } from '../engine/doc/flatten';
+import { flattenPreview } from '../engine/doc/preview';
 import { clipToSelection, type SelectionClip } from '../engine/doc/selection';
 import { IepError, readIep, writeIep } from '../engine/io/iep';
 import { PsdError, readPsdFile } from '../engine/io/psd';

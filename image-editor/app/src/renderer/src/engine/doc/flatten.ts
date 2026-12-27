@@ -53,14 +53,17 @@ function scratchAt(depth: number, length: number): Float32Array {
  * Composites `nodes` (bottom → top) into `acc` (premultiplied RGBA floats, 0..1) for `count` pixels of tile
  * `key`, starting at pixel `first` of the tile. The CPU reference for the GPU compositor (docs/02 §5.2):
  * gamma-space blending (ADR-0004), pass-through groups inline, other groups isolated then blended.
+ *
+ * With `places`, the nodes' tiles hold only some of their pixels, and it says which (previews, doc/preview.ts).
  */
-function compositeSpan(
+export function compositeSpan(
   nodes: readonly FlatLayer[],
   key: TileKey,
   acc: Float32Array,
   first: number,
   count: number,
   depth: number,
+  places: Uint32Array | null = null,
 ): void {
   /** The clipping base for the nodes above it: the last unclipped node seen (FR-LAY-05). */
   let base: FlatLayer | null = null;
@@ -81,7 +84,18 @@ function compositeSpan(
       const clipTile = clip?.tile(key);
       if (clip && !clipTile) continue;
       for (const e of node.effects?.below ?? [])
-        rasterSpan(e.tile(key), node.opacity * e.opacity, null, e.blendMode, clip, key, acc, first, count);
+        rasterSpan(
+          e.tile(key),
+          node.opacity * e.opacity,
+          null,
+          e.blendMode,
+          clip,
+          key,
+          acc,
+          first,
+          count,
+          places,
+        );
       rasterSpan(
         node.tile(key),
         node.opacity * node.fillOpacity,
@@ -92,24 +106,36 @@ function compositeSpan(
         acc,
         first,
         count,
+        places,
       );
       for (const e of node.effects?.above ?? [])
-        rasterSpan(e.tile(key), node.opacity * e.opacity, null, e.blendMode, clip, key, acc, first, count);
+        rasterSpan(
+          e.tile(key),
+          node.opacity * e.opacity,
+          null,
+          e.blendMode,
+          clip,
+          key,
+          acc,
+          first,
+          count,
+          places,
+        );
     } else if (node.kind === 'adjustment') {
-      adjustSpan(node, clipped && base!.kind === 'raster' ? base : null, key, acc, first, count);
+      adjustSpan(node, clipped && base!.kind === 'raster' ? base : null, key, acc, first, count, places);
     } else if (node.passThrough && node.opacity === 1) {
-      compositeSpan(node.children, key, acc, first, count, depth);
+      compositeSpan(node.children, key, acc, first, count, depth, places);
     } else {
       if (node.opacity === 0) continue;
       const group = scratchAt(depth, count * 4);
-      compositeSpan(node.children, key, group, first, count, depth + 1);
+      compositeSpan(node.children, key, group, first, count, depth + 1, places);
       // Pass-through groups with reduced opacity are composited isolated and blended normally.
       const mode = node.passThrough ? 0 : blendModeIndex(node.blendMode);
       for (let p = 0; p < count; p++) {
         const i = p * 4;
         const a = group[i + 3]!;
         if (a === 0) continue;
-        const q = first + p;
+        const q = places ? places[p]! : first + p;
         blendInto(
           acc,
           i,
@@ -123,6 +149,25 @@ function compositeSpan(
         );
       }
     }
+  }
+}
+
+/** `rasterSpan` for most layers: Normal, without a mask, not clipped. What `blendInto` does, but without a call a pixel. */
+function normalSpan(
+  t: Uint8Array | Uint8ClampedArray,
+  k: number,
+  acc: Float32Array,
+  first: number,
+  count: number,
+): void {
+  for (let i = 0, s = first * 4; i < count * 4; i += 4, s += 4) {
+    const a = (t[s + 3]! / 255) * k;
+    if (a === 0) continue;
+    const keep = 1 - a;
+    acc[i] = (t[s]! / 255) * a + acc[i]! * keep;
+    acc[i + 1] = (t[s + 1]! / 255) * a + acc[i + 1]! * keep;
+    acc[i + 2] = (t[s + 2]! / 255) * a + acc[i + 2]! * keep;
+    acc[i + 3] = a + acc[i + 3]! * keep;
   }
 }
 
@@ -140,6 +185,7 @@ function rasterSpan(
   acc: Float32Array,
   first: number,
   count: number,
+  places: Uint32Array | null,
 ): void {
   if (!t || k === 0) return;
   const clipTile = clip?.tile(key);
@@ -164,7 +210,7 @@ function rasterSpan(
       m *= (clipTile[s + 3]! / 255) * cm * clipK;
     }
     if (m === 0) continue;
-    const q = first + p;
+    const q = places ? places[p]! : first + p;
     blendInto(
       acc,
       p * 4,
@@ -179,25 +225,6 @@ function rasterSpan(
   }
 }
 
-/** `rasterSpan` for most layers: Normal, without a mask, not clipped. What `blendInto` does, but without a call a pixel. */
-function normalSpan(
-  t: Uint8Array | Uint8ClampedArray,
-  k: number,
-  acc: Float32Array,
-  first: number,
-  count: number,
-): void {
-  for (let i = 0, s = first * 4; i < count * 4; i += 4, s += 4) {
-    const a = (t[s + 3]! / 255) * k;
-    if (a === 0) continue;
-    const keep = 1 - a;
-    acc[i] = (t[s]! / 255) * a + acc[i]! * keep;
-    acc[i + 1] = (t[s + 1]! / 255) * a + acc[i + 1]! * keep;
-    acc[i + 2] = (t[s + 2]! / 255) * a + acc[i + 2]! * keep;
-    acc[i + 3] = a + acc[i + 3]! * keep;
-  }
-}
-
 /**
  * An adjustment layer (FR-ADJ-01): each pixel below is adjusted, blended with it by the layer's mode, and
  * mixed in by opacity × fill × mask (× the clipping base); alpha stays. The CPU reference for adjust.frag.
@@ -209,6 +236,7 @@ function adjustSpan(
   acc: Float32Array,
   first: number,
   count: number,
+  places: Uint32Array | null,
 ): void {
   const k0 = node.opacity * node.fillOpacity;
   if (k0 === 0) return;
@@ -242,7 +270,7 @@ function adjustSpan(
     const cb = unit(acc[i + 2]! / a);
     if (mode === DISSOLVE) {
       // Dissolve: each pixel is either fully adjusted (with probability k) or untouched.
-      const q = first + p;
+      const q = places ? places[p]! : first + p;
       k = dissolveNoise(ox + (q % TILE_SIZE), oy + Math.floor(q / TILE_SIZE)) < k ? 1 : 0;
       if (k === 0) continue;
     }
@@ -315,50 +343,6 @@ export function flatten(
     onRow?.(ty + 1, rows);
   }
   return out;
-}
-
-/**
- * Small flattened preview (the `.iep` preview.png, recent-file and layer thumbnails): each output pixel
- * averages a 2×2 grid of composited samples, so thin strokes don't vanish entirely.
- */
-export function flattenPreview(
-  layers: readonly FlatLayer[],
-  width: number,
-  height: number,
-  maxSide: number,
-): { width: number; height: number; rgba: Uint8ClampedArray } {
-  const scale = Math.min(1, maxSide / Math.max(width, height));
-  const w = Math.max(1, Math.round(width * scale));
-  const h = Math.max(1, Math.round(height * scale));
-  const rgba = new Uint8ClampedArray(w * h * 4);
-  const offsets = [0.25, 0.75];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      let a = 0;
-      for (const oy of offsets) {
-        for (const ox of offsets) {
-          const sx = Math.min(width - 1, Math.floor((x + ox) / scale));
-          const sy = Math.min(height - 1, Math.floor((y + oy) / scale));
-          const [pr, pg, pb, pa] = compositePixel(layers, sx, sy);
-          r += pr * pa;
-          g += pg * pa;
-          b += pb * pa;
-          a += pa;
-        }
-      }
-      const o = (y * w + x) * 4;
-      if (a > 0) {
-        rgba[o] = Math.round(r / a);
-        rgba[o + 1] = Math.round(g / a);
-        rgba[o + 2] = Math.round(b / a);
-      }
-      rgba[o + 3] = Math.round(a / 4);
-    }
-  }
-  return { width: w, height: h, rgba };
 }
 
 /**

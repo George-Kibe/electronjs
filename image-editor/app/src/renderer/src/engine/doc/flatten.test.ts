@@ -2,7 +2,8 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { TileGrid } from '../tiles/tile';
 import { createRasterLayer, Document } from './document';
-import { compositePixel, flatten, flattenPreview, liveLayers } from './flatten';
+import { compositePixel, flatten, liveLayers } from './flatten';
+import { flattenPreview } from './preview';
 
 function doc(): Document {
   return new Document(

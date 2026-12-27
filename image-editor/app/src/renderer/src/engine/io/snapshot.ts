@@ -42,8 +42,15 @@ export type MaskSnapshot = {
   tiles: Array<[TileKey, Uint8Array]>;
 };
 
-/** Layer styles (FR-LAY-07) of layers with pixels. */
-type Styled = { styles?: LayerStyles | null };
+/** Effects as they are drawn beneath and above a layer's pixels. */
+export type EffectsSnapshot = { below: EffectSnapshot[]; above: EffectSnapshot[] };
+type EffectSnapshot = { tiles: Array<[TileKey, Uint8Array]>; opacity: number; blendMode: BlendMode };
+
+/**
+ * Layer styles (FR-LAY-07) of layers with pixels. Only previews carry `effects` (doc/preview.ts); without them a worker
+ * computes the effects from the styles.
+ */
+type Styled = { styles?: LayerStyles | null; effects?: EffectsSnapshot | null };
 
 export type LayerSnapshot =
   | (SnapshotBase &
@@ -298,12 +305,13 @@ export function snapshotLayers(layers: readonly LayerSnapshot[]): import('../doc
     // A text layer composites as its rendering.
     const tiles = new Map(l.tiles);
     // Layer styles (FR-LAY-07), computed here in the worker as on the page.
-    const fx = hasStyles(l.styles) ? effectPasses(computeEffects(tiles, mask, l.styles), l.styles) : null;
-    const flat = (p: { tiles: Map<TileKey, Uint8Array>; opacity: number; blendMode: BlendMode }) => ({
-      tile: (key: TileKey) => p.tiles.get(key),
-      opacity: p.opacity,
-      blendMode: p.blendMode,
-    });
+    const fx =
+      l.effects ??
+      (hasStyles(l.styles) ? effectPasses(computeEffects(tiles, mask, l.styles), l.styles) : null);
+    const flat = (p: { tiles: Iterable<[TileKey, Uint8Array]>; opacity: number; blendMode: BlendMode }) => {
+      const effect = p.tiles instanceof Map ? (p.tiles as Map<TileKey, Uint8Array>) : new Map(p.tiles);
+      return { tile: (key: TileKey) => effect.get(key), opacity: p.opacity, blendMode: p.blendMode };
+    };
     return {
       ...l,
       kind: 'raster',

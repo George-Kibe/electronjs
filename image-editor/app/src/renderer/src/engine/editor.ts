@@ -81,7 +81,8 @@ import {
   type LayerLocks,
   type LayerProps,
 } from './doc/document';
-import { compositePixel, compositeTile, liveLayers, flattenPreview } from './doc/flatten';
+import { compositePixel, compositeTile, liveLayers } from './doc/flatten';
+import { flattenPreview, previewSource, type PreviewSource } from './doc/preview';
 import {
   cachedEffects,
   effectsFresh,
@@ -1072,6 +1073,12 @@ export class Editor {
     if (id === this.docId) return this.doc ? toSnapshot(this.doc) : null;
     const s = this.background.get(id);
     return s ? toSnapshot(s.doc) : null;
+  }
+
+  /** What the document's preview and thumbnail are made from (lib/files.ts). */
+  getPreviewSource(id: string = this.docId): PreviewSource | null {
+    const doc = id === this.docId ? this.doc : this.background.get(id)?.doc;
+    return doc ? previewSource(doc) : null;
   }
 
   get documentVersion(): number {
