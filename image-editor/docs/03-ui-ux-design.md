@@ -219,11 +219,10 @@ Space, arrows, [ ], 0–9) cannot be given to a command. The menus show the shor
 | Situation | Treatment |
 | --- | --- |
 | Long operation (> 300 ms) | Non-blocking progress in the status bar. Cancel where possible (filters, AI, export). |
-| GPU unavailable | Banner: "Hardware acceleration unavailable. Some operations will be slower." with a Help link |
+| GPU unavailable | Welcome screen note: "Graphics acceleration is not available, so large images will be slow. A newer graphics driver may help." Not when the user turned it off. The status bar goes on saying "No graphics acceleration: slower". (Planned as a banner with a Help link; a note covers nothing, and there is no help page yet.) |
 | Memory pressure | Status bar memory meter turns amber at 80 %. Suggest reducing history. |
 | Unsupported PSD features | Non-blocking notice listing what was rasterized/ignored, with "Details" |
 | Recovery available | Welcome screen card: "Recover 2 unsaved documents" with thumbnails |
-| No graphics card that can be used | Welcome screen note that large images will be slow and a newer driver may help (not when the user turned acceleration off). The status bar goes on saying "No graphics acceleration: slower" |
 | Empty states | Layers panel with no document: short hint text. History: "Your edits will appear here." |
 
 ## 9. Design deliverables
