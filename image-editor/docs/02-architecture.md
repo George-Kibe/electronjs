@@ -353,7 +353,8 @@ original by the selection's coverage.
   deleting what falls outside. Reveal All crops to the union of the canvas and every raster layer's
   content bounds, keeping all pixels.
 - Image size: Lanczos3 / bicubic / bilinear / nearest, as two-pass separable resampling in premultiplied
-  gamma space, widened when downscaling, edges extended at the canvas. M1 runs it on the CPU in the ops
+  gamma space (or, when the image gets smaller, optionally in linear light: ADR-0015), widened when
+  downscaling, edges extended at the canvas. M1 runs it on the CPU in the ops
   worker (`engine/ops/resample.ts`, band by band so memory follows the output width); a GPU path for
   sizes within the VRAM budget is a later optimisation. Arbitrary rotation inverse-maps each output pixel
   with Catmull-Rom bicubic in the same worker. 90° rotations and flips are exact tile copies.
