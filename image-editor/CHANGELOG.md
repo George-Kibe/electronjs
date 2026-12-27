@@ -210,6 +210,8 @@ All notable changes to ImageEditor are documented here. The format follows
   history.
 
 ### Fixed
+- On a transparent document a brush stroke did not show until you let go of the mouse button, and layers in a group
+  could be missing on screen after a layer with a blend mode or an adjustment.
 - Dialog fields no longer lose focus while you type.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
 - On Linux the Batch window sometimes did not appear.
