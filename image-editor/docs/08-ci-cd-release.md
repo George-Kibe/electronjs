@@ -82,6 +82,13 @@ codec-host starts and decodes a TIFF in the **packaged** app (post-package smoke
 `devDependencies`: as `dependencies`, `onnxruntime-web` (150 MB) and `ag-psd` were packed a second time and never
 loaded. Only what main and codec-host load at run time belongs under `dependencies`.
 
+| Installer, in MB | x64 | arm64 | before |
+|---|---|---|---|
+| Windows (NSIS) | 124 | 117 | 316, both in one |
+| macOS (dmg) | 136 | 133 | 187 |
+| Linux AppImage | 133 | 134 | 198 / 199 |
+| Linux deb | 113 | 108 | 149 / 144 |
+
 **Offline installers (docs/01 Q3, as built in M4 slice 6b).** `electron-builder.offline.yml` extends the
 regular config with `resources/models` (filled by `node test/fixtures/models/fetch.mjs && node
 scripts/bundle-models.mjs`, which checks every model's size and SHA-256 against `src/shared/models.ts`) and
