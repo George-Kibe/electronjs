@@ -1,3 +1,4 @@
+import type { SavedGradient } from '@shared/settings';
 import { BRUSH_TIPS, TIP_LABELS, type BrushTip } from '../../engine/brush/tips';
 import type { CropRect } from '../../engine/doc/geometry';
 import type { AlignEdge } from '../../engine/doc/translate';
@@ -15,6 +16,7 @@ import type { TransformParams } from '../../engine/tools/transform';
 import { BLEND_MODE_LABELS, IMPLEMENTED_BLEND_MODES } from '../../engine/doc/blend';
 import { GRADIENT_PRESET_LABELS, type GradientPreset, type GradientType } from '../../engine/ops/gradient';
 import { SHAPE_LABELS } from '../../engine/shape/shape';
+import { fromSaved } from '../gradients';
 import { Button } from './Button';
 import { FontPicker } from './FontPicker';
 
@@ -39,6 +41,9 @@ type Props = {
   onRotateView: (radians: number) => void;
   /** Opens the colour picker for the Type tool's colour. */
   onEditTextColor?: () => void;
+  /** The gradients the user saved (FR-PNT-04), and the editor for the one in use. */
+  savedGradients: readonly SavedGradient[];
+  onEditGradient: () => void;
   /** Opens the colour picker for the Shape tool's fill or stroke. */
   onEditShapeColor?: (which: 'fill' | 'stroke') => void;
   transform: EditorSnapshot['transform'];
@@ -885,16 +890,35 @@ const GRADIENT_TYPE_BUTTONS: ReadonlyArray<readonly [GradientType, string, strin
 ];
 
 /** Gradient options (FR-PNT-04): colours, type, mode, opacity, reverse, dither. */
-function GradientOptions({ options, onOptions }: { options: ToolOptions; onOptions: Props['onOptions'] }) {
+function GradientOptions({
+  options,
+  onOptions,
+  savedGradients,
+  onEditGradient,
+}: Pick<Props, 'options' | 'onOptions' | 'savedGradients' | 'onEditGradient'>) {
   const o = options.gradient;
+  const names = savedGradients.map((g) => g.name);
+  // Deleted in another window: the one in use stays in the list until another is chosen.
+  if (o.custom && !names.includes(o.custom.name)) names.push(o.custom.name);
   return (
     <>
       <Select
         label="Colours"
-        value={o.preset}
-        options={Object.entries(GRADIENT_PRESET_LABELS) as Array<[GradientPreset, string]>}
-        onChange={(preset) => onOptions('gradient', { preset })}
+        value={o.custom ? `saved:${o.custom.name}` : o.preset}
+        options={[
+          ...Object.entries(GRADIENT_PRESET_LABELS),
+          ...names.map((name) => [`saved:${name}`, name] as const),
+        ]}
+        onChange={(value) => {
+          const saved = savedGradients.find((g) => `saved:${g.name}` === value);
+          if (saved) onOptions('gradient', { custom: fromSaved(saved) });
+          else if (value in GRADIENT_PRESET_LABELS)
+            onOptions('gradient', { preset: value as GradientPreset, custom: null });
+        }}
       />
+      <Button title="Change the colours and save them as your own gradient" onClick={onEditGradient}>
+        Edit Gradient…
+      </Button>
       <div role="group" aria-label="Gradient type" className="flex gap-0.5">
         {GRADIENT_TYPE_BUTTONS.map(([type, icon, title]) => (
           <Button
@@ -1008,6 +1032,8 @@ export function OptionsBar({
   rotation,
   onRotateView,
   onEditTextColor,
+  savedGradients,
+  onEditGradient,
   onEditShapeColor,
   transform,
   onTransform,
@@ -1043,7 +1069,14 @@ export function OptionsBar({
       {tool === 'lasso' && <LassoOptions options={options} onOptions={onOptions} />}
       {tool === 'wand' && <WandOptions options={options} onOptions={onOptions} />}
       {tool === 'bucket' && <RegionOptions tool="bucket" options={options} onOptions={onOptions} />}
-      {tool === 'gradient' && <GradientOptions options={options} onOptions={onOptions} />}
+      {tool === 'gradient' && (
+        <GradientOptions
+          options={options}
+          onOptions={onOptions}
+          savedGradients={savedGradients}
+          onEditGradient={onEditGradient}
+        />
+      )}
       {tool === 'shape' && (
         <ShapeOptions
           options={options}

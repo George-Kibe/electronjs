@@ -1171,7 +1171,6 @@ describe('WebGL context loss (NFR-REL-02)', () => {
     const editor = new Editor(editorCanvas(), {
       runOps: async (job) => {
         await gate;
-        const { runOpsJob } = await import('../ops/jobs');
         return runOpsJob(job);
       },
       onNotice,
