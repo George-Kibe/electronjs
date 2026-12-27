@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { docCanvas, launch, zoomField } from '../e2e/app';
 import {
   clearTimed,
+  drawnInSoftware,
   expectHistory,
   framesOf,
   framesOfSlider,
@@ -35,6 +36,7 @@ test('pan and zoom: 24 MP, 20 full layers (NFR-PERF-03)', async () => {
   const { app, win, close } = await launch();
   const size = await maximize(app, win);
   await open(app, win, picture);
+  if (await drawnInSoftware(win)) test.slow(); // up to two seconds for a frame
   // Every layer has pixels of its own: a copy shares its tiles with the original until it changes.
   for (let layers = 2; layers <= 20; layers++) {
     await win.keyboard.press('ControlOrMeta+j');

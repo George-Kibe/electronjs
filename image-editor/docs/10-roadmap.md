@@ -604,7 +604,10 @@ the distribution accounts are the maintainer's.
         installer. `check-packaged.mjs` fails a build that reaches the limit. The AppImage also starts without
         `libfuse2` now, and asks before it starts where the system allows it no sandbox
         (`main/unprotected-start.ts`). E2E green on 3 OSes (run 52115373587).
-  - [ ] 3e — the benchmarks in CI every night, on Linux.
+  - [ ] 3e — the benchmarks in CI every night, on Linux. As built: `image-editor-nightly.yml` runs `pnpm bench` in
+        the packaged app and fails if a number is over its limit. GitHub's machines have no GPU, so panning, zooming
+        and sliders are recorded there but do not count, and what is too slow on them has a limit of its own
+        (`ci` in `bench/budgets.ts`).
 - [ ] Slice 4 — linear-light resampling (optional, an ADR: it changes colour maths).
 
 ## Future

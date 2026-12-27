@@ -1,5 +1,6 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -24,10 +25,13 @@ export function percentile(values: readonly number[], p: number): number {
 
 export const median = (values: readonly number[]) => percentile(values, 0.5);
 
-/** A folder for this file's test images, removed at the end, also of a failed run. */
+/**
+ * A folder for this file's test images, removed at the end, also of a failed run. Playwright also loads the file just
+ * to list its tests, so the folder is made when they start.
+ */
 export function workFolder(parent = tmpdir()): string {
-  mkdirSync(parent, { recursive: true });
-  const dir = mkdtempSync(join(parent, 'ie-bench-'));
+  const dir = join(parent, `ie-bench-${randomUUID().slice(0, 8)}`);
+  test.beforeAll(() => mkdirSync(dir, { recursive: true }));
   test.afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
   return dir;
 }
@@ -204,6 +208,9 @@ export async function gpuOf(win: Page): Promise<string> {
   const text = await win.locator('footer').innerText();
   return /[^\n·]*· strokes \S+/.exec(text)?.[0].trim() ?? 'unknown GPU';
 }
+
+/** Without a GPU the processor draws, which takes a hundred times as long (CI). */
+export const drawnInSoftware = async (win: Page) => /swiftshader|llvmpipe/i.test(await gpuOf(win));
 
 export const expectHistory = (win: Page, count: number, timeout = 15_000) =>
   expect(win.getByRole('list', { name: 'History' }).getByRole('listitem')).toHaveCount(count, { timeout });
