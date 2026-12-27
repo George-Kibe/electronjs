@@ -24,7 +24,7 @@ export type Size = { width: number; height: number };
 export type LayerTiles = { id: string; tiles: Array<[TileKey, Uint8Array]> };
 
 export type OpsJob =
-  | { op: 'resample'; layers: LayerTiles[]; src: Size; dst: Size; filter: ResampleFilter }
+  | { op: 'resample'; layers: LayerTiles[]; src: Size; dst: Size; filter: ResampleFilter; linear: boolean }
   | { op: 'rotate'; layers: LayerTiles[]; src: Size; dst: Size; degrees: number }
   /** Magic Wand (FR-SEL-03): the result is one LayerTiles, id 'mask', of 256×256 one-byte mask tiles. */
   | { op: 'wand'; layers: LayerSnapshot[]; size: Size; seed: { x: number; y: number }; options: WandOptions }
@@ -325,7 +325,7 @@ export function runOpsJob(job: OpsJob, onProgress?: (p: number) => void): LayerT
     const grid = toGrid(layer.tiles);
     const out =
       job.op === 'resample'
-        ? resampleGrid(grid, job.src, job.dst, job.filter, range, progress)
+        ? resampleGrid(grid, job.src, job.dst, job.filter, range, progress, job.linear)
         : rotateArbitraryGrid(grid, job.src, job.dst, job.degrees, range, progress);
     return fromGrid(layer.id, out);
   });
