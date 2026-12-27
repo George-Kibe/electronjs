@@ -76,13 +76,16 @@ sharp(path, { limitInputPixels: 400_000_000, failOn: 'error', sequentialRead: tr
 *As built (M3 slice 6, import):* `engine/io/psd.ts` in the file worker. Differences from the table: vector
 masks are left out (not yet rasterized), as are masks and layer styles on groups (our groups have
 neither); other adjustment layers are left out instead of kept as opaque layers; text with advanced
-features opens as pixels rather than as text with a warning; the embedded colour profile is not converted
-yet (the notice names it). Point text is placed from its baseline with a typical ascent, so editing it may
+features opens as pixels rather than as text with a warning. Colours in another profile than sRGB are converted (M5):
+the layers' pixels and the colours of text, layer styles and photo filters, over the port that images use. The status
+bar names the profile, as for images. A profile with "sRGB" in its name is taken as sRGB. If codec-host fails, the file
+opens unconverted and the notice says so. Point text is placed from its baseline with a typical ascent, so editing it may
 move it by a pixel or two. Every change is listed in one notice after opening.
 
 *As built (M3 slice 7, export):* `engine/io/psd-write.ts` in the file worker, from File › Export as PSD….
 Shapes are written as pixels (as the table says), layer styles as their Photoshop effects, and text with
-its runs plus our rendering. No ICC profile is embedded yet (the file is untagged sRGB).
+its runs plus our rendering. The file carries an sRGB profile (M5, `shared/image/srgb-profile.ts`, checked against
+LittleCMS).
 
 **Compatibility promise:** a PSD made by ImageEditor re-opens in Photoshop, GIMP and Photopea with its
 layers, masks, groups, blend modes, opacity and text intact (verified manually each release with a

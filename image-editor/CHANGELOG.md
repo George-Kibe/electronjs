@@ -210,6 +210,8 @@ All notable changes to ImageEditor are documented here. The format follows
   history.
 
 ### Fixed
+- PSD files in another colour space, such as Adobe RGB or Display P3, open in the right colours. Exported PSD files say
+  that their colours are sRGB.
 - Dialog fields no longer lose focus while you type.
 - In the dark theme, scrollbars and checkboxes are dark, too. They were white.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
