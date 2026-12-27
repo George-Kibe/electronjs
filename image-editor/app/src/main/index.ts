@@ -89,8 +89,13 @@ const crash = new CrashReporter({
   },
   onWarning: (message, err) => logger.warn(message, err),
 });
-// A monitor only observes: Electron's own handling of uncaught exceptions in main stays as it was.
-process.on('uncaughtExceptionMonitor', (err, origin) => void crash.mainError(err, origin));
+// A monitor only observes: Electron's own handling of uncaught exceptions in main stays as it was. That is a box, and
+// main does nothing until somebody closes it, so this is the only trace of the error in the log.
+process.on('uncaughtExceptionMonitor', (err, origin) => {
+  logger.error('Uncaught error in the main process', err);
+  void crash.mainError(err, origin);
+});
+process.on('unhandledRejection', (reason) => logger.error('Unhandled rejection in the main process', reason));
 
 /** Native theme (menus, dialogs, title bar) and the interface scale follow the settings (FR-GEN-02). */
 function applyAppearance(s: Settings, windows = BrowserWindow.getAllWindows()): void {

@@ -9,7 +9,7 @@ test('cold start and idle memory (NFR-PERF-07, NFR-MEM-02)', async () => {
   let idle: Memory | null = null;
   /** Starts the app and says how long it took until the welcome screen was there. */
   const start = async (measureMemory = false) => {
-    const { child, started, port } = await startApp();
+    const { child, started, profile } = startApp();
     let time: number;
     try {
       await wait(4000); // connecting earlier would take time from the start itself
@@ -17,7 +17,7 @@ test('cold start and idle memory (NFR-PERF-07, NFR-MEM-02)', async () => {
         await wait(4000); // what starts when the app is idle has started
         idle = linuxMemory(child.pid!);
       }
-      time = (await shownAt(port)) - started;
+      time = (await shownAt(profile)) - started;
     } finally {
       await stopApp(child);
     }

@@ -145,7 +145,11 @@ test(`[${target}] codec-host opens TIFF and CMYK JPEG, and converts colour profi
 test(`[${target}] a codec-host that keeps crashing neither hangs the app nor loses colours`, async () => {
   const { app, win, close } = await launch();
   await app.evaluate(({ app: a }) => {
+    let stop = false;
     const timer = setInterval(() => {
+      // Not from outside: evaluate() can interrupt Node while it is working on this very timer. Node then throws, and
+      // Electron's error box holds the main process.
+      if (stop) return clearInterval(timer);
       for (const m of a.getAppMetrics())
         if (m.name === 'Image codec')
           try {
@@ -154,7 +158,7 @@ test(`[${target}] a codec-host that keeps crashing neither hangs the app nor los
             // already gone
           }
     }, 5);
-    Object.assign(globalThis, { stopKilling: () => clearInterval(timer) });
+    Object.assign(globalThis, { stopKilling: () => (stop = true) });
   });
   await open(app, win, 'tiff with ICC');
   await expect(win.getByRole('alert')).toContainText('The image decoder stopped unexpectedly');
