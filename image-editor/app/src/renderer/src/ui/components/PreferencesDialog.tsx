@@ -204,6 +204,23 @@ export function PreferencesDialog({
                 </select>
               </Row>
               <Row
+                label="History on disk"
+                hint="The most each window may use. When it is full, the oldest steps are removed."
+              >
+                <select
+                  aria-label="History on disk"
+                  value={performance.scratchLimitGB}
+                  onChange={(e) => onChange({ performance: { scratchLimitGB: Number(e.target.value) } })}
+                  className={selectClass}
+                >
+                  {[5, 10, 20, 50, 100].map((gb) => (
+                    <option key={gb} value={gb}>
+                      {gb} GB
+                    </option>
+                  ))}
+                </select>
+              </Row>
+              <Row
                 label="Graphics acceleration"
                 hint="Turn off if the canvas looks wrong or the app is unstable. Applies after a restart."
               >

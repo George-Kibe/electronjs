@@ -606,6 +606,14 @@ the distribution accounts are the maintainer's.
         (`main/unprotected-start.ts`). E2E green on 3 OSes (run 52115373587).
   - [ ] 3e — the benchmarks in CI every night, on Linux.
 - [ ] Slice 4 — linear-light resampling (optional, an ADR: it changes colour maths).
+- [ ] Slice 6 — what the "Must" requirements still lack, found by comparing each of them with the app. In parts:
+  - [ ] 6a — a note when the app has to draw without a graphics card (NFR-COMP-01), and a limit for the history on
+        disk (FR-GEN-04). As built: `engine/gpu/software.ts` recognizes the software renderers. The Welcome screen
+        says that large images will be slow, unless the user turned acceleration off, and the status bar goes on
+        saying it. Preferences › Performance › History on disk (5 to 100 GB, 20 by default) caps each window's
+        scratch file; beyond it the oldest steps are dropped, as on a full disk.
+  - [ ] 6b — custom gradient presets, with an editor for the colour stops (FR-PNT-04).
+  - [ ] 6c — colour profiles in PSD files: converted on import, sRGB on export (docs/09 §3).
 
 ## Future
 

@@ -144,6 +144,7 @@ import {
 } from './io/snapshot';
 import type { ModelId } from '@shared/models';
 import { Compositor } from './gpu/compositor';
+import { isSoftwareRenderer } from './gpu/software';
 import { StrokeBuffer } from './gpu/stroke-buffer';
 import {
   cropDocument,
@@ -502,6 +503,8 @@ export type EditorSnapshot = {
   /** A long operation; progress null = unknown (reading history back from disk). */
   job: { label: string; progress: number | null } | null;
   gpu: string;
+  /** Drawing without a graphics card: everything works, but slower (NFR-COMP-01). */
+  softwareRendering: boolean;
 };
 
 export type LayerRow = {
@@ -683,6 +686,7 @@ export class Editor {
   private strokeBuffer!: StrokeBuffer;
   /** The GPU and the stroke format, for the status bar. */
   private gpu = '';
+  private softwareRendering = false;
   private doc: Document | null = null;
   private history: History | null = null;
   private file: EditorState['file'] = { ref: null, isProject: false, readOnlyReason: null, savedTop: null };
@@ -922,7 +926,9 @@ export class Editor {
     // Asked once: the answer waits for the GPU to finish everything it was given before.
     const debug = this.gl.getExtension('WEBGL_debug_renderer_info');
     const name = debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
-    this.gpu = `${name} · strokes ${this.strokeBuffer.format.toUpperCase()}`;
+    this.softwareRendering = isSoftwareRenderer(name);
+    const slower = this.softwareRendering ? 'No graphics acceleration: slower · ' : '';
+    this.gpu = `${slower}${name} · strokes ${this.strokeBuffer.format.toUpperCase()}`;
   }
 
   /**
@@ -1467,6 +1473,7 @@ export class Editor {
           ? { label: 'Reading history back', progress: null }
           : null),
       gpu: this.gl.isContextLost() ? 'Graphics context lost — restoring…' : this.gpu,
+      softwareRendering: this.softwareRendering,
     };
   }
 

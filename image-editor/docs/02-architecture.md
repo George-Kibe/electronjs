@@ -113,7 +113,9 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
   checked on every read. The worker's sync access handle locks the file, so another window's start-up
   clean-up, which removes files left by crashed sessions, leaves it alone. The record ids come from the
   client and never repeat. Failures never touch the document. If a write fails (disk full, no OPFS),
-  history says so once and drops the oldest steps instead, as without a disk. If a read fails, the undo
+  history says so once and drops the oldest steps instead, as without a disk. The same happens when the file
+  reaches its limit (`performance.scratchLimitGB`, 20 GB unless the user changes it; every record counts as a whole
+  slot): the client refuses the next tile. If a read fails, the undo
   does nothing and the steps it can no longer reach are removed, with a notice. Steps without tiles
   (property changes, selections) cannot spill. If they alone exceed the budget, the oldest steps are
   dropped, spilled ones only as far as needed to reach them. A finished spill refreshes the panels

@@ -254,6 +254,8 @@ export function App() {
   }, [engineNotice]);
 
   const prefs = useSettings(editor, totalMemoryBytes);
+  const { scratchLimitGB } = prefs.settings.performance;
+  useEffect(() => scratchStore.setLimit(scratchLimitGB * 1024 ** 3), [scratchLimitGB]);
   // The grid's spacing comes from the preferences; snapping uses it too.
   const { gridSpacing, gridSubdivisions } = prefs.settings.general;
   useEffect(() => editor?.setGrid(gridSpacing, gridSubdivisions), [editor, gridSpacing, gridSubdivisions]);
@@ -741,6 +743,7 @@ export function App() {
                 recovery={recovery.items}
                 onRecover={(item) => void recovery.recover(item).catch(files.reportError)}
                 onDiscardRecovery={(id) => void recovery.discard(id)}
+                slowGraphics={snap?.softwareRendering === true && prefs.settings.performance.gpu === 'auto'}
               />
             )}
           </div>

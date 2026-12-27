@@ -223,6 +223,7 @@ Space, arrows, [ ], 0–9) cannot be given to a command. The menus show the shor
 | Memory pressure | Status bar memory meter turns amber at 80 %. Suggest reducing history. |
 | Unsupported PSD features | Non-blocking notice listing what was rasterized/ignored, with "Details" |
 | Recovery available | Welcome screen card: "Recover 2 unsaved documents" with thumbnails |
+| No graphics card that can be used | Welcome screen note that large images will be slow and a newer driver may help (not when the user turned acceleration off). The status bar goes on saying "No graphics acceleration: slower" |
 | Empty states | Layers panel with no document: short hint text. History: "Your edits will appear here." |
 
 ## 9. Design deliverables

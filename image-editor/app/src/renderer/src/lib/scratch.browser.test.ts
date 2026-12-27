@@ -38,6 +38,20 @@ describe('OPFS history scratch file (FR-HIS-03)', () => {
     await expect(store.get(ra)).rejects.toThrow(/No scratch record/);
   });
 
+  it('refuses a tile beyond its limit, until another one is freed (FR-GEN-04)', async () => {
+    const store = new OpfsSpillStore();
+    store.setLimit(2 * TILE_BYTES);
+    const records = await Promise.all([store.put(flat(1)), store.put(noise(2))]); // both written at once
+    await expect(store.put(flat(3))).rejects.toThrow(/at its limit/);
+    expect(await store.get(records[0]!)).toEqual(flat(1)); // what is there can still be read
+    store.free(records[0]!);
+    const next = await store.put(flat(4));
+    expect(await store.get(next)).toEqual(flat(4));
+    store.setLimit(TILE_BYTES); // lowered later: nothing is lost, nothing is added
+    expect(await store.get(next)).toEqual(flat(4));
+    await expect(store.put(flat(5))).rejects.toThrow(/at its limit/);
+  });
+
   it('a new window removes files left by a crashed session, but not those of a window still open', async () => {
     const root = await navigator.storage.getDirectory();
     const dir = await root.getDirectoryHandle(SCRATCH_DIR, { create: true });

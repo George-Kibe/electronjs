@@ -208,6 +208,9 @@ All notable changes to ImageEditor are documented here. The format follows
   Linux, Windows and macOS against the built and the packaged app.
 - The canvas recovers when the graphics driver resets (WebGL context loss) without losing the document or
   history.
+- Preferences › Performance › History on disk limits how much space older history steps may take (20 GB unless
+  you change it).
+- If the app cannot use the graphics card, it says that large images will be slow.
 
 ### Fixed
 - Dialog fields no longer lose focus while you type.

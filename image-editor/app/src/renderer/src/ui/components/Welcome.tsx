@@ -15,6 +15,8 @@ type Props = {
   recovery: RecoveryItem[];
   onRecover: (item: RecoveryItem) => void;
   onDiscardRecovery: (id: string) => void;
+  /** The graphics card cannot be used, and not because the user turned it off (NFR-COMP-01). */
+  slowGraphics: boolean;
 };
 
 /** "3 minutes ago" style times for the recent list. */
@@ -63,6 +65,7 @@ export function Welcome({
   recovery,
   onRecover,
   onDiscardRecovery,
+  slowGraphics,
 }: Props) {
   return (
     <div className="absolute inset-0 overflow-auto p-8">
@@ -87,6 +90,12 @@ export function Welcome({
           </div>
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-6">
+          {slowGraphics && (
+            <p className="bg-ui-panel border-ui-border rounded-lg border p-4">
+              Graphics acceleration is not available, so large images will be slow. A newer graphics driver
+              may help.
+            </p>
+          )}
           {recovery.length > 0 && (
             <section
               aria-labelledby="recovery-title"
