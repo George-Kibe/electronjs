@@ -7,13 +7,14 @@ import type { PsdExport } from '../engine/io/psd-write';
 import type { FilesRequest, FilesResponse } from '../workers/files.worker';
 import { api } from './api';
 import { codecPort } from './codec';
+import { conversionPort } from './conversion-port';
 
 /** Client for the file worker (one per window, created on first use). */
 let worker: Worker | null = null;
 let seq = 0;
 const pending = new Map<
   number,
-  { resolve(v: unknown): void; reject(e: Error): void; onProgress?(p: number): void }
+  { resolve(v: unknown): void; reject(e: Error): void; onProgress?(p: number): void; onPort?(): void }
 >();
 
 function files(): Worker {
@@ -27,6 +28,14 @@ function files(): Worker {
     const p = pending.get(msg.id);
     if (!p) return;
     if ('progress' in msg) return p.onProgress?.(msg.progress);
+    if ('needsPort' in msg) {
+      p.onPort?.();
+      const from = worker!;
+      void conversionPort().then((port) =>
+        from.postMessage({ id: msg.id, op: 'port', port }, port ? [port] : []),
+      );
+      return;
+    }
     pending.delete(msg.id);
     if (msg.ok) p.resolve(msg.result);
     else p.reject(new Error(msg.message));
@@ -44,10 +53,11 @@ function request<T>(
   req: FilesRequest,
   transfer: Transferable[] = [],
   onProgress?: (p: number) => void,
+  onPort?: () => void,
 ): Promise<T> {
   const id = ++seq;
   return new Promise<T>((resolve, reject) => {
-    pending.set(id, { resolve: resolve as (v: unknown) => void, reject, onProgress });
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject, onProgress, onPort });
     files().postMessage({ id, ...req }, transfer);
   });
 }
@@ -63,15 +73,20 @@ export function readProject(bytes: Uint8Array): Promise<IepReadResult> {
 
 /**
  * Opens a PSD in the file worker (FR-DOC-07). A parse that runs past 60 s ends the worker (docs/06 §3): a
- * crafted file cannot hang the window, and the next request starts a fresh worker.
+ * crafted file cannot hang the window, and the next request starts a fresh worker. Converting its colours to
+ * sRGB may take as long again.
  */
 export function readPsdBytes(bytes: Uint8Array, timeoutMs = 60_000): Promise<PsdImport> {
-  const parse = request<PsdImport>({ op: 'readPsd', bytes, maxBytes: MAX_PROJECT_TILE_BYTES }, [
-    bytes.buffer as ArrayBuffer,
-  ]);
   let timer = 0;
+  let restart = () => undefined as void;
+  const parse = request<PsdImport>(
+    { op: 'readPsd', bytes, maxBytes: MAX_PROJECT_TILE_BYTES },
+    [bytes.buffer as ArrayBuffer],
+    undefined,
+    () => restart(),
+  );
   const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => {
+    const stop = () => {
       const w = worker;
       worker = null;
       w?.terminate();
@@ -79,7 +94,12 @@ export function readPsdBytes(bytes: Uint8Array, timeoutMs = 60_000): Promise<Psd
         p.reject(new Error('Opening the PSD took too long, so it was stopped.'));
       pending.clear();
       reject(new Error('Opening the PSD took too long, so it was stopped.'));
-    }, timeoutMs);
+    };
+    restart = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(stop, timeoutMs);
+    };
+    restart();
   });
   return Promise.race([parse, timeout]).finally(() => window.clearTimeout(timer));
 }

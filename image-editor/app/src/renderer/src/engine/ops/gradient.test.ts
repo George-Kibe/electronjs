@@ -5,7 +5,9 @@ import {
   paintGradient,
   presetStops,
   sampleStops,
+  stopAt,
   type GradientFill,
+  type GradientStop,
   type GradientType,
 } from './gradient';
 
@@ -42,6 +44,21 @@ describe('Gradient (FR-PNT-04)', () => {
     expect(out[0]).toBeCloseTo(0.5, 5);
     sampleStops(three, -1, out);
     expect(out[0]).toBe(0);
+  });
+
+  it('a stop taken from the gradient can be added to it without changing it', () => {
+    const stops: GradientStop[] = [
+      { at: 0, color: [255, 0, 0], alpha: 1 },
+      { at: 1, color: [0, 0, 255], alpha: 0 },
+    ];
+    const middle = stopAt(stops, 0.4);
+    expect(middle).toEqual({ at: 0.4, color: [153, 0, 102], alpha: expect.closeTo(0.6, 6) });
+    const [before, after] = [new Float32Array(4), new Float32Array(4)];
+    for (const t of [0, 0.1, 0.4, 0.7, 1]) {
+      sampleStops(stops, t, before);
+      sampleStops([stops[0]!, middle, stops[1]!], t, after);
+      after.forEach((v, i) => expect(v).toBeCloseTo(before[i]!, 5));
+    }
   });
 
   const W = 300;

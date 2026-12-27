@@ -45,6 +45,10 @@ export function makeSenderCheck(allowedOrigin: () => string): (event: IpcMainInv
 }
 
 export function applySessionPolicy(session: Session): void {
+  // `spellcheck: false` on the windows does not keep Chromium from fetching a dictionary from Google at the first
+  // start, and neither does switching the checker off: only having no language does (NFR-SEC-02).
+  session.setSpellCheckerLanguages([]);
+  session.setSpellCheckerEnabled(false);
   session.setPermissionRequestHandler((_wc, permission, callback) =>
     callback(ALLOWED_PERMISSIONS.has(permission)),
   );

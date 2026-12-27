@@ -14,6 +14,7 @@ import {
 } from 'ag-psd';
 import { AdjustmentSchema, tileRange } from '@shared/iep-schema';
 import { MAX_DOCUMENT_SIDE } from '@shared/constants';
+import { iccDescription, profileFits } from '@shared/image/icc';
 import {
   BLEND_MODES,
   type BlendMode,
@@ -42,8 +43,8 @@ export type PsdImport = {
   doc: DocSnapshot;
   /** What was changed or left out, one sentence each, for the notice shown after opening. */
   notices: string[];
-  /** The colour profile the file declares, when it is not sRGB (its colours were not converted). */
-  profile: string | null;
+  /** The colour profile that the colours are still in: the worker has them converted. Null for sRGB. */
+  profile: { icc: Uint8Array; name: string; components: 1 | 3 } | null;
 };
 
 export const PSD_LIMITS = { maxSide: MAX_DOCUMENT_SIDE, maxLayers: 1000 } as const;
@@ -739,41 +740,40 @@ function layerOf(l: PsdLayer, ctx: Context): LayerSnapshot | null {
   return { ...common, type: 'raster', tiles, ...extras };
 }
 
-/** The name of an ICC profile (its `desc` tag), or null. */
-export function iccName(icc: Uint8Array): string | null {
-  if (icc.byteLength < 132) return null;
-  const v = new DataView(icc.buffer, icc.byteOffset, icc.byteLength);
-  const count = Math.min(v.getUint32(128), 200);
-  for (let i = 0; i < count; i++) {
-    const at = 132 + i * 12;
-    if (at + 12 > icc.byteLength) return null;
-    if (v.getUint32(at) !== 0x64657363) continue; // 'desc'
-    const off = v.getUint32(at + 4);
-    const size = v.getUint32(at + 8);
-    if (off + size > icc.byteLength || size < 12) return null;
-    const type = v.getUint32(off);
-    if (type === 0x64657363) {
-      // v2 'desc': ASCII
-      const n = Math.min(v.getUint32(off + 8), size - 12, 256);
-      return (
-        String.fromCharCode(...icc.subarray(off + 12, off + 12 + n))
-          .replace(/\0.*$/, '')
-          .trim() || null
-      );
+/** What a colour profile applies to in an imported document: its tiles, and the colours of text and effects. */
+export function profiledColours(doc: DocSnapshot): {
+  /** Straight RGBA8 in rows of one tile's width, to be converted in place. */
+  parts: Uint8Array[];
+  /** Puts the converted colours back into text and effects. */
+  finish: () => void;
+} {
+  const tiles = new Set<Uint8Array>();
+  const colours: number[][] = [];
+  const visit = (layers: LayerSnapshot[]): void => {
+    for (const l of layers) {
+      if (l.type === 'group') visit(l.children);
+      else if (l.type === 'adjustment') {
+        if (l.adjustment.kind === 'photo-filter') colours.push(l.adjustment.color);
+      } else {
+        for (const [, tile] of l.tiles) tiles.add(tile);
+        for (const effect of [l.styles?.dropShadow, l.styles?.outerGlow, l.styles?.stroke])
+          if (effect) colours.push(effect.color);
+        if (l.type === 'text')
+          for (const p of l.text.paragraphs) for (const run of p.runs) colours.push(run.color);
+      }
     }
-    if (type === 0x6d6c7563 && size >= 28) {
-      // v4 'mluc': the first record, UTF-16BE
-      const len = v.getUint32(off + 20);
-      const start = v.getUint32(off + 24);
-      if (off + start + len > icc.byteLength) return null;
-      let s = '';
-      for (let k = 0; k + 1 < Math.min(len, 512); k += 2)
-        s += String.fromCharCode(v.getUint16(off + start + k));
-      return s.replace(/\0.*$/, '').trim() || null;
-    }
-    return null;
-  }
-  return null;
+  };
+  visit(doc.layers);
+  // One pixel each, in whole rows.
+  const swatches = new Uint8Array(Math.ceil(colours.length / TILE_SIZE) * TILE_SIZE * 4);
+  colours.forEach((c, i) => swatches.set([c[0]!, c[1]!, c[2]!, 255], i * 4));
+  return {
+    parts: [...tiles, swatches],
+    finish: () =>
+      colours.forEach((c, i) => {
+        for (let k = 0; k < 3; k++) c[k] = swatches[i * 4 + k]!;
+      }),
+  };
 }
 
 /** Reads a PSD (or PSB) into a document snapshot; `maxBytes` bounds the decoded pixels (docs/06 §3). */
@@ -873,12 +873,12 @@ export function readPsdFile(bytes: Uint8Array, { maxBytes }: { maxBytes: number 
   if (ctx.effects.size)
     notices.push(`Layer effects this app does not have (${[...ctx.effects].join(', ')}) were left out.`);
   notices.push(...ctx.notes);
-  const name = res.iccProfile && !res.iccUntaggedProfile ? iccName(res.iccProfile) : null;
-  const profile = name && !/srgb/i.test(name) ? name : null;
-  if (profile)
-    notices.push(
-      `Its colour profile (${profile}) was not converted, so colours may look slightly different.`,
-    );
+  const components = header.colorMode === 1 ? 1 : 3;
+  const icc = res.iccUntaggedProfile ? null : res.iccProfile;
+  const usable = icc instanceof Uint8Array && profileFits(icc, components) ? icc : null;
+  const name = usable && iccDescription(usable);
+  const profile =
+    usable && name && !/srgb/i.test(name) ? ({ icc: usable.slice(), name, components } as const) : null;
   const guides = { horizontal: [] as number[], vertical: [] as number[] };
   for (const g of (res.gridAndGuidesInformation?.guides ?? []).slice(0, 1000)) {
     const at = finite(g.location, NaN);
