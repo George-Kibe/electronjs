@@ -5,6 +5,7 @@ import { maskTiles, probabilities, rgbInput, sampleInput } from '../engine/ai/se
 import { compositeTile } from '../engine/doc/flatten';
 import type { LayerTiles, OpsJob } from '../engine/ops/jobs';
 import { snapshotLayers } from '../engine/io/snapshot';
+import { freeBuffers } from '../engine/tiles/free';
 import type { TileKey } from '../engine/tiles/tile';
 
 /**
@@ -161,6 +162,8 @@ const onJob = async (event: MessageEvent<AiRequest>) => {
       ok: false,
       message: err instanceof Error && err.message ? err.message : 'The AI model could not run.',
     });
+  } finally {
+    freeBuffers(job); // this worker's copy of the pixels; the model is kept
   }
 };
 

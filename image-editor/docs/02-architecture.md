@@ -120,6 +120,9 @@ Mask     { pixels: TileGrid (A8, stored as R channel), defaultValue: 0|255, enab
   without changing the document version, so a job running meanwhile keeps its result. While tiles are
   being written, the status bar says "writing history to disk…".
 - Masks and selection use 1-byte tiles.
+- **Copies for workers** are freed when the job is done (*as built, M5 slice 3:* `engine/tiles/free.ts`), and
+  so is the decoded image once it is cut into tiles. Left to the garbage collector they stayed for minutes: a
+  worker that waits for its next job hardly ever collects.
 
 ## 5. GPU pipeline (WebGL2)
 

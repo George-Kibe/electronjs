@@ -231,6 +231,8 @@ All notable changes to ImageEditor are documented here. The format follows
   panning or zooming used to take more than a second.
 - Image › Adjustments take about a sixth of the time on large images, and with a selection only the part it
   touches is worked on.
+- The app gives memory back as soon as an image is opened or changed. With a 24-megapixel photo open it takes
+  460 MB instead of 650.
 - Renamed the project from `image-resizer` to `image-editor`. Removed the legacy plain-JS resizer
   (available in git history at `3eadc27`). Its batch-resize purpose lives on as the Batch feature.
 
