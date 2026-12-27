@@ -43,6 +43,8 @@ export default defineConfig({
           // Headless Chromium: WebGL2 conformance, and browser APIs such as OPFS (`*.browser.test.ts`).
           name: 'gpu',
           include: ['src/**/*.gpu.test.ts', 'src/**/*.browser.test.ts'],
+          // After the unit tests, one of which measures time, when both run together (test:coverage).
+          sequence: { groupOrder: 1 },
           browser: {
             enabled: true,
             headless: true,
@@ -68,16 +70,18 @@ export default defineConfig({
         'src/codec-host/**/*.ts',
         'src/shared/**/*.ts',
       ],
-      exclude: [
-        'src/**/*.test.ts',
-        'src/main/index.ts',
-        'src/codec-host/index.ts',
-        'src/renderer/src/engine/gpu/**',
-      ],
+      exclude: ['src/**/*.test.ts', 'src/main/index.ts', 'src/codec-host/index.ts'],
+      // docs/07 §7 (NFR-MAINT-01). The UI is left out: E2E tests cover it, and they run without instrumentation.
       thresholds: {
+        'src/renderer/src/engine/**': { lines: 70 },
         'src/renderer/src/engine/tiles/**': { lines: 90 },
         'src/renderer/src/engine/history/**': { lines: 90 },
         'src/renderer/src/engine/doc/**': { lines: 90 },
+        // The CPU references that the shaders are compared with.
+        'src/renderer/src/engine/ops/**': { lines: 95 },
+        'src/renderer/src/engine/brush/**': { lines: 95 },
+        'src/main/**': { lines: 70 },
+        'src/codec-host/**': { lines: 80 },
       },
     },
   },
