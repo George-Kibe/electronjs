@@ -3,16 +3,15 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { chromium } from '@playwright/test';
-import { freePort, newProfile, packagedExecutable } from '../e2e/app';
+import { connect, newProfile, packagedExecutable, switches } from '../e2e/app';
 
 /** The packaged app, started as a user would: Playwright's launcher holds the start back and its debugger costs memory. */
-export async function startApp(): Promise<{ child: ChildProcess; started: number; port: number }> {
-  const port = await freePort();
-  const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${newProfile()}`];
+export function startApp(): { child: ChildProcess; started: number; profile: string } {
+  const profile = newProfile();
+  const args = switches(profile);
   const env = { ...process.env, E2E_FAKE_UPDATE: 'none' };
   const started = Date.now();
-  return { child: spawn(packagedExecutable(), args, { env, stdio: 'ignore' }), started, port };
+  return { child: spawn(packagedExecutable(), args, { env, stdio: 'ignore' }), started, profile };
 }
 
 export async function stopApp(child: ChildProcess): Promise<void> {
@@ -23,8 +22,8 @@ export async function stopApp(child: ChildProcess): Promise<void> {
 }
 
 /** When the window had painted its largest part, the welcome screen, in milliseconds since 1970. */
-export async function shownAt(port: number): Promise<number> {
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+export async function shownAt(profile: string): Promise<number> {
+  const browser = await connect(profile);
   const page = browser
     .contexts()
     .flatMap((c) => c.pages())
