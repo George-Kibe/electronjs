@@ -180,15 +180,17 @@ function maxCompositeError(
   const compositor = new Compositor(gl);
   const stroke = new StrokeBuffer(gl, compositor.quad);
   compositor.targetFormat = format ?? stroke.format;
-  // Layer styles as the CPU reference computes them (FR-LAY-07).
-  compositor.render(
-    doc,
-    new Viewport(),
-    { cssWidth: w, cssHeight: h, width: w, height: h, dpr: 1 },
-    undefined,
-    undefined,
-    { effects: layerEffects },
-  );
+  // Twice: the second frame draws into the buffers that the first one read from.
+  for (let frame = 0; frame < 2; frame++)
+    compositor.render(
+      doc,
+      new Viewport(),
+      { cssWidth: w, cssHeight: h, width: w, height: h, dpr: 1 },
+      undefined,
+      undefined,
+      { effects: layerEffects }, // layer styles as the CPU reference computes them (FR-LAY-07)
+    );
+  expect(gl.getError()).toBe(gl.NO_ERROR); // WebGL leaves out a draw it finds fault with
   const pixels = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
   const err = { opaque: 0, translucent: 0 };
@@ -311,6 +313,40 @@ describe('blend modes and groups: GPU vs CPU (T-BLD-01, all 18 modes)', () => {
       ),
     ]);
     expectClose(doc);
+  });
+
+  it('a group after a blended layer shows its layers', () => {
+    const doc = new Document(size, size, [
+      createRasterLayer('bg', TileGrid.fromRgba(size, size, backdrop)),
+      createRasterLayer('m', TileGrid.fromRgba(size, size, source), { blendMode: 'multiply' }),
+      createGroupLayer('g', [createRasterLayer('n', TileGrid.fromRgba(size, size, source))], {
+        passThrough: false,
+      }),
+    ]);
+    expectClose(doc);
+  });
+
+  it('a stroke on an empty layer shows while it is painted', () => {
+    const doc = new Document(size, size, [createRasterLayer('empty', new TileGrid())]);
+    const gl = context(size, size);
+    const compositor = new Compositor(gl);
+    const buffer = new StrokeBuffer(gl, compositor.quad);
+    compositor.targetFormat = buffer.format;
+    const settings: BrushSettings = { ...DEFAULT_BRUSH, color: [200, 0, 0], opacity: 1, hardness: 1 };
+    buffer.hardness = 1;
+    const pixel = new Uint8Array(4);
+    for (const x of [30, 60, 90]) {
+      buffer.addDabs([{ x, y: 60, radius: 20, alpha: 1 }], size, size);
+      compositor.render(
+        doc,
+        new Viewport(),
+        { cssWidth: size, cssHeight: size, width: size, height: size, dpr: 1 },
+        { buffer, layerId: doc.layers[0]!.id, settings, preserveAlpha: false },
+      );
+      gl.readPixels(x, size - 1 - 60, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      expect([...pixel]).toEqual([200, 0, 0, 255]);
+    }
+    expect(gl.getError()).toBe(gl.NO_ERROR);
   });
 
   it('transparency-lock preview keeps alpha exactly like the CPU commit', () => {
