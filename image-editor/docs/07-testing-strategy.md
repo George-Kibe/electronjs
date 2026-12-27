@@ -110,7 +110,7 @@ that client before quitting. Don't replace it with `firstWindow()` or with retri
 | Brush latency p95 (200 px, 6000×4000) | < 16 ms | 13.9 ms |
 | Pan/zoom frame time p95 (24 MP, 20 layers) | < 16.7 ms | 16.7 ms, no frame late |
 | Adjustment slider preview (24 MP) | ≥ 30 fps | 60 fps |
-| Gaussian blur r=50 (24 MP, GPU) | < 1 s | **1.06 s** |
+| Gaussian blur r=50 (24 MP) | < 1 s | 0.47 s |
 | AI background removal (12 MP) | < 4 s WebGPU / < 15 s WASM | 8.5 s WASM (no WebGPU on Linux) |
 | Cold start → welcome screen | < 2 s | 1.8 s |
 | Save `.iep` (24 MP, 10 layers) | < 3 s | **60 s** |
@@ -124,8 +124,8 @@ laptop with AMD graphics. Results are recorded in the release checklist.
 *As built (M5 slice 3):* `pnpm bench` measures all of these in the packaged app (`pnpm pack:dir` first), one
 after another, and fails if one is over its limit in `bench/budgets.ts`. `pnpm bench memory` runs one file of
 `bench/`. The numbers go to `bench-results/<system>.json`. With software drawing (SwiftShader), what needs a real
-GPU is recorded but does not count. So far it has only run on Linux, and not in CI. Two limits are not met yet,
-saving and the blur; the next parts of the slice are about them (docs/10).
+GPU is recorded but does not count. So far it has only run on Linux, and not in CI. One limit is not met yet,
+saving; the next part of the slice is about it (docs/10).
 
 The laptop: i7-1185G7 (4 cores), Intel Iris Xe, 32 GB, Ubuntu 26.04, a canvas of 1920×878 pixels, on battery.
 

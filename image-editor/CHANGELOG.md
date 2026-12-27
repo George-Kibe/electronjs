@@ -236,6 +236,9 @@ All notable changes to ImageEditor are documented here. The format follows
   panning or zooming used to take more than a second.
 - Image › Adjustments take about a sixth of the time on large images, and with a selection only the part it
   touches is worked on.
+- Gaussian Blur and Unsharp Mask with a radius of 16 pixels or more take half the time: a radius of 50 on
+  24 megapixels about half a second instead of one. They are now also right up to the edge of the canvas, where
+  a narrow frame around an image used to come out up to a fifth too bright or too dark.
 - The app gives memory back as soon as an image is opened or changed. With a 24-megapixel photo open it takes
   460 MB instead of 650.
 - Renamed the project from `image-resizer` to `image-editor`. Removed the legacy plain-JS resizer
