@@ -26,7 +26,7 @@ secrets, and Actions pinned by SHA. Only the differences are listed here.
 **As built (M5).** The workflow calls `image-editor-ci-system.yml` once each for `ubuntu-24.04`,
 `windows-latest` and `macos-latest`, with two jobs:
 
-- `check`: typecheck, lint, formatting, unit tests with the coverage gates, GPU conformance, all golden images, build.
+- `check`: typecheck, lint, formatting, unit tests and GPU conformance with the coverage gates, all golden images, build.
 - `e2e`: all E2E tests against the built and the packaged app. It waits for the checks of its own system only,
   because a macOS machine can take hours to get.
 

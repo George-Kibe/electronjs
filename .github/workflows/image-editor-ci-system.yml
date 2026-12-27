@@ -43,12 +43,12 @@ jobs:
           key: ai-models-all-${{ hashFiles('image-editor/app/src/shared/models.ts') }}
       - name: Fetch AI models for tests
         run: node test/fixtures/models/fetch.mjs
-      - name: Unit tests (engine core, codec host with real sharp, main process)
-        run: pnpm test:coverage
-      - name: Install Chromium for GPU conformance tests
+      - name: Install Chromium for the browser tests
         run: pnpm exec playwright install chromium
-      - name: GPU conformance and browser APIs (shaders vs CPU reference, OPFS scratch file; headless Chromium)
-        run: pnpm test:gpu
+      # One run, because the coverage limits count both: unit tests (engine core, codec host with real sharp, main
+      # process), then headless Chromium (shaders vs CPU reference, browser APIs, the editor).
+      - name: Unit tests, GPU conformance and coverage limits
+        run: pnpm test:coverage
       - name: Golden images (blend modes, adjustments, filters vs the baselines in test/golden)
         run: pnpm test:golden
       - name: Upload golden-image diffs

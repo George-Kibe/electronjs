@@ -157,6 +157,10 @@ annotations on every OS. It asserts only that frames were measured, since CI use
 
 engine `doc/` + `history/` + `tiles/` 90 % · CPU references 95 % · renderer overall 70 % · main 70 % · codec-host 80 %.
 
+*As built:* lines, in `vitest.config.ts`. `pnpm test:coverage` runs the unit and the browser tests and counts them
+together, since only the browser tests reach the editor and the GPU code. "Renderer" is `engine/`. The UI is covered by
+the E2E tests, which do not measure it. "CPU references" are `engine/ops/` and `engine/brush/`.
+
 ## 8. Release QA checklist (each OS)
 
 - [ ] Install/upgrade. File associations for `.iep`, `.psd`, `.png`, `.jpg` (as "Open with").

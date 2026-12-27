@@ -93,6 +93,11 @@ with these specifics:
   unit tests; regression-tested in `security.test.ts`.)
 - Permission handler grants only: `local-fonts` (text tool), `clipboard-read` (paste, after a user
   gesture), `clipboard-sanitized-write`. Everything else is denied (camera, mic, geolocation…).
+- The session has no spelling languages (`setSpellCheckerLanguages([])`). With one, Chromium fetches a dictionary
+  from Google at the first start on Windows and Linux, even with `spellcheck: false` on every window and with the
+  checker switched off, against NFR-SEC-02. `e2e/offline.spec.ts` reads Chromium's own network log after a session of
+  opening, painting, saving and exporting, and fails if anything was contacted. One exception: where the system is set to detect a proxy (the default on
+  Windows), Chromium asks the local network for a computer called `wpad`.
 - Navigation and window.open are denied. Help links open in the external browser after an `https:` check.
 - Fuses: `RunAsNode=false`, `EnableNodeOptionsEnvironmentVariable=false`, `EnableNodeCliInspectArguments=false`,
   `OnlyLoadAppFromAsar=true`, `EnableEmbeddedAsarIntegrityValidation=true`, `GrantFileProtocolExtraPrivileges=false`.
