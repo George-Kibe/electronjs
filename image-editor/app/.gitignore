@@ -3,6 +3,7 @@ out/
 dist/
 coverage/
 test-results/
+bench-results/
 playwright-report/
 .vitest-attachments/
 *.log

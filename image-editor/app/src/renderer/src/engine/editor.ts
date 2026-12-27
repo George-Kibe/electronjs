@@ -28,6 +28,7 @@ import {
   SetTextCommand,
   TreeCommand,
   cloneTree,
+  layerGrids,
   type Command,
 } from './doc/commands';
 import {
@@ -675,6 +676,8 @@ export class Editor {
   private gl: WebGL2RenderingContext;
   private compositor!: Compositor;
   private strokeBuffer!: StrokeBuffer;
+  /** The GPU and the stroke format, for the status bar. */
+  private gpu = '';
   private doc: Document | null = null;
   private history: History | null = null;
   private file: EditorState['file'] = { ref: null, isProject: false, readOnlyReason: null, savedTop: null };
@@ -896,12 +899,25 @@ export class Editor {
     console.info(`[engine] ${this.snapshot.gpu}`);
   }
 
+  /** The tiles of the documents in all tabs. */
+  private *openTiles(): Generator<Tile> {
+    if (this.doc)
+      for (const grid of layerGrids(this.doc.layers)) for (const [, tile] of grid.entries()) yield tile;
+    for (const { doc } of this.background.values())
+      for (const grid of layerGrids(doc.layers)) for (const [, tile] of grid.entries()) yield tile;
+  }
+
   private initGpu(): void {
     this.compositor = new Compositor(this.gl);
+    this.compositor.textures.openTiles = () => this.openTiles();
     this.compositor.surround = this.surround;
     this.strokeBuffer = new StrokeBuffer(this.gl, this.compositor.quad);
     // Composite buffers need the same capability the stroke self-test checked (blending into the format).
     this.compositor.targetFormat = this.strokeBuffer.format;
+    // Asked once: the answer waits for the GPU to finish everything it was given before.
+    const debug = this.gl.getExtension('WEBGL_debug_renderer_info');
+    const name = debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2';
+    this.gpu = `${name} · strokes ${this.strokeBuffer.format.toUpperCase()}`;
   }
 
   /**
@@ -1299,7 +1315,6 @@ export class Editor {
 
   private buildSnapshot(): EditorSnapshot {
     const doc = this.doc;
-    const debug = this.gl.getExtension('WEBGL_debug_renderer_info');
     return {
       doc: doc
         ? {
@@ -1429,9 +1444,7 @@ export class Editor {
         (this.history?.loading && this.historyLoadingShown
           ? { label: 'Reading history back', progress: null }
           : null),
-      gpu: this.gl.isContextLost()
-        ? 'Graphics context lost — restoring…'
-        : `${debug ? String(this.gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'WebGL2'} · strokes ${this.strokeBuffer.format.toUpperCase()}`,
+      gpu: this.gl.isContextLost() ? 'Graphics context lost — restoring…' : this.gpu,
     };
   }
 
@@ -2323,22 +2336,14 @@ export class Editor {
     }
     // The preview stays on the canvas until the job's pixels replace it.
     this.adjustPreview = this.adjustedDocument(doc, layerId, adjustment, mask);
-    const selection = doc.selection
-      ? [...doc.selection.entries()].map(([k, t]): [TileKey, Uint8Array] => [
-          k,
-          new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength),
-        ])
-      : null;
-    const job: OpsJob = {
-      op: 'adjust',
-      layer: fromGrid(layerId, doc.raster(layerId).tiles),
-      adjustment,
-      selection,
-    };
+    // Tiles outside the selection stay the very same: nothing to compute, to upload or to keep for undo.
+    const all = fromGrid(layerId, doc.raster(layerId).tiles);
+    const layer = { ...all, tiles: all.tiles.filter(([k]) => !doc.selection || doc.selection.tile(k)) };
+    const job: OpsJob = { op: 'adjust', layer, adjustment, selection: this.selectionTiles() };
     try {
       await this.runJobFor(label, job, (result) => {
         const before = this.doc!.raster(layerId).tiles.copy();
-        this.exec(replaceLayers(label, new Map(result.map((l) => [l.id, toGrid(l.tiles)]))));
+        this.exec(replaceLayers(label, new Map([[layerId, this.withResult(layerId, result)]])));
         this.rememberFade(layerId, label, before);
       });
     } finally {
@@ -2765,8 +2770,8 @@ export class Editor {
     };
   }
 
-  /** The layer's grid with a filter job's result applied (empty tiles = now transparent). */
-  private filtered(layerId: string, result: LayerTiles[]): TileGrid {
+  /** The layer's grid with the tiles a filter or an adjustment changed (empty ones = now transparent). */
+  private withResult(layerId: string, result: LayerTiles[]): TileGrid {
     const grid = new TileGrid();
     for (const [k, t] of this.doc!.raster(layerId).tiles.entries()) grid.set(k, t);
     for (const [k, bytes] of result[0]?.tiles ?? []) {
@@ -2783,7 +2788,7 @@ export class Editor {
     try {
       await this.runJobFor(label, this.filterJob(layerId, filter, null), (result) => {
         const before = this.doc!.raster(layerId).tiles.copy();
-        this.exec(replaceLayers(label, new Map([[layerId, this.filtered(layerId, result)]])));
+        this.exec(replaceLayers(label, new Map([[layerId, this.withResult(layerId, result)]])));
         this.rememberFade(layerId, label, before);
       });
     } finally {
@@ -2823,7 +2828,7 @@ export class Editor {
     try {
       const result = await run(this.filterJob(f.layerId, f.filter, keys), () => undefined);
       if (this.filtering === f && this.doc === doc && f.seq === seq && f.preview)
-        this.filterPreview = withLayerTiles(doc, f.layerId, this.filtered(f.layerId, result));
+        this.filterPreview = withLayerTiles(doc, f.layerId, this.withResult(f.layerId, result));
     } catch (err) {
       this.notice(err instanceof Error ? err.message : 'The preview failed.');
     } finally {
@@ -4379,11 +4384,11 @@ export class Editor {
         this.changed();
       });
       this.job = null;
-      // How long pixel jobs take (NFR-PERF-05 reads 'job:Gaussian Blur').
-      performance.measure(`job:${label}`, { start: started, end: performance.now() });
       if (this.doc !== doc || this.version !== version)
         return this.notice(`${label} was cancelled because the document changed.`);
       onResult(result);
+      // How long pixel jobs take, until the document has their result (`pnpm bench` reads it).
+      performance.measure(`job:${label}`, { start: started, end: performance.now() });
     } catch (err) {
       this.job = null;
       this.notice(err instanceof Error ? err.message : `${label} failed.`);
@@ -5313,6 +5318,7 @@ export class Editor {
           : null,
       },
     );
+    if (this.compositor.refining) this.requestRender();
     // Overlays (scrollbars, crop box) follow pans and zooms through the separate view store.
     const { zoom, panX, panY, rotation } = this.viewport;
     const v = this.view;

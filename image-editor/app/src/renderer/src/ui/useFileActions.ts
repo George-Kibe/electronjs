@@ -3,6 +3,7 @@ import { PRODUCT_NAME } from '@shared/constants';
 import { defaultOptions, ExportOptions, FORMAT_INFO } from '@shared/export-options';
 import type { FileRef } from '@shared/schemas';
 import type { Editor } from '../engine/editor';
+import { freeBuffers } from '../engine/tiles/free';
 import { api, errorMessage, events } from '../lib/api';
 import {
   encodeExport,
@@ -172,6 +173,7 @@ export function useFileActions(
           const { width, height, rgba, sourceProfile, exif } = await openImage(ref);
           const source = { name: ref.displayName, sourceProfile, exif };
           editor.loadImage(width, height, rgba, source, ref, replace);
+          freeBuffers(rgba); // the document has its tiles
           setNotice(null);
         }
         remember(ref);

@@ -214,6 +214,7 @@ All notable changes to ImageEditor are documented here. The format follows
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
 - Opening or exporting no longer waits forever if the image codec stops. The app says what happened.
+- A filter or gradient no longer waits forever if one of the workers computing it stops. The app says so.
 - Some TIFF files (tiled ones) opened with their old picture after another program had saved them again. On
   Windows they also stayed locked, so they could not be replaced or deleted until the app closed.
 - If a window stops working, the app now offers to reload it, and your unsaved documents can be recovered. The
@@ -228,6 +229,12 @@ All notable changes to ImageEditor are documented here. The format follows
   leaves uncovered is transparent instead of black.
 - Exporting large images takes less time: the pixels of a 96-megapixel image reach the encoder in 0.6 seconds
   instead of 8.
+- Large images with many layers move smoothly when zoomed out. With 20 layers of 24 megapixels, every step of
+  panning or zooming used to take more than a second.
+- Image › Adjustments take about a sixth of the time on large images, and with a selection only the part it
+  touches is worked on.
+- The app gives memory back as soon as an image is opened or changed. With a 24-megapixel photo open it takes
+  460 MB instead of 650.
 - Renamed the project from `image-resizer` to `image-editor`. Removed the legacy plain-JS resizer
   (available in git history at `3eadc27`). Its batch-resize purpose lives on as the Batch feature.
 

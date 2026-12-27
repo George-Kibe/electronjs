@@ -27,7 +27,8 @@ image-editor/app/src/
 ## Commands (inside `image-editor/app`)
 
 `pnpm dev` · `pnpm lint` · `pnpm typecheck` · `pnpm format:check` · `pnpm test` · `pnpm test:gpu` · `pnpm test:e2e` · `pnpm pack:dir` · `pnpm dist`
-`pnpm test:golden` compares the golden images in `test/golden/` (see docs/07). `pnpm bench` arrives later.
+`pnpm test:golden` compares the golden images in `test/golden/` (see docs/07). `pnpm bench [file]`
+measures the performance requirements in the packaged app (docs/07 §6; `pnpm pack:dir` first).
 
 - GPU tests (`*.gpu.test.ts`) run in headless Chromium via Vitest browser mode. The config uses
   `/opt/pw-browsers` Chromium when present, and CI runs `playwright install chromium`.
