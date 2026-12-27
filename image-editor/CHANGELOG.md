@@ -229,6 +229,7 @@ All notable changes to ImageEditor are documented here. The format follows
   tab in the same way. Every document now keeps its own file.
 - After the graphics card was reset, an export could contain an older state of the picture.
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
+- On Windows computers with an Arm processor, the installer left out the program itself.
 
 ### Changed
 - The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so
