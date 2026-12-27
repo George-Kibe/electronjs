@@ -37,8 +37,8 @@ export default defineConfig({
       },
       {
         resolve: { alias },
-        // Pre-bundled, so a cold cache does not reload the page mid-run (the scratch worker imports it).
-        optimizeDeps: { include: ['fflate'] },
+        // Pre-bundled, so a cold cache does not reload the page mid-run (only workers import them).
+        optimizeDeps: { include: ['fflate', 'ag-psd'] },
         test: {
           // Headless Chromium: WebGL2 conformance, and browser APIs such as OPFS (`*.browser.test.ts`).
           name: 'gpu',
