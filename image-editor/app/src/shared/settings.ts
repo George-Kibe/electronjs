@@ -24,6 +24,8 @@ export const GeneralSettings = z.looseObject({
   /** View › Grid (FR-NAV-04): a gridline every `gridSpacing` px, divided into `gridSubdivisions`. */
   gridSpacing: z.number().int().min(2).max(10_000).default(100),
   gridSubdivisions: z.number().int().min(1).max(100).default(4),
+  /** Image Size averages light instead of sRGB values when the image gets smaller (ADR-0015). */
+  linearResize: z.boolean().default(false),
 });
 
 export const PerformanceSettings = z.looseObject({

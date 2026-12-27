@@ -30,6 +30,7 @@ import { tileRange } from '@shared/iep-schema';
 import { affineGrid, homographyFromQuads, sourceOver, type Transform2D } from '../ops/affine';
 import { floatingPreview, liftedId, splitBySelection } from '../doc/float';
 import { contentBounds } from '../ops/canvas';
+import { runOpsJob } from '../ops/jobs';
 import { Compositor, type TransformPreview } from './compositor';
 import { StrokeBuffer } from './stroke-buffer';
 import { textureBytes, TextureCache } from './texture-cache';
@@ -734,6 +735,30 @@ describe('adjustment layers: GPU vs CPU (FR-ADJ-01, docs/07 §1)', () => {
 });
 
 describe('Image › Adjustments: destructive, previewed (FR-ADJ-01)', () => {
+  it('keeps the result of a running job when a setting changes meanwhile (FR-GEN-02)', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => (finish = r));
+    const onNotice = vi.fn();
+    const editor = new Editor(editorCanvas(), {
+      runOps: async (job) => {
+        await gate;
+        return runOpsJob(job);
+      },
+      onNotice,
+    });
+    editor.newDocument(64, 64);
+    editor.applyAdjustmentNow({ kind: 'invert' });
+    // The app does this after every settings change, also when a panel has been moved.
+    editor.setHistoryLimit(60);
+    editor.setMemoryBudget(1024 ** 3);
+    expect(editor.getSnapshot().history.maxSteps).toBe(60);
+    finish();
+    await vi.waitFor(() => expect(editor.getSnapshot().job).toBeNull());
+    expect(editor.getSnapshot().history.entries.map((e) => e.label)).toEqual(['Invert']);
+    expect(onNotice).not.toHaveBeenCalled();
+    editor.dispose();
+  });
+
   const previewOf = (editor: Editor) =>
     (editor as unknown as { adjustPreview: Document | null }).adjustPreview;
 
@@ -1339,7 +1364,6 @@ describe('editor canvas geometry (FR-TRF-01..03)', () => {
       runOps: async (job, onProgress) => {
         onProgress(0.5);
         await gate;
-        const { runOpsJob } = await import('../ops/jobs');
         return runOpsJob(job);
       },
     });
