@@ -4641,7 +4641,8 @@ export class Editor {
     }
     if (!isPaintTool(tool)) return;
     const layer = this.doc.activeLayer;
-    if (this.gl.isContextLost()) return; // no GPU: nothing to paint with
+    // No GPU, nothing to paint with. It comes back by itself (`waitForContext`).
+    if (this.gl.isContextLost()) return this.notice('The graphics are restarting. Paint again in a moment.');
     if (this.quickMask) return this.beginQuickMaskStroke(e, tool, layer.id);
     if (layer.type === 'group') return this.notice('Select a layer to paint on (groups have no pixels).');
     if (!layer.visible) return this.notice('This layer is hidden. Show it to paint on it.');
