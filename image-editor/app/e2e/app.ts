@@ -15,6 +15,8 @@ export const appRoot = resolve(import.meta.dirname, '..');
 export const target = process.env.E2E_TARGET === 'packaged' ? 'packaged' : 'dev';
 
 export function packagedExecutable(): string {
+  // An app that was installed from its installer (image-editor-release.yml).
+  if (process.env.E2E_EXECUTABLE) return process.env.E2E_EXECUTABLE;
   const dist = join(appRoot, 'dist');
   if (process.platform === 'win32') return join(dist, 'win-unpacked', 'ImageEditor.exe');
   if (process.platform === 'darwin') {
