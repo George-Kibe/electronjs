@@ -9,6 +9,7 @@ import {
   type Psd,
   type TextStyle as PsdTextStyle,
 } from 'ag-psd';
+import { srgbProfile } from '@shared/image/srgb-profile';
 import type { BlendMode, LayerStyles, TextModel, TextRun } from '../doc/document';
 import { flatten } from '../doc/flatten';
 import type { Adjustment } from '../ops/adjust';
@@ -346,6 +347,7 @@ export function writePsdFile(doc: DocSnapshot): PsdExport {
     imageData: { width: doc.width, height: doc.height, data: composite },
     children: doc.layers.map(layerOf).reverse(),
     imageResources: {
+      iccProfile: srgbProfile(),
       resolutionInfo: {
         horizontalResolution: doc.ppi,
         horizontalResolutionUnit: 'PPI',
