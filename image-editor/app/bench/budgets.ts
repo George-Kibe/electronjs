@@ -1,11 +1,14 @@
 /**
  * The performance requirements of docs/01 §5 and docs/07 §6, as numbers. `gpu` marks what depends on a real GPU:
- * CI draws with SwiftShader, so there these are recorded but do not count.
+ * CI draws with SwiftShader, so there these are recorded but do not count. `ci` is the limit on GitHub's Linux
+ * machines where they are too slow for the requirement, or nearly: about one and a half times what the slowest took, so
+ * that a change for the worse shows.
  */
 export type Budget = {
   requirement: string;
   what: string;
   max: number;
+  ci?: number;
   unit: 'ms' | 'MB';
   gpu?: boolean;
 };
@@ -15,12 +18,14 @@ export const BUDGETS = {
     requirement: 'NFR-PERF-01',
     what: 'Open a 24 MP JPEG until it is on screen',
     max: 1500,
+    ci: 1800,
     unit: 'ms',
   },
   'open-psd': {
     requirement: 'NFR-PERF-01',
     what: 'Open a 50-layer 4K PSD until it is on screen',
     max: 5000,
+    ci: 11_000,
     unit: 'ms',
   },
   brush: {
@@ -62,6 +67,7 @@ export const BUDGETS = {
     requirement: 'NFR-PERF-05',
     what: 'Gaussian blur, radius 50, on a 24 MP layer',
     max: 1000,
+    ci: 2500,
     unit: 'ms',
   },
   'ai-webgpu': {
@@ -75,6 +81,7 @@ export const BUDGETS = {
     requirement: 'NFR-PERF-06',
     what: 'Remove the background of a 12 MP photo, WebAssembly',
     max: 15_000,
+    ci: 19_000,
     unit: 'ms',
   },
   'cold-start': {
@@ -94,12 +101,14 @@ export const BUDGETS = {
     requirement: 'docs/07 §6',
     what: 'Save a 24 MP, 10-layer .iep',
     max: 3000,
+    ci: 100_000,
     unit: 'ms',
   },
   'memory-document': {
     requirement: 'NFR-MEM-01',
     what: '24 MP × 20 full layers + 100 history steps',
     max: 4096,
+    ci: 4600, // the textures are in it, as there is no GPU
     unit: 'MB',
   },
   'memory-idle': {

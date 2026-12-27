@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 type Props = {
   title: string;
@@ -10,6 +10,13 @@ type Props = {
   backdrop?: 'dim' | 'clear';
   align?: 'center' | 'end';
 };
+
+const focusables = (dialog: HTMLElement): HTMLElement[] =>
+  [
+    ...dialog.querySelectorAll<HTMLElement>(
+      'button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    ),
+  ].filter((el) => !el.hasAttribute('disabled'));
 
 /** Modal dialog (docs/03 §7): labelled, focus moves in and returns on close, Escape cancels, Tab stays inside. */
 export function Modal({
@@ -23,51 +30,42 @@ export function Modal({
 }: Props) {
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
-  // Hosts usually pass a new onCancel on every render; keep the latest without re-running the effect,
-  // which would move focus back to the first field while the user types.
-  const cancel = useRef(onCancel);
-  useEffect(() => {
-    cancel.current = onCancel;
-  }, [onCancel]);
-
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    const node = ref.current;
-    const focusables = () =>
-      [
-        ...(node?.querySelectorAll<HTMLElement>(
-          'button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        ) ?? []),
-      ].filter((el) => !el.hasAttribute('disabled'));
-    (node?.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0])?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        cancel.current();
-      } else if (e.key === 'Tab') {
-        const items = focusables();
-        if (items.length === 0) return;
-        const first = items[0]!;
-        const last = items.at(-1)!;
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-      e.stopPropagation(); // editor shortcuts stay off while a dialog is open
-    };
-    node?.addEventListener('keydown', onKey);
+    const node = ref.current!;
+    (node.querySelector<HTMLElement>('[data-autofocus]') ?? focusables(node)[0])?.focus();
+    // When the control in use goes away or is switched off, the dialog takes the focus. On the page behind it, the
+    // keys would reach the editor, and Escape would no longer cancel.
+    const keepFocus = new MutationObserver(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body || active.matches(':disabled')) node.focus();
+    });
+    keepFocus.observe(node, { subtree: true, childList: true, attributeFilter: ['disabled'] });
     return () => {
-      node?.removeEventListener('keydown', onKey);
+      keepFocus.disconnect();
       previous?.focus?.();
     };
   }, []);
 
+  // A React handler, not a listener on the element: that one would stop the event before React sees it, and the
+  // key handlers of everything inside the dialog would never run.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation(); // editor shortcuts stay off while a dialog is open
+    if (e.key === 'Escape') onCancel();
+    else if (e.key === 'Tab') {
+      const items = focusables(e.currentTarget);
+      const [from, to] = e.shiftKey ? [items[0], items.at(-1)] : [items.at(-1), items[0]];
+      const active = document.activeElement;
+      if (active !== from && active !== e.currentTarget) return;
+      e.preventDefault();
+      to?.focus();
+    }
+  };
+
   return (
     <div
+      // A press beside the dialog leaves the focus where it is.
+      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
       className={`fixed inset-0 z-50 flex ${align === 'end' ? 'items-start justify-end p-12' : 'items-center justify-center'} ${backdrop === 'dim' ? 'bg-black/50' : ''}`}
     >
       <div
@@ -75,6 +73,8 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1} // takes the focus on a press on plain text
+        onKeyDown={onKeyDown}
         className={`bg-ui-panel border-ui-border flex max-h-[90vh] ${width} flex-col rounded-lg border shadow-2xl`}
       >
         <h2 id={titleId} className="border-ui-border border-b px-4 py-3 text-sm font-semibold">
