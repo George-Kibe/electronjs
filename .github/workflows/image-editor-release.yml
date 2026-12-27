@@ -223,7 +223,8 @@ jobs:
         include:
           - { name: windows-x64, os: windows-latest, files: windows, installer: 'ImageEditor-Setup-*-x64.exe' }
           - { name: windows-arm64, os: windows-11-arm, files: windows, installer: 'ImageEditor-Setup-*-arm64.exe' }
-          - { name: macos-x64, os: macos-15-intel, files: macos, installer: 'ImageEditor-!(*-arm64).dmg' }
+          # GitHub's Intel Macs have no WebGL, which the app needs: an Apple one runs this build through Rosetta.
+          - { name: macos-x64, os: macos-latest, files: macos, installer: 'ImageEditor-!(*-arm64).dmg' }
           - { name: macos-arm64, os: macos-latest, files: macos, installer: 'ImageEditor-*-arm64.dmg' }
           - { name: linux-x64, os: ubuntu-24.04, files: linux, installer: '*_amd64.deb' }
           - { name: linux-arm64, os: ubuntu-24.04-arm, files: linux, installer: '*_arm64.deb' }
@@ -260,6 +261,7 @@ jobs:
               folder=$LOCALAPPDATA/Programs/ImageEditor
               app=$folder/ImageEditor.exe ;;
             macOS)
+              case "$installer" in *-arm64.dmg) ;; *) softwareupdate --install-rosetta --agree-to-license ;; esac
               hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" "$installer"
               folder=/Applications/ImageEditor.app
               ditto "$RUNNER_TEMP/image/ImageEditor.app" "$folder"

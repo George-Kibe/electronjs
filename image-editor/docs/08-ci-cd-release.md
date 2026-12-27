@@ -147,7 +147,8 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
     codec-host, the security baseline) runs on the native architecture.
 - **Installs:** then one job per system **and architecture** installs what was built, on a machine of that kind,
   and runs the same smoke test in the installed app: NSIS on Windows x64 and Arm, the dmg on Intel and Apple
-  silicon, the deb on Linux x64 and arm64. On macOS it also compares the links in the update zip with the
+  silicon, the deb on Linux x64 and arm64. The Intel dmg runs on an Apple machine through Rosetta, because GitHub's
+  Intel machines have no WebGL. On macOS it also compares the links in the update zip with the
   installed app's. This is the only test of the arm64 builds for Windows and Linux and of the one for Intel Macs, and
   it finds what an installer leaves out: electron-builder 26.15.3 packed the arm64 program files with a filter that
   the unpacker in its installer did not know, and the installed app had no `ImageEditor.exe`. AppImage, rpm and the
