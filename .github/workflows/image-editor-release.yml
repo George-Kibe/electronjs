@@ -229,7 +229,7 @@ jobs:
           - { name: linux-x64, os: ubuntu-24.04, files: linux, installer: '*_amd64.deb' }
           - { name: linux-arm64, os: ubuntu-24.04-arm, files: linux, installer: '*_arm64.deb' }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -261,7 +261,11 @@ jobs:
               folder=$LOCALAPPDATA/Programs/ImageEditor
               app=$folder/ImageEditor.exe ;;
             macOS)
-              case "$installer" in *-arm64.dmg) ;; *) softwareupdate --install-rosetta --agree-to-license ;; esac
+              if [[ $installer != *-arm64.dmg ]]; then
+                softwareupdate --install-rosetta --agree-to-license
+                # Translated, the first start takes about 90 s and later ones 20 s (measured on macos-latest).
+                echo "E2E_SLOWER=4" >> "$GITHUB_ENV"
+              fi
               hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" "$installer"
               folder=/Applications/ImageEditor.app
               ditto "$RUNNER_TEMP/image/ImageEditor.app" "$folder"
@@ -287,6 +291,13 @@ jobs:
         run: |
           start=(); if [ "$RUNNER_OS" = "Linux" ]; then start=(xvfb-run -a); fi
           "${start[@]}" pnpm exec playwright test e2e/editor.spec.ts e2e/import.spec.ts -g "phone photo|security baseline|TIFF"
+      - name: Upload the test results
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-install-${{ matrix.name }}
+          path: image-editor/app/test-results/
+          if-no-files-found: ignore
 
   publish:
     name: draft release
