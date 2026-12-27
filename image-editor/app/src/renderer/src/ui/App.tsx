@@ -15,7 +15,6 @@ import {
   isPaintTool,
   nextChannelName,
   type EditorSnapshot,
-  type EditorState,
   type Tool,
   type ToolOptions,
 } from '../engine/editor';
@@ -199,41 +198,48 @@ export function App() {
       () => undefined,
     );
   }, []);
-  // Bumping the key replaces the <canvas> (and its WebGL context) after an unrecoverable context loss;
-  // the new Editor adopts the old one's document and history.
+  // Bumping the key replaces the <canvas> (and its WebGL context) after an unrecoverable context loss.
   const [canvasKey, setCanvasKey] = useState(0);
-  const carryOver = useRef<EditorState | null>(null);
+  /**
+   * The editor whose canvas is being replaced. It keeps its documents until the next one has taken them, so
+   * meanwhile they can be saved, are saved for recovery, and are asked about when the window closes.
+   */
+  const leaving = useRef<Editor | null>(null);
 
   // Callback ref with cleanup (React 19): the engine owns the canvas for the component's lifetime.
   const attachCanvas = useCallback((canvas: HTMLCanvasElement | null) => {
     if (!canvas) return;
+    const old = leaving.current;
+    let instance: Editor;
     try {
-      const instance: Editor = new Editor(canvas, {
+      instance = new Editor(canvas, {
         onNotice: setEngineNotice,
         runOps,
         spillStore: scratchStore,
         renderText,
         renderShape,
         onUnrecoverableContextLoss: () => {
-          carryOver.current = instance.exportState();
+          leaving.current = instance;
           setCanvasKey((k) => k + 1);
         },
       });
-      if (carryOver.current) {
-        instance.adopt(carryOver.current);
-        carryOver.current = null;
-      }
-      setEditor(instance);
-      return () => {
-        instance.dispose();
-        setEditor(null);
-      };
     } catch (err) {
-      if (!carryOver.current) return setFatal(errorMessage(err));
-      // Documents are waiting for this canvas, and a moment ago it would have worked: never give them up.
+      if (!old) return setFatal(errorMessage(err));
+      // A moment ago it would have worked, so try again.
       const again = window.setTimeout(() => setCanvasKey((k) => k + 1), 1000);
       return () => window.clearTimeout(again);
     }
+    if (old) {
+      instance.adopt(old.exportState());
+      old.dispose();
+      leaving.current = null;
+    }
+    setEditor(instance);
+    return () => {
+      if (leaving.current === instance) return;
+      instance.dispose();
+      setEditor(null);
+    };
   }, []);
 
   const snap: EditorSnapshot | null = useSyncExternalStore(

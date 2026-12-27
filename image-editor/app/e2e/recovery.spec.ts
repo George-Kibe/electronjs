@@ -149,3 +149,43 @@ test(`[${target}] NFR-REL-02: while the graphics are gone the document can be sa
   await expect.poll(pixel).toEqual([255, 255, 255]);
   await close();
 });
+
+test(`[${target}] NFR-REL-02: the document is safe while its new canvas cannot be used either`, async () => {
+  const profile = newProfile();
+  const { app, win, close } = await launch([], profile, { E2E_AUTOSAVE_SECONDS: '1' });
+  await win.getByRole('button', { name: 'Create' }).click();
+  const footer = win.locator('footer');
+  await expect(footer).toContainText(/strokes RGBA/, { timeout: 15_000 });
+  await win.keyboard.press('ControlOrMeta+i');
+  const box = (await docCanvas(win).boundingBox())!;
+  const pixel = () => canvasPixel(win, box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(pixel).toEqual([0, 0, 0]);
+  await expect.poll(() => recoveryFiles(profile), { timeout: 15_000 }).toHaveLength(1);
+
+  // The canvas that is only tried out gets a context, but those in the window are refused one.
+  await win.evaluate(() => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    const gl = document.querySelector<HTMLCanvasElement>('canvas[role="img"]')!.getContext('webgl2')!;
+    let refused = 0;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string) {
+      if (type !== 'webgl2' || !this.isConnected) return real.call(this, type);
+      document.documentElement.dataset['refused'] = String(++refused);
+      return null;
+    } as typeof real;
+    addEventListener('webgl-works-again', () => (HTMLCanvasElement.prototype.getContext = real));
+    gl.getExtension('WEBGL_lose_context')!.loseContext();
+  });
+  await expect(win.locator('html')).toHaveAttribute('data-refused', '2', { timeout: 15_000 });
+  await expect(footer).toContainText('Graphics context lost');
+  expect(recoveryFiles(profile)).toHaveLength(1);
+  // Closing the window still asks.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+  await win.getByRole('dialog', { name: 'Save changes?' }).getByRole('button', { name: 'Cancel' }).click();
+
+  await win.evaluate(() => dispatchEvent(new Event('webgl-works-again')));
+  await expect(footer).toContainText(/strokes RGBA/, { timeout: 15_000 });
+  await expect.poll(pixel).toEqual([0, 0, 0]);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(pixel).toEqual([255, 255, 255]);
+  await close();
+});
