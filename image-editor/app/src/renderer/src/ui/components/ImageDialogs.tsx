@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { MAX_DOCUMENT_SIDE } from '@shared/constants';
 import type { Anchor } from '../../engine/doc/geometry';
-import { FILTER_LABELS, RESAMPLE_FILTERS, type ResampleFilter } from '../../engine/ops/resample';
+import { canUseLight, FILTER_LABELS, RESAMPLE_FILTERS, type ResampleFilter } from '../../engine/ops/resample';
 import type { TrimBasis } from '../../engine/ops/trim';
 import { Button } from './Button';
 import { Modal } from './Modal';
@@ -72,13 +72,18 @@ export function FormDialog(props: {
 /** Image › Image Size (FR-TRF-02): new pixel size, constrained proportions, resampling method. */
 export function ImageSizeDialog(props: {
   current: Size;
-  onApply: (size: Size, filter: ResampleFilter) => void;
+  /** Linear light as chosen last time. */
+  linear: boolean;
+  onApply: (size: Size, filter: ResampleFilter, linear: boolean) => void;
   onCancel: () => void;
 }) {
   const { current } = props;
   const [size, setSize] = useState<Size>(current);
   const [constrain, setConstrain] = useState(true);
   const [filter, setFilter] = useState<ResampleFilter>('bicubic');
+  const [linear, setLinear] = useState(props.linear);
+  const lightId = useId();
+  const smaller = canUseLight(current, size, filter);
   const ratio = current.width / current.height;
   const setWidth = (width: number) =>
     setSize({
@@ -95,7 +100,7 @@ export function ImageSizeDialog(props: {
     <FormDialog
       title="Image Size"
       valid={valid}
-      onApply={() => props.onApply(size, filter)}
+      onApply={() => props.onApply(size, filter, linear)}
       onCancel={props.onCancel}
     >
       <p className="text-ui-muted">
@@ -121,6 +126,21 @@ export function ImageSizeDialog(props: {
           ))}
         </select>
       </label>
+      <div>
+        <label className={`flex items-center gap-2 ${smaller ? '' : 'opacity-50'}`}>
+          <input
+            type="checkbox"
+            checked={linear}
+            disabled={!smaller}
+            aria-describedby={lightId}
+            onChange={(e) => setLinear(e.target.checked)}
+          />
+          Linear light
+        </label>
+        <p id={lightId} className="text-ui-muted ml-5">
+          For smaller sizes: fine bright detail stays as bright.
+        </p>
+      </div>
     </FormDialog>
   );
 }

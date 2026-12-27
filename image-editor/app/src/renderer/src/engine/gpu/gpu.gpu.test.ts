@@ -30,6 +30,7 @@ import { tileRange } from '@shared/iep-schema';
 import { affineGrid, homographyFromQuads, sourceOver, type Transform2D } from '../ops/affine';
 import { floatingPreview, liftedId, splitBySelection } from '../doc/float';
 import { contentBounds } from '../ops/canvas';
+import { runOpsJob } from '../ops/jobs';
 import { Compositor, type TransformPreview } from './compositor';
 import { StrokeBuffer } from './stroke-buffer';
 import { textureBytes, TextureCache } from './texture-cache';
@@ -180,15 +181,17 @@ function maxCompositeError(
   const compositor = new Compositor(gl);
   const stroke = new StrokeBuffer(gl, compositor.quad);
   compositor.targetFormat = format ?? stroke.format;
-  // Layer styles as the CPU reference computes them (FR-LAY-07).
-  compositor.render(
-    doc,
-    new Viewport(),
-    { cssWidth: w, cssHeight: h, width: w, height: h, dpr: 1 },
-    undefined,
-    undefined,
-    { effects: layerEffects },
-  );
+  // Twice: the second frame draws into the buffers that the first one read from.
+  for (let frame = 0; frame < 2; frame++)
+    compositor.render(
+      doc,
+      new Viewport(),
+      { cssWidth: w, cssHeight: h, width: w, height: h, dpr: 1 },
+      undefined,
+      undefined,
+      { effects: layerEffects }, // layer styles as the CPU reference computes them (FR-LAY-07)
+    );
+  expect(gl.getError()).toBe(gl.NO_ERROR); // WebGL leaves out a draw it finds fault with
   const pixels = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
   const err = { opaque: 0, translucent: 0 };
@@ -311,6 +314,40 @@ describe('blend modes and groups: GPU vs CPU (T-BLD-01, all 18 modes)', () => {
       ),
     ]);
     expectClose(doc);
+  });
+
+  it('a group after a blended layer shows its layers', () => {
+    const doc = new Document(size, size, [
+      createRasterLayer('bg', TileGrid.fromRgba(size, size, backdrop)),
+      createRasterLayer('m', TileGrid.fromRgba(size, size, source), { blendMode: 'multiply' }),
+      createGroupLayer('g', [createRasterLayer('n', TileGrid.fromRgba(size, size, source))], {
+        passThrough: false,
+      }),
+    ]);
+    expectClose(doc);
+  });
+
+  it('a stroke on an empty layer shows while it is painted', () => {
+    const doc = new Document(size, size, [createRasterLayer('empty', new TileGrid())]);
+    const gl = context(size, size);
+    const compositor = new Compositor(gl);
+    const buffer = new StrokeBuffer(gl, compositor.quad);
+    compositor.targetFormat = buffer.format;
+    const settings: BrushSettings = { ...DEFAULT_BRUSH, color: [200, 0, 0], opacity: 1, hardness: 1 };
+    buffer.hardness = 1;
+    const pixel = new Uint8Array(4);
+    for (const x of [30, 60, 90]) {
+      buffer.addDabs([{ x, y: 60, radius: 20, alpha: 1 }], size, size);
+      compositor.render(
+        doc,
+        new Viewport(),
+        { cssWidth: size, cssHeight: size, width: size, height: size, dpr: 1 },
+        { buffer, layerId: doc.layers[0]!.id, settings, preserveAlpha: false },
+      );
+      gl.readPixels(x, size - 1 - 60, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      expect([...pixel]).toEqual([200, 0, 0, 255]);
+    }
+    expect(gl.getError()).toBe(gl.NO_ERROR);
   });
 
   it('transparency-lock preview keeps alpha exactly like the CPU commit', () => {
@@ -698,6 +735,30 @@ describe('adjustment layers: GPU vs CPU (FR-ADJ-01, docs/07 §1)', () => {
 });
 
 describe('Image › Adjustments: destructive, previewed (FR-ADJ-01)', () => {
+  it('keeps the result of a running job when a setting changes meanwhile (FR-GEN-02)', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => (finish = r));
+    const onNotice = vi.fn();
+    const editor = new Editor(editorCanvas(), {
+      runOps: async (job) => {
+        await gate;
+        return runOpsJob(job);
+      },
+      onNotice,
+    });
+    editor.newDocument(64, 64);
+    editor.applyAdjustmentNow({ kind: 'invert' });
+    // The app does this after every settings change, also when a panel has been moved.
+    editor.setHistoryLimit(60);
+    editor.setMemoryBudget(1024 ** 3);
+    expect(editor.getSnapshot().history.maxSteps).toBe(60);
+    finish();
+    await vi.waitFor(() => expect(editor.getSnapshot().job).toBeNull());
+    expect(editor.getSnapshot().history.entries.map((e) => e.label)).toEqual(['Invert']);
+    expect(onNotice).not.toHaveBeenCalled();
+    editor.dispose();
+  });
+
   const previewOf = (editor: Editor) =>
     (editor as unknown as { adjustPreview: Document | null }).adjustPreview;
 
@@ -1159,16 +1220,30 @@ describe('WebGL context loss (NFR-REL-02)', () => {
     editor.dispose();
   });
 
-  it('keeps working after the context is restored', async () => {
+  it('says why it does not paint without a context, and paints when it is restored', async () => {
     const onUnrecoverableContextLoss = vi.fn();
+    const onNotice = vi.fn();
     const canvas = editorCanvas();
-    const editor = new Editor(canvas, { onUnrecoverableContextLoss, restoreTimeoutMs: 5000 });
+    canvas.setPointerCapture = () => undefined; // refuses pointers that are not real
+    const editor = new Editor(canvas, { onUnrecoverableContextLoss, onNotice, restoreTimeoutMs: 5000 });
     editor.newDocument(64, 64);
+    editor.setTool('brush');
+    const rect = canvas.getBoundingClientRect();
+    const paint = () => {
+      const at = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+      for (const type of ['pointerdown', 'pointerup'])
+        canvas.dispatchEvent(new PointerEvent(type, { ...at, pointerId: 1, pointerType: 'mouse' }));
+      return editor.getSnapshot().history.entries.map((e) => e.label);
+    };
     const ext = canvas.getContext('webgl2')!.getExtension('WEBGL_lose_context')!;
     ext.loseContext();
     await vi.waitFor(() => expect(editor.getSnapshot().gpu).toMatch(/lost/));
+    expect(paint()).toEqual([]);
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith('The graphics are restarting. Paint again in a moment.');
     ext.restoreContext();
     await vi.waitFor(() => expect(editor.getSnapshot().gpu).toMatch(/strokes RGBA/));
+    expect(paint()).toEqual(['Brush']);
+    expect(onNotice).toHaveBeenCalledOnce();
     expect(onUnrecoverableContextLoss).not.toHaveBeenCalled();
     editor.dispose();
   });
@@ -1303,7 +1378,6 @@ describe('editor canvas geometry (FR-TRF-01..03)', () => {
       runOps: async (job, onProgress) => {
         onProgress(0.5);
         await gate;
-        const { runOpsJob } = await import('../ops/jobs');
         return runOpsJob(job);
       },
     });

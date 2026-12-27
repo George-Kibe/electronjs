@@ -58,9 +58,16 @@ test(`[${target}] transforms: image size, canvas size, rotate, crop and straight
   const sizeDialog = win.getByRole('dialog', { name: 'Image Size' });
   await sizeDialog.getByRole('spinbutton').first().fill('150');
   await expect(sizeDialog.getByRole('spinbutton').nth(1)).toHaveValue('100');
+  const linearLight = sizeDialog.getByRole('checkbox', { name: 'Linear light' });
+  await linearLight.check();
   await sizeDialog.getByRole('button', { name: 'OK' }).click();
   at = await docToPage(win, 150, 100);
   await expect(history(win)).toContainText('Image Size');
+  // The choice is kept, and does not apply until the size is smaller.
+  await win.keyboard.press('ControlOrMeta+Alt+i');
+  await expect(linearLight).toBeChecked();
+  await expect(linearLight).toBeDisabled();
+  await sizeDialog.getByRole('button', { name: 'Cancel' }).click();
   await black(win, at(35, 25));
   await win.keyboard.press('ControlOrMeta+z');
   await docToPage(win, 300, 200);

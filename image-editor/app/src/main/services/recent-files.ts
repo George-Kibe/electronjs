@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { readFile, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
+import { oneByOne } from './one-by-one';
 
 /**
  * Recent files (FR-DOC-02 "Open recent", FR-GEN-08), kept by main in userData: `recent.json` plus 256 px PNG
@@ -49,7 +50,7 @@ export type RecentFilesDeps = {
 export class RecentFiles {
   private entries: Entry[];
   private readonly listeners = new Set<() => void>();
-  private queue: Promise<void> = Promise.resolve();
+  private readonly inOrder = oneByOne();
 
   constructor(private readonly deps: RecentFilesDeps) {
     mkdirSync(this.thumbDir, { recursive: true });
@@ -80,13 +81,12 @@ export class RecentFiles {
 
   /** Runs file changes one at a time, then saves and notifies. */
   private commit(change: () => Promise<void>): Promise<void> {
-    this.queue = this.queue.then(async () => {
+    return this.inOrder(async () => {
       await change();
       const data = new TextEncoder().encode(JSON.stringify({ version: 1, entries: this.entries }));
       await this.deps.writeAtomic(this.file, data);
       for (const l of this.listeners) l();
     });
-    return this.queue;
   }
 
   onChange(listener: () => void): () => void {
