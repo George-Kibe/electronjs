@@ -208,8 +208,11 @@ All notable changes to ImageEditor are documented here. The format follows
   Linux, Windows and macOS against the built and the packaged app.
 - The canvas recovers when the graphics driver resets (WebGL context loss) without losing the document or
   history.
+- Image Size has a Linear light option for smaller sizes: stars, lights and other fine bright detail stay as bright
+  as they were.
 
 ### Fixed
+- A filter, adjustment or resize that was still running no longer stops when you change a setting or move a panel.
 - Dialog fields no longer lose focus while you type.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.

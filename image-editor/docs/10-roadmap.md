@@ -605,7 +605,12 @@ the distribution accounts are the maintainer's.
         `libfuse2` now, and asks before it starts where the system allows it no sandbox
         (`main/unprotected-start.ts`). E2E green on 3 OSes (run 52115373587).
   - [ ] 3e — the benchmarks in CI every night, on Linux.
-- [ ] Slice 4 — linear-light resampling (optional, an ADR: it changes colour maths).
+- [ ] Slice 4 — linear-light resampling ([ADR-0015](adr/0015-linear-light-resizing.md), Proposed). As built: a
+      checkbox "Linear light" in the Image Size dialog, off at first and remembered. It works when the image
+      gets smaller, and keeps the brightness of fine bright detail: 1-px black and white squares give 188
+      instead of 128 at half the size. No slower. Export As and Batch average sRGB values as before (sharp in
+      codec-host ⚑: for the maintainer to decide). Also fixed: a filter still running was cancelled when any
+      setting changed, even the size of a panel.
 
 ## Future
 
