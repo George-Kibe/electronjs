@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { replaceFile } from './atomic-write';
 
 const dir = mkdtempSync(join(tmpdir(), 'ie-atomic-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -78,5 +79,38 @@ describe('T-IO-04: a save killed at any moment leaves the original or the new fi
     await new Promise<void>((done) => child.once('exit', () => done()));
     expect(contentIs(target)).toBe('new');
     expect(statSync(target).size).toBe(NEW_BYTES);
+  });
+});
+
+describe('replacing a file that another program has open (Windows, NFR-REL-01)', () => {
+  const refused = (code: string) => Object.assign(new Error(code), { code });
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('tries again after %s until the file is free', async (code) => {
+    const renameFile = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(refused(code))
+      .mockRejectedValueOnce(refused(code))
+      .mockResolvedValue(undefined);
+    await replaceFile('new', 'old', { platform: 'win32', renameFile });
+    expect(renameFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up with the original error when the file stays closed to it', async () => {
+    const renameFile = vi.fn<() => Promise<void>>().mockRejectedValue(refused('EPERM'));
+    const saved = replaceFile('new', 'old', { platform: 'win32', renameFile, busyForMs: 50 });
+    await expect(saved).rejects.toMatchObject({ code: 'EPERM' });
+    expect(renameFile.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('reports other errors, and any error on other systems, at once', async () => {
+    const full = vi.fn<() => Promise<void>>().mockRejectedValue(refused('ENOSPC'));
+    await expect(replaceFile('new', 'old', { platform: 'win32', renameFile: full })).rejects.toThrow(
+      'ENOSPC',
+    );
+    const denied = vi.fn<() => Promise<void>>().mockRejectedValue(refused('EACCES'));
+    await expect(replaceFile('new', 'old', { platform: 'linux', renameFile: denied })).rejects.toThrow(
+      'EACCES',
+    );
+    expect([full, denied].map((f) => f.mock.calls.length)).toEqual([1, 1]);
   });
 });

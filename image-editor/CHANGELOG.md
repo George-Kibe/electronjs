@@ -124,6 +124,8 @@ All notable changes to ImageEditor are documented here. The format follows
 - Gradient (Shift+G): drag across the image for a linear, radial, angle, reflected or diamond gradient from
   the foreground to the background colour (or to transparent, black to white, a spectrum), with a blend
   mode, opacity, reverse and dither. It stays inside the selection.
+- Your own gradients: Edit Gradient… in the Gradient tool's options adds, moves, recolours and removes colour
+  stops, each with its own opacity, and saves the result under a name for all documents.
 - Paint Bucket (G): click to fill the area of similar colour with the foreground colour. It has the Magic
   Wand's options (tolerance, contiguous, anti-alias, sample all layers) and stays inside the selection.
 - Long history on big images: steps beyond the memory budget (Preferences › Performance) are kept on disk
@@ -208,9 +210,20 @@ All notable changes to ImageEditor are documented here. The format follows
   Linux, Windows and macOS against the built and the packaged app.
 - The canvas recovers when the graphics driver resets (WebGL context loss) without losing the document or
   history.
+- Image Size has a Linear light option for smaller sizes: stars, lights and other fine bright detail stay as bright
+  as they were.
 
 ### Fixed
+- PSD files in another colour space, such as Adobe RGB or Display P3, open in the right colours. Exported PSD files say
+  that their colours are sRGB.
+- Dialogs: the arrow keys move the colour in the colour picker's square, and Enter after a preset's name in New
+  Document saves the preset instead of creating the document. After a click on plain text in a dialog, or when the
+  button in use goes away, Escape still closes the dialog, and shortcuts no longer reach the document behind it.
+- A filter, adjustment or resize that was still running no longer stops when you change a setting or move a panel.
+- On a transparent document a brush stroke did not show until you let go of the mouse button, and layers in a group
+  could be missing on screen after a layer with a blend mode or an adjustment.
 - Dialog fields no longer lose focus while you type.
+- In the dark theme, scrollbars and checkboxes are dark, too. They were white.
 - On displays with fractional scaling, the canvas could grow beyond the window and hide the document.
 - On Linux the Batch window sometimes did not appear.
 - 16-bit images with a colour profile opened, and came out of Batch, in the wrong colours.
@@ -229,12 +242,22 @@ All notable changes to ImageEditor are documented here. The format follows
   tab in the same way. Every document now keeps its own file.
 - After the graphics card was reset, an export could contain an older state of the picture.
 - An error in the app's background process left no trace in its log file, so problems were hard to find.
+- Painting right after the graphics card was reset did nothing, without a word. Now the app says that the graphics
+  are restarting.
+- On Windows, saving or exporting over a file could fail for lack of permission because another program, such as a
+  virus scanner, was just looking at it. The app now tries again for up to two seconds.
+- At its first start on Windows and Linux the app fetched a spelling dictionary from Google, which it never used. It
+  no longer does: without update checks, model downloads and crash reports it contacts nobody on the internet.
+- If the settings or the list of recent files could not be saved once, for example because the disk was full, later
+  changes were not saved either until the app was started again.
 
 ### Changed
 - The PNG, JPEG, WebP, AVIF, GIF and BMP images you open or paste are now decoded inside the app's sandbox, so
   a file made to attack the app can do much less harm. TIFF and CMYK JPEG files, colour profiles and Batch are
   still handled outside it. Images look the same as before, with one exception: what the first frame of a GIF
   leaves uncovered is transparent instead of black.
+- Updated Electron to 44.13.3 and sharp to 0.35.6, with three months of security fixes for the parts that open and
+  draw images.
 - Downloads are smaller: every installer without AI models is under 150 MB. Windows has one installer for each
   processor type, x64 and arm64, instead of a single one of 316 MB.
 - The AppImage asks before it starts on a system that does not let it isolate the part that opens your files, such

@@ -202,7 +202,7 @@ import {
 } from './tools/lasso';
 import { fromGrid, runOpsJob, toGrid, type LayerTiles, type OpsJob } from './ops/jobs';
 import type { WandOptions } from './ops/wand';
-import { presetStops, type GradientPreset, type GradientType } from './ops/gradient';
+import { presetStops, type GradientPreset, type GradientStop, type GradientType } from './ops/gradient';
 import {
   ADJUSTMENT_LABELS,
   defaultAdjustment,
@@ -295,6 +295,8 @@ export type ToolOptions = {
   gradient: {
     type: GradientType;
     preset: GradientPreset;
+    /** A gradient of the user's own, painted instead of the preset. Its stops are in order. */
+    custom: { name: string; stops: GradientStop[] } | null;
     opacity: number;
     mode: BlendMode;
     dither: boolean;
@@ -327,7 +329,15 @@ export const DEFAULT_TOOL_OPTIONS: ToolOptions = {
   lasso: DEFAULT_LASSO,
   wand: { tolerance: 32, contiguous: true, antiAlias: true, sampleAll: false, mode: 'replace' },
   bucket: { tolerance: 32, contiguous: true, antiAlias: true, sampleAll: false },
-  gradient: { type: 'linear', preset: 'fg-bg', opacity: 1, mode: 'normal', dither: true, reverse: false },
+  gradient: {
+    type: 'linear',
+    preset: 'fg-bg',
+    custom: null,
+    opacity: 1,
+    mode: 'normal',
+    dither: true,
+    reverse: false,
+  },
   clone: { ...brushDefaults(), aligned: true, sampleAll: false },
   text: DEFAULT_TEXT_STYLE,
   shape: DEFAULT_SHAPE_STYLE,
@@ -1314,8 +1324,9 @@ export class Editor {
     history.onError = (m) => this.notice(m);
   }
 
-  private onHistoryChange(): void {
-    this.version++;
+  /** `pixels`: false when only the list of steps changed. */
+  private onHistoryChange(pixels = true): void {
+    if (pixels) this.version++;
     // Undo or any other step while Fade is open: what it fades is gone, so it closes (FR-FLT-02).
     if (this.fading && !this.fadeTarget) this.endFade();
     // Crop, image/canvas size and rotation change the canvas size: show the whole new canvas.
@@ -3446,7 +3457,7 @@ export class Editor {
         fill: {
           gradient: {
             type: o.type,
-            stops: presetStops(o.preset, fg, bg),
+            stops: o.custom?.stops ?? presetStops(o.preset, fg, bg),
             start: d.start,
             end: d.end,
             reverse: o.reverse,
@@ -4286,8 +4297,8 @@ export class Editor {
     if (this.doc) this.exec(cropDocument(this.doc, rect, deletePixels));
   }
 
-  /** Image › Image Size: resamples every layer (in the ops worker). */
-  resizeImage(width: number, height: number, filter: ResampleFilter): Promise<void> {
+  /** Image › Image Size: resamples every layer (in the ops worker), in linear light if asked (ADR-0015). */
+  resizeImage(width: number, height: number, filter: ResampleFilter, linear = false): Promise<void> {
     const doc = this.doc;
     if (!doc || (width === doc.width && height === doc.height)) return Promise.resolve();
     const sx = width / doc.width;
@@ -4295,7 +4306,7 @@ export class Editor {
     const g = doc.meta.guides;
     return this.runJob(
       'Image Size',
-      { op: 'resample', layers: this.layerTiles(), src: this.size(), dst: { width, height }, filter },
+      { op: 'resample', layers: this.layerTiles(), src: this.size(), dst: { width, height }, filter, linear },
       (grids) =>
         replacePixels('Image Size', grids, {
           width,
@@ -4538,7 +4549,7 @@ export class Editor {
   /** Preferences › Memory budget for history and snapshots (bytes). */
   setMemoryBudget(bytes: number): void {
     this.historyBytes = Math.max(256 * 1024 ** 2, bytes);
-    this.history?.setLimits({ maxBytes: this.historyBytes });
+    this.limitHistory({ maxBytes: this.historyBytes });
     this.changed();
   }
 
@@ -4552,7 +4563,19 @@ export class Editor {
   /** Preferences › History steps (20…1000). */
   setHistoryLimit(steps: number): void {
     this.historySteps = Math.min(1000, Math.max(20, Math.round(steps)));
-    this.history?.setLimits({ maxSteps: this.historySteps });
+    this.limitHistory({ maxSteps: this.historySteps });
+  }
+
+  /**
+   * New limits can drop old steps, but no pixel changes, so a running job keeps its result. The app sets them after
+   * every settings change, also when a panel has been moved.
+   */
+  private limitHistory(limits: Parameters<History['setLimits']>[0]): void {
+    const history = this.history;
+    if (!history) return;
+    history.onChange = () => this.onHistoryChange(false);
+    history.setLimits(limits);
+    this.bindHistory(history);
   }
 
   /** History › New Snapshot: the current state, named "Snapshot n". */
@@ -4641,7 +4664,8 @@ export class Editor {
     }
     if (!isPaintTool(tool)) return;
     const layer = this.doc.activeLayer;
-    if (this.gl.isContextLost()) return; // no GPU: nothing to paint with
+    // No GPU, nothing to paint with. It comes back by itself (`waitForContext`).
+    if (this.gl.isContextLost()) return this.notice('The graphics are restarting. Paint again in a moment.');
     if (this.quickMask) return this.beginQuickMaskStroke(e, tool, layer.id);
     if (layer.type === 'group') return this.notice('Select a layer to paint on (groups have no pixels).');
     if (!layer.visible) return this.notice('This layer is hidden. Show it to paint on it.');

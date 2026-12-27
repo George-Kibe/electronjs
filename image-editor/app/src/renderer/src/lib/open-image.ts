@@ -3,21 +3,12 @@ import { sniffImage, SNIFF_BYTES } from '@shared/image/sniff';
 import type { FileRef } from '@shared/schemas';
 import type { DecodeRequest, DecodeResponse } from '../workers/decode.worker';
 import { api } from './api';
-import { codecPort, decodeInCodecHost } from './codec';
+import { decodeInCodecHost } from './codec';
+import { conversionPort } from './conversion-port';
 import type { DecodedImage } from './image-decode';
 
 /** Long enough for the largest image allowed on a slow machine; a crafted file cannot hang longer. */
 const TIMEOUT_MS = 120_000;
-
-/** A port to a codec-host colour conversion, or null if it cannot be had. */
-async function conversionPort(): Promise<MessagePort | null> {
-  try {
-    const { requestId } = await api.codec.convert();
-    return await codecPort(requestId);
-  } catch {
-    return null;
-  }
-}
 
 /** Decodes in a worker of its own (docs/06 §2). 'codec-host' means a format that is decoded there. */
 function decodeInWorker(bytes: Uint8Array): Promise<DecodedImage | 'codec-host'> {

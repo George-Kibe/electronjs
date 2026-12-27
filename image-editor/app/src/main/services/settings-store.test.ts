@@ -35,6 +35,21 @@ describe('SettingsStore (docs/05 §3)', () => {
     expect(store.get().general.interfaceScale).toBe(1);
   });
 
+  it('saves again after a write that failed, with the change that was not saved', async () => {
+    const path = tmp();
+    let full = true;
+    const store = new SettingsStore({
+      path,
+      writeAtomic: (p, data) => (full ? Promise.reject(new Error('disk full')) : writeAtomic(p, data)),
+    });
+    await expect(store.update({ privacy: { crashReports: true } })).rejects.toThrow('disk full');
+    expect(store.get().privacy.crashReports).toBe(true); // for this session
+    full = false;
+    await store.update({ general: { theme: 'light' } });
+    const saved = new SettingsStore({ path, writeAtomic }).get();
+    expect([saved.general.theme, saved.privacy.crashReports]).toEqual(['light', true]);
+  });
+
   it('sets a damaged file aside and starts with defaults', () => {
     const path = tmp();
     writeFileSync(path, '{ not json');

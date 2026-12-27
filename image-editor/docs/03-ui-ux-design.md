@@ -24,7 +24,8 @@
   `--color-brand: #0CA678` (teal), used only on focus, active tool and primary buttons.
 - Chrome greys (dark): `--ui-bg #1E1F22`, `--ui-panel #26282C`, `--ui-raised #2E3035`, `--ui-border #3A3D42`,
   text `#E3E5E8` / muted `#9BA1A8`. Light theme: inverse neutrals. The canvas surround defaults to `#3A3A3A`
-  in both themes (user-adjustable).
+  in both themes (user-adjustable). `color-scheme` follows the theme, so what Chromium draws itself does, too
+  (scrollbars, checkboxes, lists).
 - Typography: system UI font at 12–13 px in panels (dense), with tabular numbers in numeric fields.
 - Icons: a custom 20 px tool icon set drawn to be distinct from Adobe's (Lucide as the base where suitable).
   Each tool icon has a tooltip with its name, shortcut and a short animated hint (optional).
@@ -159,6 +160,17 @@
 - A three-step layout: **1. Inputs** (drop files/folders, list with thumbnails and counts) → **2. Actions**
   (an ordered, reorderable list of action cards with settings) → **3. Output** (folder, naming pattern,
   overwrite policy). Run → per-file progress list plus a summary. Save as preset.
+
+### 5.10 Gradient editor
+
+- "Edit Gradient…" in the Gradient tool's options opens it with the colours in use (FR-PNT-04).
+- The bar shows the gradient as it is painted, with one marker per colour stop. Click below the bar to add a stop
+  with the colour that the gradient has there. Drag a marker to move it.
+- Every marker is a slider for the keyboard: arrow keys move it by 1 %, with Shift by 10 %, Home and End to the ends,
+  Delete removes it. Two stops always stay.
+- Colour, position and opacity of the chosen stop also have fields, and "Add Stop" and "Remove Stop" do the rest.
+- Save needs a name. It keeps the gradient for all documents and chooses it for the tool. "Colours" lists the saved
+  gradients after the built-in ones, and "Delete Gradient" removes the one in use.
 
 ## 6. Keyboard shortcuts
 

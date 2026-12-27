@@ -1,10 +1,11 @@
 import { createTile, TILE_SIZE, tileKey, TileGrid } from '../tiles/tile';
+import { srgbToLinear } from './adjust';
 import { contentBounds, type TileRange } from './canvas';
 
 /**
  * Resampling for Image Size (FR-TRF-02) and arbitrary rotation (FR-TRF-03), CPU reference (docs/02 §5.6;
  * runs in the ops worker). Gamma-space sRGB with premultiplied alpha (docs/09 §4.2), so transparent pixels
- * never bleed their colour into neighbours.
+ * never bleed their colour into neighbours. Image Size can average the light instead of the values (ADR-0015).
  */
 
 export const RESAMPLE_FILTERS = ['bicubic', 'bilinear', 'nearest', 'lanczos'] as const;
@@ -93,8 +94,33 @@ export function axisWeights(
   return { first, count, weights, stride };
 }
 
-/** Reads one source row segment [x0, x1) as premultiplied floats (0..1). */
-function readRow(grid: TileGrid, y: number, x0: number, x1: number, out: Float32Array): void {
+/** What an 8-bit channel stands for (0..1): its sRGB value, or the light it gives (IEC 61966-2-1). */
+const VALUE = Float64Array.from({ length: 256 }, (_, i) => i / 255);
+const LIGHT = VALUE.map(srgbToLinear);
+
+/** The light halfway between two neighbouring sRGB values, where rounding goes from one to the next. */
+const STEPS = Float64Array.from({ length: 255 }, (_, i) => srgbToLinear((i + 0.5) / 255));
+/** A value at or below the right one for every 1/4096 of light, at most two steps away. */
+const NEAR = Uint8Array.from({ length: 4097 }, (_, i) => STEPS.findIndex((s) => s > i / 4096) & 255);
+
+/** The sRGB value (0..255) nearest to an amount of light: `round(255 · linearToSrgb(v))` without a power. */
+export function lightToByte(v: number): number {
+  if (!(v > 0)) return 0;
+  if (v >= 1) return 255;
+  let i = NEAR[(v * 4096) | 0]!;
+  while (i < 255 && v >= STEPS[i]!) i++;
+  return i;
+}
+
+/** Reads one source row segment [x0, x1) as premultiplied floats (0..1); `table` says what a value stands for. */
+function readRow(
+  grid: TileGrid,
+  y: number,
+  x0: number,
+  x1: number,
+  out: Float32Array,
+  table: Float64Array = VALUE,
+): void {
   out.fill(0);
   const ty = Math.floor(y / N);
   const ly = y - ty * N;
@@ -109,9 +135,9 @@ function readRow(grid: TileGrid, y: number, x0: number, x1: number, out: Float32
       const a = d[p + 3]! / 255;
       if (a === 0) continue;
       const o = (x - x0) * 4;
-      out[o] = (d[p]! / 255) * a;
-      out[o + 1] = (d[p + 1]! / 255) * a;
-      out[o + 2] = (d[p + 2]! / 255) * a;
+      out[o] = table[d[p]!]! * a;
+      out[o + 1] = table[d[p + 1]!]! * a;
+      out[o + 2] = table[d[p + 2]!]! * a;
       out[o + 3] = a;
     }
   }
@@ -127,15 +153,39 @@ function store(out: Uint8ClampedArray, p: number, r: number, g: number, b: numbe
   out[p + 3] = Math.round(alpha * 255);
 }
 
+/** The same for colours that are amounts of light. */
+function storeLight(out: Uint8ClampedArray, p: number, r: number, g: number, b: number, a: number): void {
+  if (a <= 1 / 510) return;
+  out[p] = lightToByte(r / a);
+  out[p + 1] = lightToByte(g / a);
+  out[p + 2] = lightToByte(b / a);
+  out[p + 3] = Math.round(Math.min(1, a) * 255);
+}
+
 function hasAlpha(d: Uint8ClampedArray): boolean {
   for (let i = 3; i < d.length; i += 4) if (d[i] !== 0) return true;
   return false;
 }
 
 /**
+ * Whether averaging light is right for a new size (ADR-0015): only when the image gets smaller. Enlarging has little to
+ * average, and the dark halos that Bicubic and Lanczos leave beside bright edges get stronger in linear light.
+ */
+export const canUseLight = (
+  src: { width: number; height: number },
+  dst: { width: number; height: number },
+  filter: ResampleFilter,
+): boolean =>
+  filter !== 'nearest' &&
+  dst.width <= src.width &&
+  dst.height <= src.height &&
+  (dst.width < src.width || dst.height < src.height);
+
+/**
  * Image Size: scales the pixel plane of a srcW×srcH canvas to dstW×dstH. Works band by band (one tile row of
  * output at a time), so memory stays proportional to the output width. Edges extend (no fringe at the
- * canvas edge); pixels outside the canvas are scaled with it.
+ * canvas edge); pixels outside the canvas are scaled with it. With `linear`, pixels are averaged by the light
+ * they give (`canUseLight` says when that is right); coverage, as in a mask, is alpha and averaged as it is.
  */
 export function resampleGrid(
   grid: TileGrid,
@@ -144,10 +194,14 @@ export function resampleGrid(
   filter: ResampleFilter,
   range: TileRange,
   onRow?: (done: number, total: number) => void,
+  linear = false,
 ): TileGrid {
   const out = new TileGrid();
   const tb = tileBounds(grid);
   if (!tb) return out;
+  const light = linear && canUseLight(src, dst, filter);
+  const table = light ? LIGHT : VALUE;
+  const put = light ? storeLight : store;
   const sx = dst.width / src.width;
   const sy = dst.height / src.height;
   // Source region: canvas ∪ tiles. Edge extension clamps to it.
@@ -172,7 +226,7 @@ export function resampleGrid(
   const hRow = (y: number): Float32Array => {
     let row = rowCache.get(y);
     if (row) return row;
-    readRow(grid, y, S.x0, S.x1, srcRow);
+    readRow(grid, y, S.x0, S.x1, srcRow, table);
     row = new Float32Array(dstW * 4);
     for (let i = 0; i < dstW; i++) {
       let r = 0;
@@ -229,7 +283,7 @@ export function resampleGrid(
         const tx = Math.floor(X / N);
         let t = tiles.get(tx);
         if (!t) tiles.set(tx, (t = new Uint8ClampedArray(N * N * 4)));
-        store(t, (ly * N + (X - tx * N)) * 4, r, g, b, a);
+        put(t, (ly * N + (X - tx * N)) * 4, r, g, b, a);
       }
     }
     for (const [tx, data] of tiles) if (hasAlpha(data)) out.set(tileKey(tx, ty), createTile(data));

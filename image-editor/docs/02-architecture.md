@@ -353,7 +353,8 @@ original by the selection's coverage.
   deleting what falls outside. Reveal All crops to the union of the canvas and every raster layer's
   content bounds, keeping all pixels.
 - Image size: Lanczos3 / bicubic / bilinear / nearest, as two-pass separable resampling in premultiplied
-  gamma space, widened when downscaling, edges extended at the canvas. M1 runs it on the CPU in the ops
+  gamma space (or, when the image gets smaller, optionally in linear light: ADR-0015), widened when
+  downscaling, edges extended at the canvas. M1 runs it on the CPU in the ops
   worker (`engine/ops/resample.ts`, band by band so memory follows the output width); a GPU path for
   sizes within the VRAM budget is a later optimisation. Arbitrary rotation inverse-maps each output pixel
   with Catmull-Rom bicubic in the same worker. 90° rotations and flips are exact tile copies.
@@ -428,7 +429,8 @@ saved no time (measured at 24 MP).
 ### 7.2 Save `.iep` and export
 
 - **Save `.iep`:** the file worker serialises the manifest plus sparse tiles (deflate) and a preview PNG into a
-  zip (fflate) → bytes to main → main writes `<name>.iep.tmp` → `fsync` → `rename` (atomic, NFR-REL-01).
+  zip (fflate) → bytes to main → main writes `<name>.iep.tmp` → `fsync` → `rename` (atomic, NFR-REL-01). On Windows the
+  rename is tried again for up to 2 s while another program has the file open.
 - **Export (PNG/JPEG/…):** the compositor renders the flattened image in tile bands → straight RGBA8 buffer
   → codec-host encodes (quality, metadata policy, sRGB ICC embed) → bytes → main writes atomically.
 - **PSD import/export:** main reads bytes → file worker (ag-psd) ↔ document model mapping ([09 §3](09-file-formats-color.md#3-psd-mapping)).

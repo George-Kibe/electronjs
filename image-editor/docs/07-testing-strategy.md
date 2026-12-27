@@ -124,8 +124,15 @@ laptop with AMD graphics. Results are recorded in the release checklist.
 *As built (M5 slice 3):* `pnpm bench` measures all of these in the packaged app (`pnpm pack:dir` first), one
 after another, and fails if one is over its limit in `bench/budgets.ts`. `pnpm bench memory` runs one file of
 `bench/`. The numbers go to `bench-results/<system>.json`. With software drawing (SwiftShader), what needs a real
-GPU is recorded but does not count. So far it has only run on Linux, and not in CI. One limit is not met yet,
-saving; the next part of the slice is about it (docs/10).
+GPU is recorded but does not count. One limit is not met yet, saving; the next part of the slice is about it (docs/10).
+So far it has only run on Linux.
+
+*In CI (M5 slice 3e):* `image-editor-nightly.yml` runs them every night ([08 §1](08-ci-cd-release.md)). GitHub's
+machines have four slow threads and no GPU. Where that takes them over a limit or close to it, `bench/budgets.ts` has
+one of its own for them (`ci`), about one and a half times what the slowest of five took, so that a change for the worse
+shows.
+The memory benchmark uses a small window there, because a frame of 20 layers takes more than a second to draw
+without a GPU.
 
 The laptop: i7-1185G7 (4 cores), Intel Iris Xe, 32 GB, Ubuntu 26.04, a canvas of 1920×878 pixels, on battery.
 

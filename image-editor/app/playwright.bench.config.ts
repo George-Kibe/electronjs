@@ -8,6 +8,7 @@ delete process.env['ELECTRON_RUN_AS_NODE'];
 export default defineConfig({
   testDir: 'bench',
   testMatch: '*.bench.ts',
+  globalSetup: './e2e/temp.ts',
   timeout: 180_000,
   expect: { timeout: 30_000 },
   workers: 1, // one at a time: nothing else may use the GPU or the processor

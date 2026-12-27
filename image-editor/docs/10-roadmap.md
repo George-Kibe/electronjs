@@ -326,8 +326,8 @@ start only after approval):
         uses the compositor's CPU reference, within the selection, keeping alpha when transparency is locked;
         one undo step, computed in bands on the ops worker pool (`ops/gradient.ts`): a 24 MP gradient takes
         about 0.6 s on the 4-core laptop. A golden sheet covers the five types
-        at three settings. Not yet: editing a gradient's stops and saving custom presets (FR-PNT-04's
-        "custom presets"), which needs a gradient editor. E2E green on 3 OSes (run 46065389156).
+        at three settings. Editing a gradient's stops and saving custom presets came with M5 (slice 6b). E2E
+        green on 3 OSes (run 46065389156).
 - [x] Slice 2 — Clone Stamp (S; FR-PNT-05), brush blend modes and "Lock transparent pixels" for every
       painting tool (FR-PNT-10)
   - [x] 2a Clone Stamp (FR-PNT-05). As built: S. Alt-click sets the source (a crosshair marks it, and during
@@ -604,8 +604,16 @@ the distribution accounts are the maintainer's.
         installer. `check-packaged.mjs` fails a build that reaches the limit. The AppImage also starts without
         `libfuse2` now, and asks before it starts where the system allows it no sandbox
         (`main/unprotected-start.ts`). E2E green on 3 OSes (run 52115373587).
-  - [ ] 3e — the benchmarks in CI every night, on Linux.
-- [ ] Slice 4 — linear-light resampling (optional, an ADR: it changes colour maths).
+  - [x] 3e — the benchmarks in CI every night, on Linux. As built: `image-editor-nightly.yml` runs `pnpm bench` in
+        the packaged app and fails if a number is over its limit. GitHub's machines have no GPU, so panning, zooming
+        and sliders are recorded there but do not count, and what is too slow on them has a limit of its own
+        (`ci` in `bench/budgets.ts`). E2E green on 3 OSes (run 52139661500).
+- [x] Slice 4 — linear-light resampling ([ADR-0015](adr/0015-linear-light-resizing.md), Proposed). As built: a
+      checkbox "Linear light" in the Image Size dialog, off at first and remembered. It works when the image
+      gets smaller, and keeps the brightness of fine bright detail: 1-px black and white squares give 188
+      instead of 128 at half the size. No slower. Export As and Batch average sRGB values as before (sharp in
+      codec-host ⚑: for the maintainer to decide). Also fixed: a filter still running was cancelled when any
+      setting changed, even the size of a panel. E2E green on 3 OSes (run 52143267470).
 
 ## Future
 
