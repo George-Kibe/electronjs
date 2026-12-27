@@ -1,9 +1,10 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import type { Session } from 'electron';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { resolveAppPath, serveAppRequest } from './app-protocol';
-import { ALLOWED_PERMISSIONS, CONTENT_SECURITY_POLICY, isAllowedUrl } from './policy';
+import { ALLOWED_PERMISSIONS, applySessionPolicy, CONTENT_SECURITY_POLICY, isAllowedUrl } from './policy';
 import { secureWebPreferences } from './web-preferences';
 
 const root = mkdtempSync(join(tmpdir(), 'ie-app-'));
@@ -77,5 +78,19 @@ describe('Electron baseline', () => {
     expect(isAllowedUrl('data:text/html,hi', 'app://editor')).toBe(false);
     expect(isAllowedUrl('http://localhost:5173/', 'http://localhost:5173')).toBe(true);
     expect(isAllowedUrl('http://localhost:5174/', 'http://localhost:5173')).toBe(false);
+  });
+});
+
+describe('session policy', () => {
+  it('leaves Chromium no language to download a spelling dictionary for (NFR-SEC-02)', () => {
+    const session = {
+      setSpellCheckerLanguages: vi.fn(),
+      setSpellCheckerEnabled: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
+    };
+    applySessionPolicy(session as unknown as Session);
+    expect(session.setSpellCheckerLanguages).toHaveBeenCalledWith([]);
+    expect(session.setSpellCheckerEnabled).toHaveBeenCalledWith(false);
   });
 });
