@@ -49,7 +49,7 @@ for human visual review. This is the **only** way baselines change.
 | `mac` | DMG + ZIP for x64 and arm64 (separate builds, because sharp prebuilds are per-arch; no universal build), hardened runtime, `libvips-cpp` dylibs signed, notarized, stapled |
 | `linux` | AppImage, deb, rpm for x64 and arm64 |
 | `offline-variant` | (M4+) Same installers with the AI model under `resources/models/`, marked `-offline` |
-| `publish` | Draft GitHub Release + update manifests + SBOM + checksums + license bundle |
+| `publish` | Draft GitHub Release + update manifests + SBOM + checksums + license lists (§2) |
 
 ## 2. electron-builder specifics
 
@@ -61,13 +61,14 @@ asar: true
 asarUnpack:
   - "**/node_modules/sharp/**"
   - "**/node_modules/@img/**"               # native libvips binaries must live outside asar
-files: ["out/**/*", "package.json", "!**/node_modules/@img/sharp-!(*-${arch})/**"]   # only its own architecture's
+files: ["out/**/*", "!out/licenses.txt", "package.json", "!**/node_modules/@img/sharp-!(*-${arch})/**"]   # only its own architecture's
 fileAssociations:
   - { ext: iep, name: ImageEditor Project, role: Editor, icon: build/iep-doc, mimeType: application/x-imageeditor-project }
   - { ext: [png, jpg, jpeg, webp, avif, gif, bmp, tif, tiff, psd], name: Image, role: Editor, rank: Alternate }
 mac:
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist   # no JIT entitlement needed beyond Electron's defaults
+  extraResources: [{ from: node_modules/electron/dist/LICENSES.chromium.html, to: LICENSES.chromium.html }]
   target: [{ target: dmg, arch: [x64, arm64] }, { target: zip, arch: [x64, arm64] }]
 win:
   target: [{ target: nsis, arch: [x64, arm64] }]
@@ -95,6 +96,21 @@ loaded. Only what main and codec-host load at run time belongs under `dependenci
 | macOS (dmg) | 136 | 133 | 187 |
 | Linux AppImage | 133 | 134 | 198 / 199 |
 | Linux deb | 113 | 108 | 149 / 144 |
+
+**Third-party licenses (as built in M5).** Most licenses ask that their text comes with the app, and the LGPL and
+the MPL that it says where the source code is. So every build lists what it packs (`scripts/licenses.ts`, a plug-in
+in every bundle of `electron.vite.config.ts`):
+
+- the packages with a module in a bundle, and the production dependencies with all of theirs (packed whole);
+- the libraries inside sharp's binaries, by the `versions.json` that comes with them;
+- Electron, the AI models, and what electron-builder adds (the AppImage runtime, NSIS, `elevate.exe`).
+
+The texts come from the packages, or from `app/licenses/` for what has none. The build stops when a text is missing,
+when sharp's binaries contain a library that is not described, or when a package has a license that is neither on
+AGENTS.md's list nor accepted by name. The list is `out/renderer/licenses.json`, which Help › Third-Party Licenses
+shows (on macOS it is in the app menu), and `out/licenses.txt`, which goes to the release page, one for each
+system. Chromium's own list (20 MB) is a file beside the program on Windows and Linux. electron-builder leaves it
+out of a Mac app, so `mac.extraResources` adds it. `check-packaged.mjs` compares each packaged app with its list.
 
 **Offline installers (docs/01 Q3, as built in M4 slice 6b).** `electron-builder.offline.yml` extends the
 regular config with `resources/models` (filled by `node test/fixtures/models/fetch.mjs && node
@@ -141,8 +157,8 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
   - Linux: AppImage, deb and rpm for x64 and arm64.
   - The install step writes a temporary `pnpm-workspace.yaml` with `supportedArchitectures`, so both
     architectures' sharp prebuilds are present. `scripts/check-packaged.mjs` then fails the job if any
-    packaged app lacks `@img/sharp-<platform>-<arch>` or carries another one, or if an installer is too large. A
-    packaged smoke test (a photo, a TIFF through
+    packaged app lacks `@img/sharp-<platform>-<arch>` or carries another one, if a package in it is not in its
+    list of licenses, or if an installer is too large. A packaged smoke test (a photo, a TIFF through
     codec-host, the security baseline) runs on the native architecture.
 - **Signing:** on tag builds only. Signing secrets are empty in every other run, so pull-request code never
   sees them, and a tag build without them fails.
@@ -153,7 +169,7 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
   - Linux packages are not code-signed; `SHA256SUMS` is published.
 - **Publish:** a separate job with `contents: write` downloads every build, writes `SHA256SUMS`, and creates
   (or adds to) a **draft** release for the tag. The draft holds the installers, update zips, blockmaps
-  (differential updates) and `latest*.yml`. A maintainer publishes it after the release QA checklist
+  (differential updates), `latest*.yml` and the license lists. A maintainer publishes it after the release QA checklist
   (docs/07 §8). Updaters ignore drafts (ADR-0010), so nothing is offered before that.
 - **Secrets and variables to configure:**
 
@@ -165,7 +181,7 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
   | `APPLE_API_KEY` (.p8 contents), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | secret | macOS notarization |
   | `CRASH_REPORT_DSN` | secret | Opt-in crash reports (ADR-0009), baked in as `MAIN_VITE_CRASH_REPORT_DSN` |
 
-- **Not yet:** release-please (tags are pushed by hand until it is set up), SBOM and license bundle,
+- **Not yet:** release-please (tags are pushed by hand until it is set up), SBOM,
   source-map upload to the crash-report project, staged rollout percentages (`stagingPercentage` is edited
   in the published `latest*.yml`), and the arm64 smoke tests (no native arm64 runner in the matrix yet).
 

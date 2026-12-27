@@ -110,6 +110,7 @@ export const MENU_COMMANDS = [
   'window.photography',
   'window.resetWorkspace',
   'help.checkForUpdates',
+  'help.licenses',
   'select.all',
   'select.deselect',
   'select.reselect',

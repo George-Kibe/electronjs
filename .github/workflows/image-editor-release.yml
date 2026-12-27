@@ -2,8 +2,9 @@ name: image-editor-release
 
 # Installers and update manifests for ImageEditor (docs/08 §1, ADR-0010).
 # - Tag `image-editor-v<version>` (matching app/package.json): signed builds on all 3 OSes, then a DRAFT GitHub
-#   release with every installer, the latest*.yml manifests, blockmaps and SHA256SUMS. A maintainer publishes it
-#   after the release QA checklist (docs/07 §8). Updaters ignore drafts, so nothing is offered before that.
+#   release with every installer, the latest*.yml manifests, blockmaps, license lists and SHA256SUMS. A
+#   maintainer publishes it after the release QA checklist (docs/07 §8). Updaters ignore drafts, so nothing is
+#   offered before that.
 # - Pull requests that touch this file or the packaging config: the same builds unsigned, as a dry run; nothing
 #   is published.
 on:
@@ -198,6 +199,9 @@ jobs:
           find dist -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.zip' -o -name '*.AppImage' \
             -o -name '*.deb' -o -name '*.rpm' -o -name '*.blockmap' -o -name 'latest*.yml' -o -name 'beta*.yml' \) \
             -exec cp {} release/ \;
+          # What the app contains from others, with the licenses: the list that the app shows, as text.
+          version=$(node -p "require('./package.json').version")
+          cp out/licenses.txt "release/ImageEditor-${version}-licenses-${{ matrix.name }}.txt"
           ls -l release
           # The update manifests, for the record (file names, sizes and SHA-512 that updaters check).
           cat release/*.yml

@@ -606,6 +606,11 @@ the distribution accounts are the maintainer's.
         (`main/unprotected-start.ts`). E2E green on 3 OSes (run 52115373587).
   - [ ] 3e — the benchmarks in CI every night, on Linux.
 - [ ] Slice 4 — linear-light resampling (optional, an ADR: it changes colour maths).
+- [ ] Slice 5 — what a release still lacks (docs/08 §3.1). In parts:
+  - [ ] 5a — the licenses of everything in the app. As built: every build makes the list from what it packs and stops
+        when a license text is missing or nobody has looked at a license (docs/08 §2). Help › Third-Party Licenses
+        shows it, and a release has it as a text file for each system.
+  - [ ] 5b — an SBOM for each release.
 
 ## Future
 

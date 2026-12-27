@@ -15,6 +15,7 @@ export const api: ImageEditorApi = {
     getLaunchFiles: () => unwrap(bridge.app.getLaunchFiles()),
     setDocumentEdited: (edited) => unwrap(bridge.app.setDocumentEdited(edited)),
     closeWindow: () => unwrap(bridge.app.closeWindow()),
+    showChromiumLicenses: () => unwrap(bridge.app.showChromiumLicenses()),
     takeHandover: () => unwrap(bridge.app.takeHandover()),
   },
   window: {

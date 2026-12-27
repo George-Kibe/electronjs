@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { PRODUCT_NAME } from '../src/shared/constants';
 import { launch, target } from './app';
 
 /**
@@ -105,6 +106,14 @@ test(`[${target}] accessibility: every window, options bar and dialog meets WCAG
     await menu(app, ['Select', 'Load Selection…']);
     await expect(win.getByRole('dialog', { name: 'Load Selection' })).toBeVisible();
     await expectAccessible(win, 'Load Selection dialog');
+    await win.keyboard.press('Escape');
+
+    // Third-Party Licenses, with a component open.
+    await menu(app, [process.platform === 'darwin' ? PRODUCT_NAME : 'Help', 'Third-Party Licenses…']);
+    const licenses = win.getByRole('dialog', { name: 'Third-Party Licenses' });
+    await licenses.getByText(/^react /).click();
+    await expect(licenses.getByLabel(/^License text/)).toBeVisible();
+    await expectAccessible(win, 'Third-Party Licenses dialog');
     await win.keyboard.press('Escape');
 
     // Preferences, every section.

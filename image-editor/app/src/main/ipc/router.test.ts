@@ -28,6 +28,7 @@ describe('registerIpc', () => {
       'app.getInfo',
       'app.getLaunchFiles',
       'app.setDocumentEdited',
+      'app.showChromiumLicenses',
       'app.takeHandover',
       'batch.addFiles',
       'batch.addFolder',

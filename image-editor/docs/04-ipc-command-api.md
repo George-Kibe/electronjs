@@ -71,6 +71,7 @@ interface Api {
 | `app.getInfo`, `app.getLaunchFiles` | App info; files from argv/file associations (handed out once) |
 | `app.setDocumentEdited(boolean)` | Unsaved-changes state for the close/quit guard and the macOS close-button dot |
 | `app.closeWindow()` | Close after the renderer resolved Save / Don't Save (main event `app.closeRequested` asks first) |
+| `app.showChromiumLicenses()` | Shows `LICENSES.chromium.html` in the system's file manager (Help › Third-Party Licenses, docs/08 §2). Always this one file: the renderer names no path. `NOT_FOUND` if it is not there |
 | `dialog.openImage()` | Images and `.iep` projects |
 | `dialog.saveAs({ suggestedName, kind })` | `kind` = `'project'` or an export format; adds the extension; returns a **writable** ref |
 | `file.readBytes(ref, head?)` | Bytes of a chosen file (≤ 2 GiB), parsed in a renderer worker (images, `.iep`, PSD). `head` (1 to 4096) reads only that many bytes from the start, to recognise the format |

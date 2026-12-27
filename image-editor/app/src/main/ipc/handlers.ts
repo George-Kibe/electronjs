@@ -47,6 +47,9 @@ export type HandlerDeps = {
   setDocumentEdited(edited: boolean, sender: WebContents): void;
   /** Close the window now: the renderer has already handled unsaved changes. */
   closeWindow(sender: WebContents): void;
+  /** The file with the licenses of Chromium and what is in it. */
+  chromiumLicenses: string;
+  showInFolder(path: string): void;
   /** Opens a window that will show `handover` (FR-DOC-03). */
   openDocumentWindow(
     handover: { project: Uint8Array; document: MovedDocument },
@@ -129,6 +132,12 @@ export function createHandlers(deps: HandlerDeps): Handlers {
     'app.setDocumentEdited': (edited, event) => deps.setDocumentEdited(edited, event.sender),
 
     'app.closeWindow': (_req, event) => deps.closeWindow(event.sender),
+
+    'app.showChromiumLicenses': async () => {
+      const found = await stat(deps.chromiumLicenses).catch(() => null);
+      if (!found) throw new HandlerError('NOT_FOUND', `The file is not there: ${deps.chromiumLicenses}`);
+      deps.showInFolder(deps.chromiumLicenses);
+    },
 
     'app.takeHandover': (_req, event) => deps.takeHandover(event.sender),
 

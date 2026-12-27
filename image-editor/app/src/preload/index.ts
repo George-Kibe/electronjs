@@ -24,6 +24,7 @@ const api: ImageEditorBridge = {
     getLaunchFiles: () => call('app.getLaunchFiles'),
     setDocumentEdited: (edited) => call('app.setDocumentEdited', edited),
     closeWindow: () => call('app.closeWindow'),
+    showChromiumLicenses: () => call('app.showChromiumLicenses'),
     takeHandover: () => call('app.takeHandover'),
   },
   window: {

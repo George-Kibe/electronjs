@@ -67,6 +67,8 @@ export const ipcContract = {
   'app.setDocumentEdited': { request: z.boolean(), response: z.void() },
   /** Closes the window after the renderer has dealt with unsaved changes. */
   'app.closeWindow': { request: z.void(), response: z.void() },
+  /** Shows the file with the licenses of Chromium and Node.js in the system's file manager (docs/08 §2). */
+  'app.showChromiumLicenses': { request: z.void(), response: z.void() },
   /** Images and `.iep` projects. */
   'dialog.openImage': { request: z.void(), response: FileRef.nullable() },
   /** Returns a writable ref for a new file; the extension is added if the user left it out. */
@@ -204,6 +206,7 @@ export interface ImageEditorApi {
     getLaunchFiles(): Promise<ResponseOf<'app.getLaunchFiles'>>;
     setDocumentEdited(edited: boolean): Promise<void>;
     closeWindow(): Promise<void>;
+    showChromiumLicenses(): Promise<void>;
     takeHandover(): Promise<ResponseOf<'app.takeHandover'>>;
   };
   window: {
