@@ -131,8 +131,9 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
 ### 3.1 Release workflow as built (`image-editor-release.yml`)
 
 - **Trigger:** a pushed tag `image-editor-v<version>`. It must match `app/package.json`, or the build stops.
-  Pull requests that change the workflow, `electron-builder.yml` or `scripts/check-packaged.mjs` run the
-  same builds **unsigned** as a dry run and publish nothing.
+  Pull requests that change the workflow, `electron-builder.yml`, `scripts/check-packaged.mjs` or a dependency
+  (`pnpm-lock.yaml`: the packaging tool, Electron, sharp) run the same builds **unsigned** as a dry run and
+  publish nothing.
 - **Builds:** one job per OS, building every architecture.
   - Windows: one NSIS installer for x64 and one for arm64 (both in one would be over 150 MB). `latest.yml` lists
     both, and electron-updater takes the one with its own architecture in the file name.
@@ -144,6 +145,13 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
     packaged app lacks `@img/sharp-<platform>-<arch>` or carries another one, or if an installer is too large. A
     packaged smoke test (a photo, a TIFF through
     codec-host, the security baseline) runs on the native architecture.
+- **Installs:** then one job per system **and architecture** installs what was built, on a machine of that kind,
+  and runs the same smoke test in the installed app: NSIS on Windows x64 and Arm, the dmg on Intel and Apple
+  silicon, the deb on Linux x64 and arm64. On macOS it also compares the links in the update zip with the
+  installed app's. This is the only test of the arm64 builds for Windows and Linux and of the one for Intel Macs, and
+  it finds what an installer leaves out: electron-builder 26.15.3 packed the arm64 program files with a filter that
+  the unpacker in its installer did not know, and the installed app had no `ImageEditor.exe`. AppImage, rpm and the
+  offline installers are built from the same files but are not installed.
 - **Signing:** on tag builds only. Signing secrets are empty in every other run, so pull-request code never
   sees them, and a tag build without them fails.
   - Windows uses Azure Artifact Signing (`azureSignOptions`). The publisher name also goes into
@@ -151,10 +159,10 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
   - macOS uses a Developer ID certificate, hardened runtime and notarization with an App Store Connect API
     key.
   - Linux packages are not code-signed; `SHA256SUMS` is published.
-- **Publish:** a separate job with `contents: write` downloads every build, writes `SHA256SUMS`, and creates
-  (or adds to) a **draft** release for the tag. The draft holds the installers, update zips, blockmaps
-  (differential updates) and `latest*.yml`. A maintainer publishes it after the release QA checklist
-  (docs/07 §8). Updaters ignore drafts (ADR-0010), so nothing is offered before that.
+- **Publish:** a separate job with `contents: write` waits for all of these, downloads every build, writes
+  `SHA256SUMS`, and creates (or adds to) a **draft** release for the tag. The draft holds the installers, update
+  zips, blockmaps (differential updates) and `latest*.yml`. A maintainer publishes it after the release QA
+  checklist (docs/07 §8). Updaters ignore drafts (ADR-0010), so nothing is offered before that.
 - **Secrets and variables to configure:**
 
   | Name | Kind | Used for |
@@ -166,8 +174,8 @@ feed with `E2E_FAKE_UPDATE` (`none` by default in `e2e/app.ts`, so tests never c
   | `CRASH_REPORT_DSN` | secret | Opt-in crash reports (ADR-0009), baked in as `MAIN_VITE_CRASH_REPORT_DSN` |
 
 - **Not yet:** release-please (tags are pushed by hand until it is set up), SBOM and license bundle,
-  source-map upload to the crash-report project, staged rollout percentages (`stagingPercentage` is edited
-  in the published `latest*.yml`), and the arm64 smoke tests (no native arm64 runner in the matrix yet).
+  source-map upload to the crash-report project, and staged rollout percentages (`stagingPercentage` is edited
+  in the published `latest*.yml`).
 
 ## 4. Distribution (later)
 
