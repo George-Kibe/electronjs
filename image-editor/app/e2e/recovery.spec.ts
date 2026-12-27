@@ -112,3 +112,40 @@ test(`[${target}] recovery: a window whose page crashed offers to reload, and th
     .toBe(0);
   await close().catch(() => undefined);
 });
+
+test(`[${target}] NFR-REL-02: while the graphics are gone the document can be saved, and then it comes back`, async () => {
+  const { app, win, close } = await launch();
+  await win.getByRole('button', { name: 'Create' }).click();
+  const footer = win.locator('footer');
+  await expect(footer).toContainText(/strokes RGBA/, { timeout: 15_000 });
+  await win.keyboard.press('ControlOrMeta+i');
+  const box = (await docCanvas(win).boundingBox())!;
+  const pixel = () => canvasPixel(win, box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(pixel).toEqual([0, 0, 0]);
+
+  // As after a crash for lack of GPU memory: the context is gone, and every new one is refused.
+  await win.evaluate(() => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    const gl = document.querySelector<HTMLCanvasElement>('canvas[role="img"]')!.getContext('webgl2')!;
+    let refused = 0;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string) {
+      if (type !== 'webgl2') return real.call(this, type);
+      document.documentElement.dataset['refused'] = String(++refused);
+      return null;
+    } as typeof real;
+    addEventListener('webgl-works-again', () => (HTMLCanvasElement.prototype.getContext = real));
+    gl.getExtension('WEBGL_lose_context')!.loseContext();
+  });
+  await expect(win.locator('html')).toHaveAttribute('data-refused', '2', { timeout: 15_000 });
+  await expect(footer).toContainText('Graphics context lost');
+  await stubSaveDialog(app, join(newProfile(), 'Rescued.iep')); // any empty folder
+  await win.keyboard.press('ControlOrMeta+s');
+  await expect(win.getByLabel('Document', { exact: true })).toHaveText('Rescued.iep');
+
+  await win.evaluate(() => dispatchEvent(new Event('webgl-works-again')));
+  await expect(footer).toContainText(/strokes RGBA/, { timeout: 15_000 });
+  await expect.poll(pixel).toEqual([0, 0, 0]);
+  await win.keyboard.press('ControlOrMeta+z'); // with its history
+  await expect.poll(pixel).toEqual([255, 255, 255]);
+  await close();
+});

@@ -229,7 +229,10 @@ export function App() {
         setEditor(null);
       };
     } catch (err) {
-      setFatal(errorMessage(err));
+      if (!carryOver.current) return setFatal(errorMessage(err));
+      // Documents are waiting for this canvas, and a moment ago it would have worked: never give them up.
+      const again = window.setTimeout(() => setCanvasKey((k) => k + 1), 1000);
+      return () => window.clearTimeout(again);
     }
   }, []);
 

@@ -79,6 +79,9 @@ with these specifics:
 - `--enable-unsafe-swiftshader` is set so machines without a usable GPU get software WebGL instead of a
   broken canvas (NFR-COMP-01). Chromium calls it "unsafe" because SwiftShader JIT-compiles shaders from
   untrusted websites. Our renderer only loads our own bundled code from `app://`, never remote content.
+- `app.disableDomainBlockingFor3DAPIs()` is called for the same reason. When the GPU runs out of memory, Chromium
+  refuses WebGL to the page until it is reloaded, against websites that crash the GPU on purpose. Here a reload
+  would lose the open documents (NFR-REL-02).
 - **IPC sender check compares scheme, host and port explicitly.** Node's `URL` reports origin `"null"` for
   both `app://` and `file://`, so an origin comparison would accept any local file page. (Found by the M0
   unit tests; regression-tested in `security.test.ts`.)

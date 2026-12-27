@@ -38,6 +38,10 @@ const rendererRoot = join(import.meta.dirname, '../renderer');
 // own bundled code from app:// and never loads remote content (docs/06 §4).
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
+// NFR-REL-02: when the GPU runs out of memory, Chromium refuses WebGL to the page until it is reloaded. That is
+// meant for web pages that crash the GPU on purpose. Here a reload would lose the open documents.
+app.disableDomainBlockingFor3DAPIs();
+
 // Settings load before `ready`: "GPU off" must be applied now (FR-GEN-04). userData honours --user-data-dir.
 const settings = new SettingsStore({
   path: join(app.getPath('userData'), 'settings.json'),
