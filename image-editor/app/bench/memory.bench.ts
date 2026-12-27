@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { appRoot, docCanvas, launch } from '../e2e/app';
 import { memoryOf } from './processes';
-import { expectHistory, maximize, open, photo, record, workFolder } from './support';
+import { drawnInSoftware, expectHistory, maximize, open, photo, record, workFolder } from './support';
 
 const dir = workFolder();
 // The profile holds the history's scratch file. The temp folder may itself be memory, so it goes next to the app.
@@ -16,6 +16,17 @@ test('memory: 24 MP, 20 full layers, 100 history steps (NFR-MEM-01)', async () =
   const { app, win, close } = await launch([], profile);
   await maximize(app, win);
   await open(app, win, picture);
+  // A frame of 20 layers would take more than a second. In a small window, and with fewer frames for each stroke, it is
+  // quick enough, and the document and its history are the same.
+  const software = await drawnInSoftware(win);
+  if (software) {
+    test.slow();
+    await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows()[0]!;
+      w.unmaximize();
+      w.setSize(...(w.getMinimumSize() as [number, number]));
+    });
+  }
   let steps = 1;
   const press = async (key: string) => {
     await win.keyboard.press(key);
@@ -36,7 +47,7 @@ test('memory: 24 MP, 20 full layers, 100 history steps (NFR-MEM-01)', async () =
     const y = box.y + box.height * (0.2 + 0.6 * ((i * 0.37) % 1));
     await win.mouse.move(box.x + box.width * 0.3, y);
     await win.mouse.down();
-    await win.mouse.move(box.x + box.width * 0.7, y + 40, { steps: 12 });
+    await win.mouse.move(box.x + box.width * 0.7, y + 40, { steps: software ? 2 : 12 });
     await win.mouse.up();
     await expectHistory(win, ++steps);
   }
