@@ -150,6 +150,7 @@ function rasterSpan(
   const mt = mask?.tile(key);
   if (mask && !mt && mask.background === 0) return;
   const mode = blendModeIndex(blendMode);
+  if (mode === 0 && !mask && !clip) return normalSpan(t, k, acc, first, count);
   const [tx, ty] = parseTileKey(key);
   const ox = tx * TILE_SIZE;
   const oy = ty * TILE_SIZE;
@@ -175,6 +176,25 @@ function rasterSpan(
       ox + (q % TILE_SIZE),
       oy + Math.floor(q / TILE_SIZE),
     );
+  }
+}
+
+/** `rasterSpan` for most layers: Normal, without a mask, not clipped. What `blendInto` does, but without a call a pixel. */
+function normalSpan(
+  t: Uint8Array | Uint8ClampedArray,
+  k: number,
+  acc: Float32Array,
+  first: number,
+  count: number,
+): void {
+  for (let i = 0, s = first * 4; i < count * 4; i += 4, s += 4) {
+    const a = (t[s + 3]! / 255) * k;
+    if (a === 0) continue;
+    const keep = 1 - a;
+    acc[i] = (t[s]! / 255) * a + acc[i]! * keep;
+    acc[i + 1] = (t[s + 1]! / 255) * a + acc[i + 1]! * keep;
+    acc[i + 2] = (t[s + 2]! / 255) * a + acc[i + 2]! * keep;
+    acc[i + 3] = a + acc[i + 3]! * keep;
   }
 }
 
