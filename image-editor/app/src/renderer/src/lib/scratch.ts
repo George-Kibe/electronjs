@@ -1,4 +1,5 @@
 import type { SpillStore } from '../engine/history/spill';
+import { TILE_BYTES } from '../engine/tiles/tile';
 import type { ScratchRequest, ScratchResponse } from '../workers/scratch.worker';
 
 type Ok = Extract<ScratchResponse, { ok: true }>;
@@ -16,6 +17,9 @@ export class OpfsSpillStore implements SpillStore {
   private readonly pending = new Map<number, { resolve: (r: Ok) => void; reject: (e: Error) => void }>();
   private nextId = 1;
   private nextRecord = 1;
+  /** Records in the file. Each has a slot of a whole tile there, however small it is when packed. */
+  private records = 0;
+  private limitBytes = Infinity;
   bytesOnDisk = 0;
 
   /** Starts the worker, which also removes scratch files left by earlier sessions. */
@@ -23,10 +27,26 @@ export class OpfsSpillStore implements SpillStore {
     return this.call({ op: 'open' }).then(() => undefined);
   }
 
+  /**
+   * The most the file may take (Preferences › Performance, FR-GEN-04). A tile beyond it is refused like one for a
+   * full disk: history says so once and drops its oldest steps instead. What is there already stays.
+   */
+  setLimit(bytes: number): void {
+    this.limitBytes = bytes;
+  }
+
   async put(data: Uint8ClampedArray): Promise<number> {
+    if ((this.records + 1) * TILE_BYTES > this.limitBytes)
+      throw new Error('The scratch file is at its limit');
+    this.records++;
     const record = this.nextRecord++;
     const copy = new Uint8Array(data); // the tile itself stays as it is
-    await this.call({ op: 'put', record, data: copy }, [copy.buffer]);
+    try {
+      await this.call({ op: 'put', record, data: copy }, [copy.buffer]);
+    } catch (err) {
+      this.records--;
+      throw err;
+    }
     return record;
   }
 
@@ -40,6 +60,7 @@ export class OpfsSpillStore implements SpillStore {
   }
 
   free(record: number): void {
+    this.records--;
     this.call({ op: 'free', record }).catch(() => undefined);
   }
 

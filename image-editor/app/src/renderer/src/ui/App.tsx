@@ -20,6 +20,7 @@ import {
 } from '../engine/editor';
 import { api, errorMessage, events } from '../lib/api';
 import { readProject } from '../lib/files';
+import { MAC } from '../lib/platform';
 import { runOps, warmUpOps } from '../lib/ops';
 import { OpfsSpillStore } from '../lib/scratch';
 import { renderText } from '../lib/text-render';
@@ -49,6 +50,7 @@ import { ExportDialog } from './components/ExportDialog';
 import { HistoryPanel } from './components/HistoryPanel';
 import { LayersPanel } from './components/LayersPanel';
 import { NewDocumentDialog } from './components/NewDocumentDialog';
+import { NoGraphics } from './components/NoGraphics';
 import { OptionsBar } from './components/OptionsBar';
 import { PanelDock } from './components/PanelDock';
 import { FloatingPanels } from './components/FloatingPanels';
@@ -264,6 +266,8 @@ export function App() {
   }, [engineNotice]);
 
   const prefs = useSettings(editor, totalMemoryBytes);
+  const { scratchLimitGB } = prefs.settings.performance;
+  useEffect(() => scratchStore.setLimit(scratchLimitGB * 1024 ** 3), [scratchLimitGB]);
   // The grid's spacing comes from the preferences; snapping uses it too.
   const { gridSpacing, gridSubdivisions } = prefs.settings.general;
   useEffect(() => editor?.setGrid(gridSpacing, gridSubdivisions), [editor, gridSpacing, gridSubdivisions]);
@@ -518,12 +522,11 @@ export function App() {
 
   if (fatal) {
     return (
-      <main role="alert" className="flex h-full items-center justify-center p-8 text-center">
-        <div>
-          <h1 className="mb-2 text-base font-semibold">Hardware acceleration is unavailable</h1>
-          <p className="text-ui-muted">{fatal}</p>
-        </div>
-      </main>
+      <NoGraphics
+        reason={fatal}
+        turnedOff={prefs.settings.performance.gpu === 'off' && !MAC}
+        onTurnOn={() => prefs.update({ performance: { gpu: 'auto' } })}
+      />
     );
   }
 
@@ -767,6 +770,11 @@ export function App() {
                 recovery={recovery.items}
                 onRecover={(item) => void recovery.recover(item).catch(files.reportError)}
                 onDiscardRecovery={(id) => void recovery.discard(id)}
+                slowGraphics={
+                  snap?.softwareRendering === true &&
+                  prefs.loaded &&
+                  prefs.settings.performance.gpu === 'auto'
+                }
               />
             )}
           </div>

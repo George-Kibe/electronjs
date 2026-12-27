@@ -614,6 +614,20 @@ the distribution accounts are the maintainer's.
       instead of 128 at half the size. No slower. Export As and Batch average sRGB values as before (sharp in
       codec-host ⚑: for the maintainer to decide). Also fixed: a filter still running was cancelled when any
       setting changed, even the size of a panel. E2E green on 3 OSes (run 52143267470).
+- [x] Slice 6 — what the "Must" requirements still lack, found by comparing each of them with the app. In parts:
+  - [x] 6a — a note when the app has to draw without a graphics card (NFR-COMP-01), and a limit for the history on
+        disk (FR-GEN-04). As built: `engine/gpu/software.ts` recognizes the software renderers. The Welcome screen
+        says that large images will be slow, unless the user turned acceleration off, and the status bar goes on
+        saying it. Preferences › Performance › History on disk (5 to 100 GB, 20 by default) caps each window's
+        scratch file; beyond it the oldest steps are dropped, as on a full disk.
+        Open: a document whose history has met the limit does not go back to the disk when the limit is raised
+        (the setting says so); that needs a change in `engine/history`, which a human approves first.
+        E2E green on 3 OSes (run 52170950767).
+  - [x] 6b — custom gradient presets, with an editor for the colour stops (FR-PNT-04). As built: docs/03 §5.10. E2E
+        green on 3 OSes (run 52164562774).
+  - [x] 6c — colour profiles in PSD files: converted on import, sRGB on export (docs/09 §3). As built: the file
+        worker sends each layer's pixels to codec-host with the profile, as for images, and exported files carry an
+        sRGB profile. E2E green on 3 OSes (run 52162984269).
 
 ## Future
 

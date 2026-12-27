@@ -210,6 +210,11 @@ All notable changes to ImageEditor are documented here. The format follows
   Linux, Windows and macOS against the built and the packaged app.
 - The canvas recovers when the graphics driver resets (WebGL context loss) without losing the document or
   history.
+- Preferences › Performance › History on disk limits how much space older history steps may take (20 GB unless
+  you change it).
+- If the app cannot use the graphics card, it says that large images will be slow.
+- Graphics acceleration can no longer be turned off on a Mac, where the app could not start without it. On other
+  computers that draw nothing without it, the app now offers to turn it on again.
 - Image Size has a Linear light option for smaller sizes: stars, lights and other fine bright detail stay as bright
   as they were.
 

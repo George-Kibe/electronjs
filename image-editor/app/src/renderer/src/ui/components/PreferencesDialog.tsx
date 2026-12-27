@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { PRODUCT_NAME } from '@shared/constants';
 import { memoryBudgetBytes, type Settings, type SettingsPatch } from '@shared/settings';
+import { withCurrent } from '../../lib/choices';
+import { MAC } from '../../lib/platform';
 import { describeUpdate } from '../update-text';
 import type { Updates } from '../useUpdates';
 import { megabytes, type Models } from '../useModels';
@@ -196,7 +198,7 @@ export function PreferencesDialog({
                   className={selectClass}
                 >
                   <option value="auto">Automatic</option>
-                  {[1024, 2048, 4096, 8192, 16384].map((mb) => (
+                  {withCurrent([1024, 2048, 4096, 8192, 16384], performance.memoryBudgetMB).map((mb) => (
                     <option key={mb} value={mb}>
                       {mb / 1024} GB
                     </option>
@@ -204,21 +206,41 @@ export function PreferencesDialog({
                 </select>
               </Row>
               <Row
-                label="Graphics acceleration"
-                hint="Turn off if the canvas looks wrong or the app is unstable. Applies after a restart."
+                label="History on disk"
+                hint="The most each window may use. When it is full, the oldest steps are removed, and a higher limit then helps only documents opened afterwards."
               >
                 <select
-                  aria-label="Graphics acceleration"
-                  value={performance.gpu}
-                  onChange={(e) =>
-                    onChange({ performance: { gpu: e.target.value as Settings['performance']['gpu'] } })
-                  }
+                  aria-label="History on disk"
+                  value={performance.scratchLimitGB}
+                  onChange={(e) => onChange({ performance: { scratchLimitGB: Number(e.target.value) } })}
                   className={selectClass}
                 >
-                  <option value="auto">On (recommended)</option>
-                  <option value="off">Off (software)</option>
+                  {withCurrent([5, 10, 20, 50, 100], performance.scratchLimitGB).map((gb) => (
+                    <option key={gb} value={gb}>
+                      {gb} GB
+                    </option>
+                  ))}
                 </select>
               </Row>
+              {/* Without it a Mac draws nothing: Chromium has no software WebGL there. */}
+              {!MAC && (
+                <Row
+                  label="Graphics acceleration"
+                  hint="Turn off if the canvas looks wrong or the app is unstable. Applies after a restart."
+                >
+                  <select
+                    aria-label="Graphics acceleration"
+                    value={performance.gpu}
+                    onChange={(e) =>
+                      onChange({ performance: { gpu: e.target.value as Settings['performance']['gpu'] } })
+                    }
+                    className={selectClass}
+                  >
+                    <option value="auto">On (recommended)</option>
+                    <option value="off">Off (software)</option>
+                  </select>
+                </Row>
+              )}
             </>
           )}
           {section === 'Files' && (

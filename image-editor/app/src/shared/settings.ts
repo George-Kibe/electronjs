@@ -32,6 +32,8 @@ export const PerformanceSettings = z.looseObject({
   historySteps: z.number().int().min(20).max(1000).default(100),
   /** Memory for history and snapshots; null = automatic (a quarter of RAM, 1–8 GB). */
   memoryBudgetMB: z.number().int().min(512).max(65_536).nullable().default(null),
+  /** The most history may take on disk, for each window. */
+  scratchLimitGB: z.number().int().min(1).max(1000).default(20),
   /** 'off' uses software rendering; applied at the next launch. */
   gpu: z.enum(['auto', 'off']).default('auto'),
 });
